@@ -230,6 +230,7 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
         page->effects->raise();
     });
     connect(page->canvas, &CanvasView::penSeen, page->header, [page] { page->header->setPenSeen(true); });
+    connect(session, &EditorSession::brushSettingsChanged, this, &MainWindow::refreshToolHint);
     // A stroke the active layer can't take: explained in a sheet, as the original's alert. Not modal to the app, so
     // painting simply stops.
     connect(session, &EditorSession::paintRefused, this, [this](const QString& message) {
@@ -495,10 +496,18 @@ void MainWindow::selectTool(Tool tool) {
     rail_->setCurrentTool(tool);
     header_->setTool(tool);
     canvas_->setTool(tool);
-    status_->setHint(toolInfo(tool).hint);
+    refreshToolHint();
     refreshViewOptions();
     // The Magic tool's Object mode finds objects with the subject model, fetched the first time it's chosen.
     if (tool == Tool::Wand && session_ && session_->wandMode() == WandMode::Object) models_->ensure(ml::Model::Subject);
+}
+
+// The status bar's hint for the tool in hand; the Blur tool's follows its mode.
+void MainWindow::refreshToolHint() {
+    QString hint = toolInfo(tool_).hint;
+    if (tool_ == Tool::Blur && session_ && session_->blurMode() != BlurToolMode::Blur)
+        hint.replace(QStringLiteral("Drag to soften"), session_->blurMode() == BlurToolMode::Smudge ? tr("Drag to smudge") : tr("Drag to push pixels"));
+    status_->setHint(hint);
 }
 
 void MainWindow::beginAdjustment(AdjustmentKind kind) {

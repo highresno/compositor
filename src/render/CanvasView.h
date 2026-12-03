@@ -2,6 +2,7 @@
 
 #include "document/CropMath.h"
 #include "document/Distort.h"
+#include "document/Retouch.h"
 #include "document/Document.h"
 #include "document/TransformMath.h"
 #include "document/Viewport.h"
@@ -55,6 +56,8 @@ public:
     // right button) the share of it painted at full strength.
     std::optional<QRectF> brushCircle() const;
     std::optional<double> brushHardnessShown() const;
+    // Clone Stamp's source under the brush, in view coordinates, once one is set.
+    std::optional<QPointF> cloneSourceMark() const;
     QPointF dragLabelPoint() const { return dragLabelPoint_; }
     // Document pixels to view coordinates, for outlines.
     QTransform documentToView() const;
@@ -126,6 +129,12 @@ private:
     void dragTip(QPointF point, Qt::KeyboardModifiers modifiers);
     QCursor resizeCursor(int handle) const;
     // Marquee and Lasso.
+    bool isBrushTool() const { return tool_ == Tool::Brush || tool_ == Tool::SpotHealing || tool_ == Tool::CloneStamp || tool_ == Tool::Blur; }
+    PaintTool paintTool() const {
+        return tool_ == Tool::SpotHealing ? PaintTool::SpotHealing : tool_ == Tool::CloneStamp ? PaintTool::CloneStamp
+               : tool_ == Tool::Blur      ? PaintTool::Blur
+                                          : PaintTool::Brush;
+    }
     bool isSelectionTool() const { return tool_ == Tool::Marquee || tool_ == Tool::Lasso || tool_ == Tool::Wand; }
     void selectionMouseDown(QPointF point, Qt::KeyboardModifiers modifiers, int clickCount);
     void dragMarqueeDraft(QPointF pixel, Qt::KeyboardModifiers modifiers);

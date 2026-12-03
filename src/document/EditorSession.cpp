@@ -194,6 +194,9 @@ void EditorSession::resetEditing() {
     opacityEditLayer_ = QUuid();
     blendPreview_.reset();
     brush_.reset();
+    warp_.reset();
+    cloneSource_.reset();
+    cloneOffset_.reset();
     lassoDraft_.reset();
     selectionMoveOrigin_.reset();
     cropRect_.reset();
@@ -275,6 +278,13 @@ Document EditorSession::displayDocument() const {
                 layer->image = brush_->image();
                 layer->transform = brush_->transform();
             }
+        }
+    // Smudge and Liquify show their working copy, at canvas size, in place of the layer.
+    if (warp_)
+        if (Layer* layer = shown.layer(warp_->layerID())) {
+            layer->image = warp_->image();
+            layer->transform = LayerTransform{QPointF(0, 0), QSizeF(shown.size()), 0, false, false, Sampling::Nearest};
+            if (layer->mask && !warp_->maskImage().isNull()) layer->mask->pixels = warp_->maskImage();
         }
     if (adjustment_ && !adjustment_->shown.isNull())
         if (Layer* layer = shown.layer(adjustment_->layerID); layer && layer->image.cacheKey() == adjustment_->layerKey) {

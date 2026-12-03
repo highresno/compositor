@@ -53,6 +53,7 @@ public:
     void setFieldToolTip(const QString& tip);
     // The slider covers everyday values; typing or scrubbing reaches the whole range.
     void setSliderMaximum(int maximum);
+    void setTitle(const QString& title); // Opacity is Strength for the Blur tool.
     QLineEdit* field() const { return field_; }
 signals:
     void valueEdited(int value);
@@ -66,6 +67,7 @@ private:
     double scrubRest_ = 0;
     StepField* field_ = nullptr;
     QSlider* slider_ = nullptr;
+    class ScrubLabel* label_ = nullptr;
 };
 
 // A typed value for the Move tool's bar (TransformValueField): a scrubbable label, a field that changes the value as

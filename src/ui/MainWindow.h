@@ -50,6 +50,7 @@ public:
     ToolHeaderBar* toolHeader() const { return header_; }
     ColorPickerPanel* colorPickerPanel() const { return picker_; }
     void selectTool(Tool tool);
+    void refreshToolHint();
     // Opens a project folder or imports image files, as dropping them on the window does.
     void openPaths(const QStringList& paths);
     // Files dropped at a point in the window: on a tab into that project, elsewhere on the tab strip each in a new one,

@@ -68,6 +68,12 @@ private:
     QToolButton* pressureOpacity_ = nullptr;
     QCheckBox* antialias_ = nullptr;
     QLabel* maskNote_ = nullptr;
+    // Spot Healing, Clone Stamp and the Blur tool share the Brush's bar.
+    SegmentedControl* healMode_ = nullptr;
+    SegmentedControl* blurMode_ = nullptr;
+    QCheckBox* cloneAligned_ = nullptr;
+    SegmentedControl* cloneSample_ = nullptr;
+    NumberControl* blurRadius_ = nullptr;
     // Marquee and Lasso.
     QWidget* selection_ = nullptr;
     SegmentedControl* marqueeShape_ = nullptr;

@@ -1460,6 +1460,50 @@ private slots:
         QCOMPARE(session().history().undoLabel(), QStringLiteral("Gradient"));
     }
 
+    void retouchToolsShareTheBrushBar() {
+        const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(240, 240, 235));
+        session().edit("Spot", [&](Document& doc) {
+            QPainter painter(&doc.layer(id)->image);
+            painter.fillRect(QRect(60, 60, 40, 40), QColor(200, 40, 40));
+        });
+        window_->canvas()->fit(true);
+        CanvasView* canvas = window_->canvas();
+        auto* bar = window_->findChild<QWidget*>(QStringLiteral("BrushControls"));
+        QVERIFY(bar);
+        // Clone Stamp: Aligned and Sample; Alt-click sets the source, then a drag copies from it.
+        window_->selectTool(Tool::CloneStamp);
+        QVERIFY(bar->isVisible());
+        QVERIFY(bar->findChild<QCheckBox*>(QStringLiteral("CloneAligned"))->isVisible());
+        QVERIFY(!bar->findChild<QWidget*>(QStringLiteral("BlurMode"))->isVisible());
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::AltModifier, canvas->viewPoint(QPointF(80, 80)).toPoint());
+        QCOMPARE(session().cloneSource(), std::optional<QPointF>(canvas->documentPoint(canvas->viewPoint(QPointF(80, 80)).toPoint())));
+        const QPoint at = canvas->viewPoint(QPointF(250, 200)).toPoint();
+        QTest::mouseMove(canvas, at);
+        QVERIFY(canvas->cloneSourceMark().has_value());
+        shoot(window_.get(), "clone-stamp-window");
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at);
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at);
+        QCOMPARE(session().history().undoLabel(), QStringLiteral("Clone Stamp"));
+        // The Blur tool: its modes, Strength, and Radius only in Blur mode; Tab switches the mode.
+        window_->selectTool(Tool::Blur);
+        auto* mode = bar->findChild<SegmentedControl*>(QStringLiteral("BlurMode"));
+        QVERIFY(mode->isVisible());
+        QVERIFY(!bar->findChild<QWidget*>(QStringLiteral("BlurRadius"))->isVisible());
+        canvas->setFocus();
+        QTest::keyClick(canvas, Qt::Key_Tab);
+        QCOMPARE(session().blurMode(), BlurToolMode::Blur);
+        QVERIFY(bar->findChild<QWidget*>(QStringLiteral("BlurRadius"))->isVisible());
+        shoot(window_.get(), "blur-tool-window");
+        // Spot Healing: its types.
+        window_->selectTool(Tool::SpotHealing);
+        QVERIFY(bar->findChild<QWidget*>(QStringLiteral("SpotHealingType"))->isVisible());
+        QVERIFY(!mode->isVisible());
+        const QPoint spot = canvas->viewPoint(QPointF(80, 80)).toPoint();
+        QTest::mousePress(canvas, Qt::LeftButton, {}, spot);
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, spot);
+        QCOMPARE(session().history().undoLabel(), QStringLiteral("Spot Healing"));
+    }
+
     void layerEffectsAddEditAndRemove() {
         const QUuid id = addPixels(session(), "Badge", QRectF(0, 0, 400, 300), QColor(0, 0, 0, 0));
         session().edit("Badge", [&](Document& doc) {

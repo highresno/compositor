@@ -12,6 +12,7 @@
 #include "document/MagicWand.h"
 #include "document/Gradient.h"
 #include "document/Shape.h"
+#include "document/Retouch.h"
 #include "document/Text.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
@@ -193,7 +194,10 @@ public:
     bool locksTransformRatio = true;
     bool transformAutoSelect = false; // Ctrl held at the press does the opposite.
     // 1–9 set the selected layers' opacity in tens, 0 to 100%; two quick digits set it exactly (45 → 45%).
-    void typeOpacityDigit(int digit, qint64 timeMs);
+    // `target`: what the keys set with the tool in hand: the selected layers, the brush tools' opacity, or the
+    // gradient's.
+    enum class OpacityKeys { Layers, Brush, Gradient };
+    void typeOpacityDigit(int digit, qint64 timeMs, OpacityKeys target = OpacityKeys::Layers);
     void setSelectedLayersOpacity(double opacity);
 
     // MARK: Brush and Eraser (EditorSession+Brush.swift)
@@ -209,11 +213,32 @@ public:
     QString paintRefusal() const;
     // `zoom` is the canvas's, so Smoothing's string has the same length on screen at any zoom. False when refused
     // (paintRefused carries why).
-    bool beginBrushStroke(QPointF point, double pressure = 1, double zoom = 1);
+    // `tool`: Spot Healing, Clone Stamp and Blur paint through the same stroke (Smudge and Liquify warp instead).
+    bool beginBrushStroke(QPointF point, double pressure = 1, double zoom = 1, PaintTool tool = PaintTool::Brush);
     void continueBrushStroke(QPointF point, double pressure = 1, double zoom = 1);
-    void endBrushStroke();   // "Brush Stroke" or "Erase", one undo step.
+    void endBrushStroke();   // "Brush Stroke", "Erase", "Spot Healing", "Clone Stamp", "Blur", ...: one undo step.
     void cancelBrushStroke();
     const BrushStroke* brushStroke() const { return gradient_ ? nullptr : brush_.get(); }
+    const WarpStroke* warpStroke() const { return warp_.get(); }
+    bool isPainting() const { return (brush_ && !gradient_) || warp_; }
+
+    // MARK: Spot Healing, Clone Stamp and the Blur tool (BrushControls.swift, CloneStamp.swift, BlurTool.swift)
+    SpotHealingMode spotHealingMode() const { return spotHealingMode_; }
+    void setSpotHealingMode(SpotHealingMode mode);
+    BlurToolMode blurMode() const { return blurMode_; }
+    void setBlurMode(BlurToolMode mode);
+    void setBlurRadius(double radius); // 0.5–50.
+    const CloneSettings& cloneSettings() const { return cloneSettings_; }
+    void setCloneSettings(const CloneSettings& settings);
+    // Alt-click: where Clone Stamp copies from. A new source starts a new alignment.
+    std::optional<QPointF> cloneSource() const { return cloneSource_; }
+    void setCloneSource(QPointF point);
+    // The whole-pixel offset a stroke starting at `point` would copy with; none without a source.
+    std::optional<QPointF> cloneStrokeOffset(QPointF point) const;
+    // Where the source sits for a brush at `point`, for the canvas's crosshair.
+    std::optional<QPointF> cloneSamplePoint(QPointF point) const;
+    // Tab: the tool's next mode (Spot Healing's type, Blur's mode, Clone Stamp's sample).
+    void cycleRetouchMode(PaintTool tool);
 
     // MARK: Gradient (Gradient.swift): a line dragged on the canvas fills the layer or mask, pending (its ends still
     // draggable) until Apply, Enter, or switching tools, layers or targets; Escape or Cancel drops it.
@@ -762,6 +787,14 @@ private:
     std::unique_ptr<ColorPickerState> colorPicker_;
     bool brushErasing_ = false;
     std::shared_ptr<BrushStroke> brush_;
+    std::shared_ptr<WarpStroke> warp_;
+    QString brushLabel_; // The undo name of the stroke under way, when not the Brush's own.
+    SpotHealingMode spotHealingMode_ = SpotHealingMode::ContentAware;
+    BlurToolMode blurMode_ = BlurToolMode::Liquify;
+    CloneSettings cloneSettings_;
+    std::optional<QPointF> cloneSource_, cloneOffset_;
+    void commitStroke(const std::shared_ptr<BrushStroke>& stroke, const QString& label);
+    void finishWarp();
     // A pending gradient paints into brush_.
     std::optional<GradientLine> gradient_;
     GradientSettings gradientSettings_;

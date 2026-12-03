@@ -1,6 +1,8 @@
 #include "document/BrushStroke.h"
 
+#include "document/Filters.h"
 #include "document/Flatten.h"
+#include "pixels/HealPixels.h"
 
 #include <QPainter>
 #include <algorithm>
@@ -341,10 +343,59 @@ void BrushStroke::publish() {
     const QRect dirty = dirtyGrid_.intersected(QRect(QPoint(0, 0), gridSize_));
     dirtyGrid_ = QRect();
     if (dirty.isEmpty()) return;
-    const double opacity = settings_.opacity;
-    const QColor color = settings_.color.toRgb();
+    const double opacity = healMode_ >= 0 ? 0.45 : settings_.opacity;
+    // Spot Healing's wash: the area to heal, darkened while it's painted.
+    const QColor color = healMode_ >= 0 ? QColor::fromRgbF(0.12f, 0.12f, 0.12f) : settings_.color.toRgb();
     const int width = gridSize_.width();
-    if (mask_) {
+    if (!sample_.isNull()) {
+        // A sample through the coverage: over the pixels, or (replacing) in their place.
+        const auto mix = [&](double a, double paint, double paintAlpha, double own, double full) {
+            const double keep = replaces_ ? 1 - a : 1 - a * paintAlpha / full;
+            return std::clamp(paint * a + own * keep, 0.0, full);
+        };
+        for (int y = dirty.top(); y <= dirty.bottom(); ++y) {
+            const quint16* cov = coverage_.data() + size_t(y) * size_t(width);
+            if (mask_) {
+                const uchar* src = base_.constScanLine(y);
+                const uchar* smp = sample_.constScanLine(y);
+                uchar* dst = image_.scanLine(y);
+                for (int x = dirty.left(); x <= dirty.right(); ++x) {
+                    const double a = cov[x] ? cov[x] / 65535.0 * opacity * selectionAt(x, y) : 0.0;
+                    dst[x] = a <= 0 ? src[x] : uchar(std::lround(smp[x] * a + src[x] * (1 - a)));
+                }
+            } else if (image_.format() == QImage::Format_ARGB32_Premultiplied) {
+                const QRgb* src = reinterpret_cast<const QRgb*>(base_.constScanLine(y));
+                const QRgb* smp = reinterpret_cast<const QRgb*>(sample_.constScanLine(y));
+                QRgb* dst = reinterpret_cast<QRgb*>(image_.scanLine(y));
+                for (int x = dirty.left(); x <= dirty.right(); ++x) {
+                    const double a = cov[x] ? cov[x] / 65535.0 * opacity * selectionAt(x, y) : 0.0;
+                    const QRgb s = src[x], p = smp[x];
+                    if (a <= 0) {
+                        dst[x] = s;
+                        continue;
+                    }
+                    const double pa = qAlpha(p);
+                    dst[x] = qRgba(int(std::lround(mix(a, qRed(p), pa, qRed(s), 255))), int(std::lround(mix(a, qGreen(p), pa, qGreen(s), 255))),
+                                   int(std::lround(mix(a, qBlue(p), pa, qBlue(s), 255))), int(std::lround(mix(a, pa, pa, qAlpha(s), 255))));
+                }
+            } else {
+                const QRgba64* src = reinterpret_cast<const QRgba64*>(base_.constScanLine(y));
+                const QRgba64* smp = reinterpret_cast<const QRgba64*>(sample_.constScanLine(y));
+                QRgba64* dst = reinterpret_cast<QRgba64*>(image_.scanLine(y));
+                for (int x = dirty.left(); x <= dirty.right(); ++x) {
+                    const double a = cov[x] ? cov[x] / 65535.0 * opacity * selectionAt(x, y) : 0.0;
+                    const QRgba64 s = src[x], p = smp[x];
+                    if (a <= 0) {
+                        dst[x] = s;
+                        continue;
+                    }
+                    const double pa = p.alpha();
+                    const auto c = [&](quint16 paint, quint16 own) { return quint16(std::lround(mix(a, paint, pa, own, 65535))); };
+                    dst[x] = QRgba64::fromRgba64(c(p.red(), s.red()), c(p.green(), s.green()), c(p.blue(), s.blue()), c(p.alpha(), s.alpha()));
+                }
+            }
+        }
+    } else if (mask_) {
         // Gray toward the paint's own gray: white reveals, black hides.
         const double paint = qGray(color.rgb());
         for (int y = dirty.top(); y <= dirty.bottom(); ++y) {
@@ -403,6 +454,106 @@ void BrushStroke::publish() {
         }
     }
     dirtyCanvas_ = dirtyCanvas_.united(documentRect(dirty).toAlignedRect().intersected(canvas_.toRect()));
+}
+
+void BrushStroke::setSample(QImage sample, bool replaces) {
+    if (!valid_ || sample.isNull()) return;
+    if (sample.size() != gridSize_) return;
+    sample_ = sample.format() == base_.format() ? std::move(sample) : sample.convertToFormat(base_.format());
+    replaces_ = replaces;
+}
+
+QImage BrushStroke::shiftedSample(QPointF documentOffset) const {
+    if (!valid_) return {};
+    const QPointF delta = documentToPixel_.map(documentOffset) - documentToPixel_.map(QPointF(0, 0));
+    QImage sample(gridSize_, base_.format());
+    if (sample.isNull()) return sample;
+    sample.fill(mask_ ? Qt::black : Qt::transparent);
+    QPainter painter(&sample);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    // Whole pixels move exactly; a scaled layer's fractions are resampled.
+    painter.drawImage(-delta, base_);
+    return sample;
+}
+
+QImage BrushStroke::canvasSample(const QImage& canvasImage, QPointF documentOffset) const {
+    if (!valid_ || canvasImage.isNull() || mask_) return {};
+    QImage sample(gridSize_, base_.format());
+    if (sample.isNull()) return sample;
+    sample.fill(Qt::transparent);
+    QPainter painter(&sample);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.setTransform(QTransform::fromTranslate(-documentOffset.x(), -documentOffset.y()) * documentToPixel_);
+    painter.drawImage(QPointF(0, 0), canvasImage);
+    return sample;
+}
+
+QImage BrushStroke::blurredSample(double radius) const {
+    if (!valid_) return {};
+    // The canvas's softening, carried into the layer's pixels: wider there when the layer is scaled down.
+    const double perPixel = std::max(1e-6, std::sqrt(std::abs(pixelToDocument_.determinant())));
+    const double sigma = std::min(std::clamp(radius, 0.5, 50.0) / perPixel, std::max(sourceRect_.width(), sourceRect_.height()) / 2.0);
+    // Past the layer's pixels it's clear (a mask keeps its edge), so only they and the room they spread into are blurred.
+    const int margin = int(std::ceil(3 * sigma)) + 1;
+    const QRect region = mask_ ? QRect(QPoint(0, 0), gridSize_) : sourceRect_.adjusted(-margin, -margin, margin, margin).intersected(QRect(QPoint(0, 0), gridSize_));
+    if (region.isEmpty()) return {};
+    const Filters::Buffer soft = Filters::gaussianBlur(Filters::toBuffer(base_.copy(region)), sigma, mask_ ? 15 : 0);
+    QImage part = Filters::fromBuffer(soft, mask_ ? QImage::Format_RGBA8888_Premultiplied : base_.format());
+    part = part.convertToFormat(mask_ ? QImage::Format_Grayscale8 : base_.format());
+    if (region.size() == gridSize_) return part;
+    QImage sample(gridSize_, base_.format());
+    if (sample.isNull()) return sample;
+    sample.fill(Qt::transparent);
+    QPainter painter(&sample);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.drawImage(region.topLeft(), part);
+    return sample;
+}
+
+void BrushStroke::setHealing(int mode) {
+    if (!valid_ || mask_) return;
+    healMode_ = std::clamp(mode, 0, 2);
+}
+
+void BrushStroke::heal(quint32 seed) {
+    if (!valid_ || healMode_ < 0) return;
+    // What the stroke covered, as gray, within the selection.
+    const int width = gridSize_.width(), height = gridSize_.height();
+    QImage painted(gridSize_, QImage::Format_Grayscale8);
+    if (painted.isNull()) return;
+    for (int y = 0; y < height; ++y) {
+        const quint16* cov = coverage_.data() + size_t(y) * size_t(width);
+        uchar* row = painted.scanLine(y);
+        for (int x = 0; x < width; ++x) row[x] = cov[x] ? uchar(std::lround(cov[x] / 257.0 * selectionAt(x, y))) : 0;
+    }
+    long edges[4] = {0, 0, 0, 0};
+    heal_coverage_bounds(painted.constBits(), size_t(width), size_t(height), size_t(painted.bytesPerLine()), edges);
+    if (edges[2] <= edges[0] || edges[3] <= edges[1]) {
+        image_ = base_;
+        image_.detach();
+        return;
+    }
+    const QRect spot{QPoint(int(edges[0]), int(edges[1])), QPoint(int(edges[2]) - 1, int(edges[3]) - 1)};
+    // Room for the patch search, which looks up to about three spot-widths away.
+    const int reach = int(std::ceil((std::max(spot.width(), spot.height()) + 32) * 3.2));
+    const QRect region = spot.adjusted(-reach, -reach, reach, reach).intersected(QRect(QPoint(0, 0), gridSize_));
+    QImage pixels = base_.copy(region).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    QImage coverage = painted.copy(region);
+    if (pixels.isNull() || coverage.isNull()) return;
+    // spot_heal reads the coverage as tightly packed rows.
+    std::vector<uint8_t> packed(size_t(region.width()) * size_t(region.height()));
+    for (int y = 0; y < region.height(); ++y) std::copy_n(coverage.constScanLine(y), region.width(), packed.data() + size_t(y) * size_t(region.width()));
+    if (spot_heal(pixels.bits(), packed.data(), size_t(region.width()), size_t(region.height()), size_t(pixels.bytesPerLine()),
+                  float(settings_.opacity), healMode_, seed) != 0)
+        return;
+    image_ = base_;
+    image_.detach();
+    QPainter painter(&image_);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.drawImage(region.topLeft(), pixels.convertToFormat(base_.format()));
+    painter.end();
+    dirtyCanvas_ = dirtyCanvas_.united(documentRect(region).toAlignedRect().intersected(canvas_.toRect()));
 }
 
 QRectF BrushStroke::takeDirtyDocumentRect() {

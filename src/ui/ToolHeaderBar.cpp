@@ -141,7 +141,8 @@ void ToolHeaderBar::setSession(EditorSession* session) {
 void ToolHeaderBar::setTool(Tool tool) {
     tool_ = tool;
     const bool selecting = tool == Tool::Marquee || tool == Tool::Lasso || tool == Tool::Wand;
-    pages_->setCurrentWidget(tool == Tool::Brush ? brush_ : selecting ? selection_ : tool == Tool::Crop ? crop_
+    const bool brushTool = tool == Tool::Brush || tool == Tool::SpotHealing || tool == Tool::CloneStamp || tool == Tool::Blur;
+    pages_->setCurrentWidget(brushTool ? brush_ : selecting ? selection_ : tool == Tool::Crop ? crop_
                                                                               : tool == Tool::Move ? move_
                                                                               : tool == Tool::Eyedropper ? eyedropper_
                                                                               : tool == Tool::Gradient   ? gradient_
@@ -182,6 +183,45 @@ QWidget* ToolHeaderBar::makeBrushControls() {
     });
     row->addWidget(brushMode_, 0, Qt::AlignVCenter);
 
+    blurMode_ = new SegmentedControl({tr("Liquify"), tr("Blur"), tr("Smudge")}, page);
+    blurMode_->setObjectName(QStringLiteral("BlurMode"));
+    blurMode_->setToolTip(tr("Liquify pushes pixels · Blur softens · Smudge drags color along (Tab switches)"));
+    connect(blurMode_, &SegmentedControl::picked, this, [this](int index) {
+        if (session_) session_->setBlurMode(BlurToolMode(index));
+    });
+    row->addWidget(blurMode_, 0, Qt::AlignVCenter);
+
+    healMode_ = new SegmentedControl({tr("Content-Aware"), tr("Create Texture"), tr("Proximity Match")}, page);
+    healMode_->setObjectName(QStringLiteral("SpotHealingType"));
+    healMode_->setToolTip(tr("How the spot is rebuilt from what's around it (Tab switches)"));
+    connect(healMode_, &SegmentedControl::picked, this, [this](int index) {
+        if (session_) session_->setSpotHealingMode(SpotHealingMode(index));
+    });
+    row->addWidget(healMode_, 0, Qt::AlignVCenter);
+
+    cloneAligned_ = new QCheckBox(tr("Aligned"), page);
+    cloneAligned_->setObjectName(QStringLiteral("CloneAligned"));
+    cloneAligned_->setToolTip(tr("Keep the source moving with the brush between strokes; off starts every stroke at the source point"));
+    cloneAligned_->setFocusPolicy(Qt::NoFocus);
+    connect(cloneAligned_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!session_) return;
+        CloneSettings settings = session_->cloneSettings();
+        settings.aligned = on;
+        session_->setCloneSettings(settings);
+    });
+    row->addWidget(cloneAligned_);
+
+    cloneSample_ = new SegmentedControl({tr("This Layer"), tr("All Layers")}, page);
+    cloneSample_->setObjectName(QStringLiteral("CloneSample"));
+    cloneSample_->setToolTip(tr("Copy from the active layer only, or from every visible layer as shown (Tab switches)"));
+    connect(cloneSample_, &SegmentedControl::picked, this, [this](int index) {
+        if (!session_) return;
+        CloneSettings settings = session_->cloneSettings();
+        settings.sampleAllLayers = index == 1;
+        session_->setCloneSettings(settings);
+    });
+    row->addWidget(cloneSample_, 0, Qt::AlignVCenter);
+
     size_ = new NumberControl(tr("Size"), 1, 2000, false, QString(), page);
     size_->field()->setFixedWidth(token("size.toolHeader.sizeField"));
     size_->setFieldToolTip(tr("Brush size in pixels ([ and ] change it)"));
@@ -218,6 +258,17 @@ QWidget* ToolHeaderBar::makeBrushControls() {
     connect(pressureOpacity_, &QToolButton::toggled, this,
             [settingsChange](bool on) { settingsChange([&](BrushSettings& s) { s.pressureOpacity = on; }); });
     row->addWidget(pressureOpacity_);
+
+    // Blur softens by a radius of its own, apart from how strongly it lays the softening down. The slider covers
+    // everyday radii; typing or scrubbing reaches up to 50.
+    blurRadius_ = new NumberControl(tr("Radius"), 1, 50, true, QString(), page);
+    blurRadius_->setObjectName(QStringLiteral("BlurRadius"));
+    blurRadius_->setSliderMaximum(20);
+    blurRadius_->setFieldToolTip(tr("How far the blur softens, in pixels"));
+    connect(blurRadius_, &NumberControl::valueEdited, this, [this](int value) {
+        if (session_) session_->setBlurRadius(value);
+    });
+    row->addWidget(blurRadius_);
 
     smoothing_ = new NumberControl(tr("Smoothing"), 0, 100, true, QString(), page);
     smoothing_->setFieldToolTip(tr("The brush trails the pointer on a string this long, so a shaky hand still draws a smooth line"));
@@ -864,20 +915,40 @@ void ToolHeaderBar::syncBrush() {
     title_->setMinimumWidth(title_->fontMetrics().horizontalAdvance(title_->text()) + 4);
     if (!session_) return;
     const BrushSettings& s = session_->brushSettings();
+    const bool brush = tool_ == Tool::Brush;
+    brushMode_->setVisible(brush);
     brushMode_->setCurrent(erasing ? 1 : 0);
+    blurMode_->setVisible(tool_ == Tool::Blur);
+    blurMode_->setCurrent(int(session_->blurMode()));
+    healMode_->setVisible(tool_ == Tool::SpotHealing);
+    healMode_->setCurrent(int(session_->spotHealingMode()));
+    cloneAligned_->setVisible(tool_ == Tool::CloneStamp);
+    cloneSample_->setVisible(tool_ == Tool::CloneStamp);
+    cloneSample_->setCurrent(session_->cloneSettings().sampleAllLayers ? 1 : 0);
+    {
+        const QSignalBlocker blocker(cloneAligned_);
+        cloneAligned_->setChecked(session_->cloneSettings().aligned);
+    }
+    // Liquify and Smudge have a strength; Blur too, and a radius of its own.
+    opacity_->setTitle(tool_ == Tool::Blur ? tr("Strength") : tr("Opacity"));
+    blurRadius_->setVisible(tool_ == Tool::Blur && session_->blurMode() == BlurToolMode::Blur);
+    blurRadius_->setValue(int(std::lround(s.blurRadius)));
+    // Smoothing, the pencil and pen pressure belong to the Brush; healing, cloning and smearing have their own feel.
+    smoothing_->setVisible(brush);
+    antialias_->setVisible(brush);
     size_->setValue(int(std::lround(s.diameter)));
     hardness_->setValue(int(std::lround(s.hardness * 100)));
     opacity_->setValue(int(std::lround(s.opacity * 100)));
     smoothing_->setValue(int(std::lround(s.smoothing)));
     // A pencil is always hard, so Hardness has nothing to do with Anti-alias off.
-    hardness_->setEnabled(s.antialiased);
+    hardness_->setEnabled(s.antialiased || !brush);
     const QSignalBlocker a(antialias_), b(pressureSize_), c(pressureOpacity_);
     antialias_->setChecked(s.antialiased);
     pressureSize_->setChecked(s.pressureSize);
     pressureOpacity_->setChecked(s.pressureOpacity);
-    pressureSize_->setVisible(penSeen_);
+    pressureSize_->setVisible(penSeen_ && brush);
     maskNote_->setVisible(session_->isMaskSelected());
-    pressureOpacity_->setVisible(penSeen_);
+    pressureOpacity_->setVisible(penSeen_ && brush);
 }
 
 namespace {

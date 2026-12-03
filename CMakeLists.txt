@@ -44,6 +44,7 @@ add_library(pe_core STATIC
     src/document/MagicWand.cpp
     src/document/GradientActions.cpp
     src/document/Shape.cpp
+    src/document/Retouch.cpp
     src/document/ShapeActions.cpp
     src/document/Text.cpp
     src/document/TypeActions.cpp
@@ -181,7 +182,7 @@ foreach(target IN ITEMS pe_core pe_ui ${APP_TARGET})
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests CameraRawTests EffectTests ShapeTests TextTests)
+foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests CameraRawTests EffectTests ShapeTests TextTests RetouchTests)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
     if(MSVC)

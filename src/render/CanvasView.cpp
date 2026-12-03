@@ -107,6 +107,16 @@ protected:
                 ring(circle->adjusted(inset, inset, -inset, -inset), true);
             }
         }
+        // Clone Stamp's source: a crosshair where the brush copies from.
+        if (const auto source = canvas_->cloneSourceMark()) {
+            const double arm = token("size.cloneSource.arm");
+            for (const auto& [color, width] : {std::pair{Theme::color(QStringLiteral("color.brushCursor.outer")), token("size.brushCursor.outerWidth")},
+                                               std::pair{Theme::color(QStringLiteral("color.brushCursor.inner")), token("size.brushCursor.innerWidth")}}) {
+                painter.setPen(QPen(color, width));
+                painter.drawLine(*source - QPointF(arm, 0), *source + QPointF(arm, 0));
+                painter.drawLine(*source - QPointF(0, arm), *source + QPointF(0, arm));
+            }
+        }
         // Snap lines across the canvas.
         const QSizeF size = QSizeF(session->document()->size());
         painter.setPen(QPen(accent, 1));
@@ -860,8 +870,14 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
             return;
         }
     if (event->button() == Qt::LeftButton && tool_ == Tool::Move) beginTransformDrag(event->position(), event->modifiers());
-    if (event->button() == Qt::LeftButton && tool_ == Tool::Brush && !tipDrag_) beginBrush(event->position(), event->modifiers(), 1);
-    if (event->button() == Qt::RightButton && tool_ == Tool::Brush && !painting_) beginTipDrag(event->position(), event->modifiers());
+    // Clone Stamp: Alt-click sets the source.
+    if (event->button() == Qt::LeftButton && tool_ == Tool::CloneStamp && (event->modifiers() & Qt::AltModifier) && session_) {
+        session_->setCloneSource(documentPoint(event->position()));
+        overlay_->update();
+        return;
+    }
+    if (event->button() == Qt::LeftButton && isBrushTool() && !tipDrag_) beginBrush(event->position(), event->modifiers(), 1);
+    if (event->button() == Qt::RightButton && isBrushTool() && !painting_) beginTipDrag(event->position(), event->modifiers());
     if (event->button() == Qt::LeftButton && isSelectionTool()) selectionMouseDown(event->position(), event->modifiers(), 1);
     if (event->button() == Qt::LeftButton && tool_ == Tool::Crop) beginCropDrag(event->position());
     if (event->button() == Qt::LeftButton && tool_ == Tool::Gradient && session_) beginGradientDrag(event->position());
@@ -1045,7 +1061,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
             break;
         }
     }
-    if (tool_ == Tool::Brush) overlay_->update();
+    if (isBrushTool()) overlay_->update();
     updateCursor();
 }
 
@@ -1125,6 +1141,10 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
 bool CanvasView::focusNextPrevChild(bool next) {
     if (tool_ == Tool::Shape && session_) {
         session_->toggleShapeKind();
+        return true;
+    }
+    if (isBrushTool() && tool_ != Tool::Brush && session_) {
+        session_->cycleRetouchMode(paintTool());
         return true;
     }
     if (tool_ == Tool::Wand && session_) {
@@ -1210,7 +1230,7 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         return;
     }
     // [ and ] size the brush, { and } (Shift) its hardness.
-    if (session_ && tool_ == Tool::Brush && !(modifiers & (Qt::ControlModifier | Qt::AltModifier))) {
+    if (session_ && isBrushTool() && !(modifiers & (Qt::ControlModifier | Qt::AltModifier))) {
         if (key == Qt::Key_BracketLeft || key == Qt::Key_BracketRight) {
             if (modifiers & Qt::ShiftModifier) session_->changeBrushHardness(key == Qt::Key_BracketRight);
             else session_->changeBrushSize(key == Qt::Key_BracketRight);
@@ -1223,7 +1243,10 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
     }
     // Digits set the selected layers' opacity: 5 is 50%, 0 is 100%, 4 then 5 quickly is 45%.
     if (session_ && key >= Qt::Key_0 && key <= Qt::Key_9 && !(modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier))) {
-        session_->typeOpacityDigit(key - Qt::Key_0, QDateTime::currentMSecsSinceEpoch());
+        session_->typeOpacityDigit(key - Qt::Key_0, QDateTime::currentMSecsSinceEpoch(),
+                                   isBrushTool()             ? EditorSession::OpacityKeys::Brush
+                                   : tool_ == Tool::Gradient ? EditorSession::OpacityKeys::Gradient
+                                                             : EditorSession::OpacityKeys::Layers);
         return;
     }
     QWidget::keyPressEvent(event);
@@ -1567,7 +1590,7 @@ void CanvasView::updateCursor() {
     else if (cameraRawToolArmed()) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Eyedropper) setCursor(eyedropperCursor());
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
-    else if (tool_ == Tool::Brush || tool_ == Tool::Gradient || tool_ == Tool::Shape) setCursor(Qt::CrossCursor);
+    else if (isBrushTool() || tool_ == Tool::Gradient || tool_ == Tool::Shape) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Type) setCursor(Qt::IBeamCursor);
     else if (isSelectionTool()) {
         // Inside the selection in New mode, a drag moves the outline.
@@ -1773,11 +1796,18 @@ std::optional<CanvasView::SampleRing> CanvasView::sampleRing() const {
 }
 
 std::optional<QRectF> CanvasView::brushCircle() const {
-    if (!session_ || session_->colorPicker() || tool_ != Tool::Brush || documentSize().isEmpty() || spaceHeld_ || panning_) return std::nullopt;
+    if (!session_ || session_->colorPicker() || !isBrushTool() || documentSize().isEmpty() || spaceHeld_ || panning_) return std::nullopt;
     const QPointF center = tipDrag_ ? tipDrag_->start : hoverPoint_;
     if (!tipDrag_ && !rect().contains(center.toPoint())) return std::nullopt;
     const double diameter = std::max(1.0, session_->brushSettings().diameter * viewport_.zoom());
     return QRectF(center.x() - diameter / 2, center.y() - diameter / 2, diameter, diameter);
+}
+
+std::optional<QPointF> CanvasView::cloneSourceMark() const {
+    if (!session_ || tool_ != Tool::CloneStamp || !brushCircle()) return std::nullopt;
+    const auto point = session_->cloneSamplePoint(documentPoint(hoverPoint_));
+    if (!point) return std::nullopt;
+    return viewPoint(*point);
 }
 
 std::optional<double> CanvasView::brushHardnessShown() const {
@@ -1790,7 +1820,7 @@ void CanvasView::beginBrush(QPointF point, Qt::KeyboardModifiers modifiers, doub
     const QPointF at = documentPoint(point);
     // Shift-click paints a straight line from where the last stroke ended.
     const auto from = (modifiers & Qt::ShiftModifier) ? session_->shiftLineStart() : std::nullopt;
-    painting_ = session_->beginBrushStroke(from ? *from : at, pressure, viewport_.zoom());
+    painting_ = session_->beginBrushStroke(from ? *from : at, pressure, viewport_.zoom(), paintTool());
     if (painting_ && from) session_->continueBrushStroke(at, pressure, viewport_.zoom());
     hoverPoint_ = point;
     overlay_->update();
@@ -1860,7 +1890,7 @@ void CanvasView::tabletEvent(QTabletEvent* event) {
         penSeen_ = true;
         emit penSeen();
     }
-    if (tool_ != Tool::Brush || !session_ || spaceHeld_ || documentSize().isEmpty()) {
+    if (!isBrushTool() || !session_ || spaceHeld_ || documentSize().isEmpty()) {
         event->ignore();
         return;
     }

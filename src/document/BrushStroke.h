@@ -24,6 +24,7 @@ struct BrushSettings {
     bool pressureOpacity = false;
     bool antialiased = true; // Off: a pencil, each pixel painted fully or not at all.
     bool airbrushFalloff = false;
+    double blurRadius = 5; // The Blur tool's softening, in document pixels (0.5–50).
 
     double feather() const;
     // The tip reaches a little past the diameter when soft, so a softer stroke keeps its visible width.
@@ -67,6 +68,21 @@ public:
     // `to` at `end`, colors mixed unpremultiplied as Core Graphics does; radial spreads out from `start` with `end` on
     // its rim. Each call starts again from the layer's pixels, so the line can be dragged.
     void fillGradient(bool radial, QPointF start, QPointF end, const QColor& from, const QColor& to, double opacity);
+
+    // Clone Stamp and Blur: paint `sample` (on the stroke's grid, the size and format of image()) through the coverage
+    // instead of a color. Over the pixels it lays down as paint does; `replaces` puts it in their place instead, as a
+    // finished Smudge or Liquify does. Set before the first append.
+    void setSample(QImage sample, bool replaces = false);
+    // Samples for setSample: the stroke's own pixels as they show `documentOffset` away; an image of the canvas
+    // (document pixels) the same way; the stroke's own pixels softened by `radius` document pixels.
+    QImage shiftedSample(QPointF documentOffset) const;
+    QImage canvasSample(const QImage& canvasImage, QPointF documentOffset) const;
+    QImage blurredSample(double radius) const;
+    // Spot Healing: while painting the area shows as a dark wash; heal() then rebuilds it from what's around it
+    // (HealPixels.h; mode 0 Content-Aware, 1 Create Texture, 2 Proximity Match). Not on a mask.
+    void setHealing(int mode);
+    bool isHealing() const { return healMode_ >= 0; }
+    void heal(quint32 seed = 0);
 
     void append(QPointF documentPoint, double pressure = 1);
     // Replaces the provisional straight end with the stroke's final curve piece.
@@ -138,6 +154,9 @@ private:
     };
     std::optional<Tail> tail_;
     std::optional<SelectionClip> selection_;
+    QImage sample_;
+    bool replaces_ = false;
+    int healMode_ = -1;
 };
 
 } // namespace pe

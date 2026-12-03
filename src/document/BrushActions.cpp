@@ -2,6 +2,10 @@
 
 #include "document/EditorSession.h"
 
+#include "document/Flatten.h"
+
+#include <QRandomGenerator>
+
 #include <algorithm>
 #include <cmath>
 
@@ -24,7 +28,7 @@ QString EditorSession::paintRefusal() const {
     return {};
 }
 
-bool EditorSession::beginBrushStroke(QPointF point, double pressure, double zoom) {
+bool EditorSession::beginBrushStroke(QPointF point, double pressure, double zoom, PaintTool tool) {
     Q_UNUSED(zoom);
     cancelBrushStroke();
     commitTransform();
@@ -33,16 +37,73 @@ bool EditorSession::beginBrushStroke(QPointF point, double pressure, double zoom
         if (!refusal.isEmpty()) emit paintRefused(refusal);
         return false;
     }
-    finishOpacityEdit();
-    BrushSettings settings = brushSettings_;
-    settings.airbrushFalloff = true;
     const bool mask = isMaskSelected();
-    settings.erasing = brushErasing_ && !mask;
+    // Spot Healing, Clone Stamp, Smudge and Liquify rework image pixels; they have nothing to do on a mask.
+    const bool warping = tool == PaintTool::Blur && blurMode_ != BlurToolMode::Blur;
+    if (mask && (tool == PaintTool::SpotHealing || tool == PaintTool::CloneStamp || warping)) {
+        emit paintRefused(warping ? tr("Smudge and Liquify work on a layer’s pixels, not its mask.")
+                                  : tr("Spot Healing and Clone Stamp work on a layer’s pixels, not its mask."));
+        return false;
+    }
+    finishOpacityEdit();
+    if (warping) {
+        const Layer* layer = activeLayer();
+        if (layer->image.isNull()) return false;
+        auto warp = std::make_shared<WarpStroke>(*layer, document_->size(), blurMode_, brushSettings_);
+        if (!warp->isValid()) return false;
+        warp_ = warp;
+        warp_->append(point);
+        lastBrushPoint_ = std::make_pair(point, layer->id);
+        emit canvasPreviewChanged();
+        return true;
+    }
+    std::optional<QPointF> offset;
+    if (tool == PaintTool::CloneStamp) {
+        offset = cloneStrokeOffset(point);
+        if (!offset) {
+            emit paintRefused(tr("Alt-click where Clone Stamp should copy from first."));
+            return false;
+        }
+    }
+    BrushSettings settings = brushSettings_;
+    settings.airbrushFalloff = tool == PaintTool::Brush;
+    settings.erasing = tool == PaintTool::Brush && brushErasing_ && !mask;
+    // Pressure, the pencil and Smoothing belong to the Brush; the other brush tools paint at full pressure.
+    if (tool != PaintTool::Brush) {
+        settings.pressureSize = settings.pressureOpacity = false;
+        settings.antialiased = true;
+        settings.smoothing = 0;
+    }
     if (mask) settings.color = maskPaintWhite_ ? QColor(Qt::white) : QColor(Qt::black);
     auto stroke = mask ? std::make_shared<BrushStroke>(BrushStroke::onMask(*activeLayer(), document_->size(), settings))
                        : std::make_shared<BrushStroke>(*activeLayer(), document_->size(), settings);
     if (!stroke->isValid()) return false;
     if (auto clip = currentSelectionClip()) stroke->setSelectionClip(std::move(*clip));
+    switch (tool) {
+    case PaintTool::Brush: brushLabel_.clear(); break;
+    case PaintTool::SpotHealing:
+        stroke->setHealing(int(spotHealingMode_));
+        brushLabel_ = QStringLiteral("Spot Healing");
+        break;
+    case PaintTool::CloneStamp: {
+        // Taken when the stroke starts: the layer's own pixels, or the canvas as it shows every layer.
+        const QImage sample = cloneSettings_.sampleAllLayers ? stroke->canvasSample(flattenDocument(*document_), *offset)
+                                                             : stroke->shiftedSample(*offset);
+        if (sample.isNull()) return false;
+        stroke->setSample(sample);
+        cloneOffset_ = offset;
+        brushLabel_ = QStringLiteral("Clone Stamp");
+        break;
+    }
+    case PaintTool::Blur: {
+        // A softened copy of the layer (or its mask), in place, through the brush tip.
+        const QImage sample = stroke->blurredSample(settings.blurRadius);
+        if (sample.isNull()) return false;
+        stroke->setSample(sample);
+        brushLabel_ = QStringLiteral("Blur");
+        break;
+    }
+    }
     brush_ = stroke;
     brushPressure_ = std::isfinite(pressure) ? pressure : 1;
     appendToBrush(point, brushPressure_);
@@ -53,13 +114,19 @@ bool EditorSession::beginBrushStroke(QPointF point, double pressure, double zoom
 }
 
 void EditorSession::continueBrushStroke(QPointF point, double pressure, double zoom) {
+    if (warp_) {
+        const QRectF dirty = warp_->append(point);
+        if (lastBrushPoint_) lastBrushPoint_->first = point;
+        if (!dirty.isEmpty()) emit brushPainted(dirty);
+        return;
+    }
     if (!brush_) return;
     brushPointer_ = point;
     if (std::isfinite(pressure)) brushPressure_ = pressure;
     // With Smoothing on, the brush trails the pointer on a string and moves only once the string is taut; the
     // string's length is in screen points, so it feels the same at any zoom.
-    if (brushSettings_.smoothing > 0 && brushAnchor_) {
-        const double radius = brushSettings_.smoothing / std::max(0.01, zoom);
+    if (brush_->settings().smoothing > 0 && brushAnchor_) {
+        const double radius = brush_->settings().smoothing / std::max(0.01, zoom);
         const QPointF delta = point - *brushAnchor_;
         const double distance = std::hypot(delta.x(), delta.y());
         if (distance <= radius) return;
@@ -81,18 +148,32 @@ void EditorSession::endBrushStroke() {
         commitGradient(); // Switching layers applies a pending gradient, as in Photoshop.
         return;
     }
+    if (warp_) {
+        finishWarp();
+        return;
+    }
     if (!brush_) return;
     const std::shared_ptr<BrushStroke> stroke = brush_;
     // Smoothing leaves the brush short of the pointer; the stroke ends where the hand did.
-    if (brushPointer_ && brushAnchor_ && *brushPointer_ != *brushAnchor_ && brushSettings_.smoothing > 0) {
+    if (brushPointer_ && brushAnchor_ && *brushPointer_ != *brushAnchor_ && stroke->settings().smoothing > 0) {
         appendToBrush(*brushPointer_, brushPressure_);
         if (lastBrushPoint_) lastBrushPoint_->first = *brushPointer_;
     }
     stroke->flush();
-    const QRectF dirty = stroke->takeDirtyDocumentRect();
+    // Spot Healing rebuilds the washed-over area from what's around it now.
+    if (stroke->isHealing()) stroke->heal(QRandomGenerator::global()->generate());
+    stroke->takeDirtyDocumentRect();
     brush_.reset();
     brushAnchor_.reset();
     brushPointer_.reset();
+    const QString label = stroke->isMask() ? QStringLiteral("Paint Mask")
+                          : stroke->settings().erasing ? QStringLiteral("Erase")
+                          : !brushLabel_.isEmpty() ? brushLabel_
+                                                   : QStringLiteral("Brush Stroke");
+    commitStroke(stroke, label);
+}
+
+void EditorSession::commitStroke(const std::shared_ptr<BrushStroke>& stroke, const QString& label) {
     const Layer* layer = document_ ? document_->layer(stroke->layerID()) : nullptr;
     if (!layer) {
         emit canvasPreviewChanged();
@@ -104,7 +185,6 @@ void EditorSession::endBrushStroke() {
         return;
     }
     const QUuid id = stroke->layerID();
-    const QString label = stroke->isMask() ? QStringLiteral("Paint Mask") : stroke->settings().erasing ? QStringLiteral("Erase") : QStringLiteral("Brush Stroke");
     edit(label, [&](Document& doc) {
         Layer* target = doc.layer(id);
         if (!target) return;
@@ -116,12 +196,53 @@ void EditorSession::endBrushStroke() {
         target->transform = result.transform;
         if (result.grownMask && target->mask) target->mask->pixels = *result.grownMask;
     });
-    Q_UNUSED(dirty);
+}
+
+// The finished Smudge or Liquify, painted into the layer's pixels along the stroke as one undo step.
+void EditorSession::finishWarp() {
+    const std::shared_ptr<WarpStroke> warp = std::exchange(warp_, nullptr);
+    const Layer* layer = document_ ? document_->layer(warp->layerID()) : nullptr;
+    if (!layer || warp->points().isEmpty()) {
+        emit canvasPreviewChanged();
+        return;
+    }
+    BrushSettings settings = brushSettings_;
+    // A hard tip a little wider than the brush covers everything the stroke moved.
+    settings.diameter = std::min(BrushSettings::maxDiameter, warp->diameter() + 4);
+    settings.hardness = 1;
+    settings.opacity = 1;
+    settings.airbrushFalloff = settings.erasing = settings.pressureSize = settings.pressureOpacity = false;
+    settings.antialiased = true;
+    settings.smoothing = 0;
+    auto stroke = std::make_shared<BrushStroke>(*layer, document_->size(), settings);
+    if (!stroke->isValid()) {
+        emit canvasPreviewChanged();
+        return;
+    }
+    if (auto clip = currentSelectionClip()) stroke->setSelectionClip(std::move(*clip));
+    stroke->setSample(stroke->canvasSample(warp->image(), QPointF()), true);
+    // A point every twentieth of the tip's width covers what every dab did.
+    const double spacing = std::max(1.0, warp->diameter() * 0.05);
+    std::optional<QPointF> kept;
+    const QList<QPointF>& points = warp->points();
+    for (qsizetype index = 0; index < points.size(); ++index) {
+        const QPointF point = points[index];
+        if (kept && index < points.size() - 1 && std::hypot(point.x() - kept->x(), point.y() - kept->y()) < spacing) continue;
+        stroke->append(point);
+        kept = point;
+    }
+    stroke->flush();
+    commitStroke(stroke, blurToolModeName(warp->mode()));
 }
 
 void EditorSession::cancelBrushStroke() {
     if (gradient_) {
         cancelGradient();
+        return;
+    }
+    if (warp_) {
+        warp_.reset();
+        emit canvasPreviewChanged();
         return;
     }
     if (!brush_) return;
@@ -137,10 +258,12 @@ void EditorSession::setBrushSettings(BrushSettings settings) {
     settings.hardness = std::clamp(finite(settings.hardness, 1), 0.0, 1.0);
     settings.opacity = std::clamp(finite(settings.opacity, 1), 0.01, 1.0);
     settings.smoothing = std::clamp(finite(settings.smoothing, 0), 0.0, 100.0);
+    settings.blurRadius = std::clamp(finite(settings.blurRadius, 5), 0.5, 50.0);
     const BrushSettings& old = brushSettings_;
     if (old.diameter == settings.diameter && old.hardness == settings.hardness && old.opacity == settings.opacity &&
         old.smoothing == settings.smoothing && old.color == settings.color && old.pressureSize == settings.pressureSize &&
-        old.pressureOpacity == settings.pressureOpacity && old.antialiased == settings.antialiased)
+        old.pressureOpacity == settings.pressureOpacity && old.antialiased == settings.antialiased &&
+        old.blurRadius == settings.blurRadius)
         return;
     brushSettings_ = settings;
     emit brushSettingsChanged();
@@ -169,6 +292,64 @@ void EditorSession::changeBrushHardness(bool increase) {
     const double step = increase ? std::floor(quarter + 0.001) + 1 : std::ceil(quarter - 0.001) - 1;
     settings.hardness = std::clamp(step, 0.0, 4.0) / 4;
     setBrushSettings(settings);
+}
+
+void EditorSession::setSpotHealingMode(SpotHealingMode mode) {
+    if (spotHealingMode_ == mode) return;
+    spotHealingMode_ = mode;
+    emit brushSettingsChanged();
+}
+
+void EditorSession::setBlurMode(BlurToolMode mode) {
+    if (blurMode_ == mode || isPainting()) return;
+    blurMode_ = mode;
+    emit brushSettingsChanged();
+}
+
+void EditorSession::setBlurRadius(double radius) {
+    BrushSettings settings = brushSettings_;
+    settings.blurRadius = radius;
+    setBrushSettings(settings);
+}
+
+void EditorSession::setCloneSettings(const CloneSettings& settings) {
+    if (cloneSettings_ == settings) return;
+    cloneSettings_ = settings;
+    emit brushSettingsChanged();
+}
+
+void EditorSession::setCloneSource(QPointF point) {
+    if (!std::isfinite(point.x()) || !std::isfinite(point.y())) return;
+    cloneSource_ = point;
+    cloneOffset_.reset();
+    emit brushSettingsChanged();
+}
+
+std::optional<QPointF> EditorSession::cloneStrokeOffset(QPointF point) const {
+    if (!cloneSource_) return std::nullopt;
+    if (cloneSettings_.aligned && cloneOffset_) return cloneOffset_;
+    return QPointF(std::round(cloneSource_->x() - point.x()), std::round(cloneSource_->y() - point.y()));
+}
+
+std::optional<QPointF> EditorSession::cloneSamplePoint(QPointF point) const {
+    if (!cloneSource_) return std::nullopt;
+    if (!cloneOffset_ || !(cloneSettings_.aligned || brush_)) return cloneSource_;
+    return point + *cloneOffset_;
+}
+
+void EditorSession::cycleRetouchMode(PaintTool tool) {
+    if (isPainting()) return;
+    switch (tool) {
+    case PaintTool::SpotHealing: setSpotHealingMode(SpotHealingMode((int(spotHealingMode_) + 1) % 3)); break;
+    case PaintTool::Blur: setBlurMode(BlurToolMode((int(blurMode_) + 1) % 3)); break;
+    case PaintTool::CloneStamp: {
+        CloneSettings settings = cloneSettings_;
+        settings.sampleAllLayers = !settings.sampleAllLayers;
+        setCloneSettings(settings);
+        break;
+    }
+    case PaintTool::Brush: setBrushErasing(!brushErasing_); break;
+    }
 }
 
 std::optional<QPointF> EditorSession::shiftLineStart() const {

@@ -315,8 +315,9 @@ void EditorSession::setSelectedLayersOpacity(double opacity) {
     });
 }
 
-void EditorSession::typeOpacityDigit(int digit, qint64 timeMs) {
-    if (digit < 0 || digit > 9 || !activeLayer()) return;
+void EditorSession::typeOpacityDigit(int digit, qint64 timeMs, OpacityKeys target) {
+    if (digit < 0 || digit > 9 || isPainting()) return;
+    if (target == OpacityKeys::Layers && !activeLayer()) return;
     int percent = digit == 0 ? 100 : digit * 10;
     if (pendingOpacityDigit_ && timeMs - pendingOpacityDigit_->second < 600) {
         percent = std::max(1, pendingOpacityDigit_->first * 10 + digit);
@@ -324,7 +325,21 @@ void EditorSession::typeOpacityDigit(int digit, qint64 timeMs) {
     } else {
         pendingOpacityDigit_ = std::make_pair(digit, timeMs);
     }
-    setSelectedLayersOpacity(percent / 100.0);
+    switch (target) {
+    case OpacityKeys::Layers: setSelectedLayersOpacity(percent / 100.0); break;
+    case OpacityKeys::Brush: {
+        BrushSettings settings = brushSettings_;
+        settings.opacity = percent / 100.0;
+        setBrushSettings(settings);
+        break;
+    }
+    case OpacityKeys::Gradient: {
+        GradientSettings settings = gradientSettings_;
+        settings.opacity = percent / 100.0;
+        setGradientSettings(settings);
+        break;
+    }
+    }
 }
 
 } // namespace pe

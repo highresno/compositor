@@ -57,12 +57,19 @@ void StepField::keyPressEvent(QKeyEvent* event) {
 
 // MARK: - NumberControl
 
+void NumberControl::setTitle(const QString& title) {
+    if (label_->text() == title) return;
+    label_->setText(title);
+    label_->setToolTip(tr("Drag sideways to change %1").arg(title));
+}
+
 NumberControl::NumberControl(const QString& title, int minimum, int maximum, bool slider, const QString& unit, QWidget* parent)
     : QWidget(parent), minimum_(minimum), maximum_(maximum) {
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(int(Theme::size(QStringLiteral("size.toolHeader.controlSpacing"))));
     auto* label = new ScrubLabel(title, this);
+    label_ = label;
     label->setObjectName(QStringLiteral("ToolHeaderLabel"));
     label->setToolTip(tr("Drag sideways to change %1").arg(title));
     // Scrubbing moves a step a point; the fractional rest carries over so slow drags still move.
