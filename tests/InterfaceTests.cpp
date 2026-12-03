@@ -212,6 +212,30 @@ private slots:
         QCOMPARE(inside->parentID, folder);
     }
 
+    void altDraggingARowDuplicatesIt() {
+        addPixels(session(), "Inside", QRectF(0, 0, 50, 50), Qt::red);
+        session().addGroup();
+        const QUuid folder = session().activeLayer()->id;
+        auto* list = window_->layersPanel()->findChild<LayerListView*>();
+        auto* model = static_cast<LayerListModel*>(list->model());
+        const QRect from = list->visualRect(model->index(1));
+        const QRect onto = list->visualRect(model->index(0));
+        QTest::mousePress(list->viewport(), Qt::LeftButton, {}, QPoint(from.right() - 30, from.center().y()));
+        QTest::mouseMove(list->viewport(), QPoint(from.right() - 30, from.center().y() - 10));
+        QTest::mouseMove(list->viewport(), QPoint(onto.right() - 30, onto.center().y()));
+        QTest::mouseRelease(list->viewport(), Qt::LeftButton, Qt::AltModifier, QPoint(onto.right() - 30, onto.center().y()));
+        QCOMPARE(session().history().undoLabel(), QStringLiteral("Duplicate Layer"));
+        int inFolder = 0, atRoot = 0;
+        for (const Layer& layer : session().document()->layers) {
+            if (layer.name == QLatin1String("Inside copy") && layer.parentID == folder) ++inFolder;
+            if (layer.name == QLatin1String("Inside") && layer.parentID.isNull()) ++atRoot;
+        }
+        QCOMPARE(inFolder, 1);
+        QCOMPARE(atRoot, 1);
+        session().undo();
+        QCOMPARE(int(session().document()->layers.size()), 3);
+    }
+
     void footerButtonsAddAndDelete() {
         auto* panel = window_->layersPanel();
         const int before = int(session().document()->layers.size());
@@ -961,6 +985,37 @@ private slots:
         QVERIFY(!strip->tabs()[0].closable);
         QVERIFY(!strip->closeRect(strip->tabs()[0].id));
         session().newDocument(400, 300, 72, QColor(Qt::white)); // As init() left it, for cleanup().
+    }
+
+    void layersDraggedOntoAnotherProjectsTab() {
+        ProjectTabStrip* strip = window_->projectTabs();
+        EditorSession* first = window_->session();
+        addPixels(*first, "Red", QRectF(10, 10, 50, 50), Qt::red);
+        QTest::keyClick(window_.get(), Qt::Key_N, Qt::ControlModifier);
+        EditorSession* second = window_->session();
+        second->newDocument(200, 100, 72, QColor(Qt::white));
+        const QUuid secondID = strip->tabs()[1].id;
+        QTest::mouseClick(strip, Qt::LeftButton, {}, strip->tabRect(strip->tabs()[0].id)->center().toPoint());
+        QCOMPARE(window_->session(), first);
+        QTest::qWait(10);
+        auto* list = window_->layersPanel()->findChild<LayerListView*>();
+        auto* model = static_cast<LayerListModel*>(list->model());
+        QCOMPARE(model->layerAt(0)->name, QString("Red"));
+        const QRect row = list->visualRect(model->index(0));
+        const QPoint from(row.right() - 30, row.center().y());
+        const QPoint onto = list->viewport()->mapFromGlobal(strip->mapToGlobal(strip->tabRect(secondID)->center().toPoint()));
+        QTest::mousePress(list->viewport(), Qt::LeftButton, {}, from);
+        QTest::mouseMove(list->viewport(), from + QPoint(0, 12));
+        QTest::mouseMove(list->viewport(), onto);
+        QTest::mouseRelease(list->viewport(), Qt::LeftButton, {}, onto);
+        QCOMPARE(window_->session(), second);
+        QCOMPARE(second->document()->layers.size(), 2);
+        QCOMPARE(second->document()->layers.last().name, QString("Red"));
+        QCOMPARE(second->history().undoLabel(), QString("Paste"));
+        QCOMPARE(first->document()->layers.size(), 2);
+        second->close();
+        QVERIFY(window_->closeProjectTab(secondID));
+        QCOMPARE(window_->session(), first);
     }
 
     void adjustmentPanelsPreviewAndApply() {

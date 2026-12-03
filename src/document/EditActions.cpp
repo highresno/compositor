@@ -501,13 +501,14 @@ std::optional<QImage> EditorSession::copySelection() {
         auto copied = renderSelectedPixels();
         if (!copied) return std::nullopt;
         pixelClipboard_ = copied;
-        copiedLayers_ = canCopyLayer() ? wholeLayerIDs() : QList<QUuid>();
+        if (canCopyLayer()) copyLayersWhole(wholeLayerIDs());
+        else layerClipboard().reset();
         // Without a selection the layer is copied whole as well: Paste brings back the layer, other apps get pixels.
         return copied->image;
     }
     if (!canCopyLayer()) return std::nullopt;
     pixelClipboard_.reset();
-    copiedLayers_ = wholeLayerIDs();
+    copyLayersWhole(wholeLayerIDs());
     return QImage();
 }
 
@@ -515,7 +516,7 @@ std::optional<QImage> EditorSession::copyMergedSelection() {
     auto copied = renderMergedPixels();
     if (!copied) return std::nullopt;
     pixelClipboard_ = copied;
-    copiedLayers_.clear();
+    layerClipboard().reset();
     return copied->image;
 }
 
@@ -528,7 +529,72 @@ std::optional<QImage> EditorSession::cutSelection() {
 
 void EditorSession::forgetCopy() {
     pixelClipboard_.reset();
-    copiedLayers_.clear();
+    layerClipboard().reset();
+}
+
+std::optional<EditorSession::CopiedLayers>& EditorSession::layerClipboard() {
+    static std::optional<CopiedLayers> clipboard;
+    return clipboard;
+}
+
+void EditorSession::receiveLayers(const EditorSession& source, const QList<QUuid>& ids) {
+    if (!document_ || !canEditLayers() || !source.document_ || &source == this || ids.isEmpty()) return;
+    QSet<QUuid> included;
+    for (const QUuid& id : ids) {
+        included.insert(id);
+        included.unite(source.document_->descendantIDs(id));
+    }
+    CopiedLayers copied{source.document_->id, ids, {}};
+    for (const Layer& layer : source.document_->layers)
+        if (included.contains(layer.id)) copied.layers.append(layer);
+    pasteLayers(copied);
+}
+
+void EditorSession::copyLayersWhole(const QList<QUuid>& ids) {
+    if (!document_ || ids.isEmpty()) {
+        layerClipboard().reset();
+        return;
+    }
+    QSet<QUuid> included;
+    for (const QUuid& id : ids) {
+        included.insert(id);
+        included.unite(document_->descendantIDs(id));
+    }
+    CopiedLayers copied{document_->id, ids, {}};
+    for (const Layer& layer : document_->layers)
+        if (included.contains(layer.id)) copied.layers.append(layer);
+    layerClipboard() = std::move(copied);
+}
+
+// Layers copied in another project: new ones, above the active layer (in its folder), keeping their own folders and
+// clipping among themselves.
+void EditorSession::pasteLayers(const CopiedLayers& copied) {
+    if (copied.layers.isEmpty() || document_->layers.size() + copied.layers.size() > DocumentLimits::maxLayers) return;
+    commitTransform();
+    finishOpacityEdit();
+    QHash<QUuid, QUuid> mapping;
+    for (const Layer& layer : copied.layers) mapping.insert(layer.id, QUuid::createUuid());
+    QList<QUuid> roots;
+    for (const QUuid& id : copied.roots)
+        if (mapping.contains(id)) roots.append(mapping.value(id));
+    edit(QStringLiteral("Paste"), [&](Document& doc) {
+        const Layer* active = doc.layer(doc.activeLayerID);
+        const QUuid parent = active ? (active->isGroup ? active->id : active->parentID) : QUuid();
+        int index = std::clamp(newLayerIndex(doc), 0, int(doc.layers.size()));
+        for (Layer layer : copied.layers) {
+            const QUuid oldID = layer.id;
+            layer.id = mapping.value(oldID);
+            layer.parentID = mapping.contains(layer.parentID) ? mapping.value(layer.parentID) : parent;
+            layer.maskSourceID = mapping.value(layer.maskSourceID);
+            doc.layers.insert(index++, layer);
+        }
+        if (!roots.isEmpty()) {
+            adoptClipping(roots.first(), doc.layers);
+            doc.activeLayerID = roots.last();
+        }
+        releaseDetachedClipping(doc.layers);
+    });
+    if (!roots.isEmpty()) selectLayers(QSet<QUuid>(roots.begin(), roots.end()), roots.last());
 }
 
 void EditorSession::addPixelLayer(const QImage& image, QPoint origin, const QString& label, bool besideFolder) {
@@ -560,14 +626,20 @@ void EditorSession::addPixelLayer(const QImage& image, QPoint origin, const QStr
 
 void EditorSession::paste() {
     if (!document_ || !canEditLayers()) return;
-    if (!copiedLayers_.isEmpty()) {
-        QList<QUuid> present;
-        for (const QUuid& id : copiedLayers_)
-            if (document_->layer(id)) present.append(id);
-        if (!present.isEmpty()) {
-            duplicateLayers(present, QStringLiteral("Paste"));
-            return;
+    if (const auto& copied = layerClipboard()) {
+        if (copied->documentID == document_->id) {
+            QList<QUuid> present;
+            for (const QUuid& id : copied->roots)
+                if (document_->layer(id)) present.append(id);
+            if (!present.isEmpty()) {
+                duplicateLayers(present, QStringLiteral("Paste"));
+                return;
+            }
         }
+        // From another project, or deleted here since: the copies as they were.
+        const CopiedLayers layers = *copied;
+        pasteLayers(layers);
+        return;
     }
     if (pixelClipboard_) addPixelLayer(pixelClipboard_->image, pixelClipboard_->origin, QStringLiteral("Paste"), true);
 }

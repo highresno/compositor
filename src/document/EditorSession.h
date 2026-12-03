@@ -113,6 +113,8 @@ public:
     // bottom, or else on top.
     bool canPlaceLayer(const QUuid& id, const QUuid& parent) const;
     bool placeLayer(const QUuid& id, const QUuid& parent, const QUuid& above = {}, bool atBottom = false);
+    // Alt-drag in the Layers panel: a copy of the layer (a folder with its contents) placed there; "Duplicate Layer".
+    bool duplicateLayerTo(const QUuid& id, const QUuid& parent, const QUuid& above = {}, bool atBottom = false);
     const QSet<QUuid>& collapsedGroups() const { return collapsed_; }
     void toggleGroupExpansion(const QUuid& id);
 
@@ -611,10 +613,12 @@ public:
     std::optional<QImage> copySelection();
     std::optional<QImage> copyMergedSelection();
     std::optional<QImage> cutSelection();
-    bool hasCopy() const { return pixelClipboard_.has_value() || !copiedLayers_.isEmpty(); }
+    bool hasCopy() const { return pixelClipboard_.has_value() || layerClipboard().has_value(); }
     void forgetCopy(); // Something else was copied since.
     void paste();      // What Copy kept here.
     void pasteImage(const QImage& image); // From another app: centered.
+    // Layers dragged here from another project (folders with what they hold), one "Paste" step here.
+    void receiveLayers(const EditorSession& source, const QList<QUuid>& ids);
     // Ctrl+J: the selection's pixels as a new layer in place; with no selection, Duplicate Layer.
     void layerViaCopy();
 
@@ -851,7 +855,17 @@ private:
     void applyDistortPreview(Document& shown) const;
     void moveAlignmentItems(const QList<AlignmentItem>& items, const QList<QPointF>& offsets, const QString& label);
     std::optional<PixelClipboard> pixelClipboard_;
-    QList<QUuid> copiedLayers_;
+    // Layers copied whole, shared by every open project so they paste into another: their values with whatever's
+    // inside the folders among them, bottom to top, and the project they came from (where Paste duplicates them in
+    // place instead).
+    struct CopiedLayers {
+        QUuid documentID;
+        QList<QUuid> roots;
+        QList<Layer> layers;
+    };
+    static std::optional<CopiedLayers>& layerClipboard();
+    void copyLayersWhole(const QList<QUuid>& ids);
+    void pasteLayers(const CopiedLayers& copied);
     QList<QUuid> wholeLayerIDs() const; // Selected layers, leaving out any inside a selected folder.
     void addPixelLayer(const QImage& image, QPoint origin, const QString& label, bool besideFolder);
     std::optional<Selection> selectionMoveOrigin_;

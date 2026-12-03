@@ -166,6 +166,17 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
         if (adjustmentMenu_ && adjustmentMenu_->menuAction()->isEnabled()) adjustmentMenu_->popup(at);
     });
     connect(page->layers, &LayersPanel::editAdjustmentRequested, this, &MainWindow::editLayerAdjustment);
+    // Layers dragged onto another project's tab are copied there, and that project shows.
+    connect(page->layers, &LayersPanel::layersDroppedOutside, this, [this, session](const QList<QUuid>& ids, const QPoint& global) {
+        const auto id = tabs_->tabAt(tabs_->mapFromGlobal(global));
+        if (!id || !canSwitch()) return;
+        for (Page* target : projects_)
+            if (target->id == *id && target->session != session && target->session->document()) {
+                target->session->receiveLayers(*session, ids);
+                showPage(target);
+                return;
+            }
+    });
     connect(page->layers, &LayersPanel::editTextRequested, this, [this] {
         selectTool(Tool::Type);
         session_->editActiveText();

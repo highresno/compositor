@@ -110,6 +110,8 @@ signals:
     // A double-click on an adjustment layer's thumbnail opens its settings.
     void editAdjustmentRequested(const QUuid& id);
     void editTextRequested(const QUuid& id);
+    // A row dragged out of the list and let go there (global coordinates): onto another project's tab, it's copied.
+    void layersDroppedOutside(const QList<QUuid>& ids, const QPoint& globalPoint);
 
 protected:
     void mousePressEvent(QMouseEvent* event) override;
@@ -143,6 +145,7 @@ private:
     bool swiping_ = false;
     bool swipeVisible_ = false;
     bool dragging_ = false;
+    bool dropCopies_ = false; // Alt was held as the drag was let go: Alt-drag duplicates.
     DropTarget drop_;
     // Alt-dragging an effect onto another layer copies it there.
     std::optional<std::pair<QUuid, LayerEffectKind>> effectDrag_;

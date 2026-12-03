@@ -475,6 +475,18 @@ bool EditorSession::canPlaceLayer(const QUuid& id, const QUuid& parent) const {
     return parent != id && folder && folder->isGroup && !document_->descendantIDs(id).contains(parent);
 }
 
+bool EditorSession::duplicateLayerTo(const QUuid& id, const QUuid& parent, const QUuid& above, bool atBottom) {
+    if (!canPlaceLayer(id, parent)) return false;
+    beginEdit(QStringLiteral("Duplicate Layer"));
+    duplicateLayers({id});
+    const QUuid copy = document_ ? document_->activeLayerID : QUuid();
+    const bool made = !copy.isNull() && copy != id;
+    // Dropped just above the original, the copy is already where it goes and placing it changes nothing.
+    if (made) placeLayer(copy, parent, above, atBottom);
+    endEdit();
+    return made;
+}
+
 bool EditorSession::placeLayer(const QUuid& id, const QUuid& parent, const QUuid& above, bool atBottom) {
     if (!canPlaceLayer(id, parent) || above == id) return false;
     finishOpacityEdit();

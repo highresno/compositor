@@ -187,6 +187,38 @@ private slots:
         QVERIFY(merged);
         QCOMPARE(merged->pixel(5, 5), qRgb(255, 0, 0));
     }
+    void copiedLayersPasteIntoAnotherProject() {
+        EditorSession source, target;
+        source.newDocument(100, 100, 72, QColor(Qt::white));
+        target.newDocument(80, 80, 72, QColor(Qt::white));
+        const QUuid inside = addPixels(source, QRectF(5, 5, 20, 20), Qt::red, QStringLiteral("Inside"));
+        source.addGroup();
+        const QUuid folder = source.activeLayer()->id;
+        QVERIFY(source.placeLayer(inside, folder));
+        source.selectLayers({folder}, folder);
+        source.copySelection();
+        QVERIFY(target.hasCopy());
+        target.paste();
+        QCOMPARE(target.history().undoLabel(), QString("Paste"));
+        QCOMPARE(target.document()->layers.size(), 3);
+        const Layer* pastedFolder = target.activeLayer();
+        QVERIFY(pastedFolder->isGroup);
+        QVERIFY(pastedFolder->id != folder);
+        const Layer* found = nullptr;
+        for (const Layer& layer : target.document()->layers)
+            if (layer.name == QLatin1String("Inside")) found = &layer;
+        QVERIFY(found);
+        const Layer& pastedInside = *found;
+        QCOMPARE(pastedInside.parentID, pastedFolder->id);
+        QCOMPARE(flattenDocument(*target.document()).pixel(10, 10), qRgb(255, 0, 0));
+        // In its own project, Paste still duplicates in place.
+        source.paste();
+        QCOMPARE(source.document()->layers.size(), 5);
+        // Copying pixels from a selection elsewhere takes over.
+        target.forgetCopy();
+        QVERIFY(!source.hasCopy());
+    }
+
     void canvasSizeAroundAnAnchor() {
         EditorSession session;
         session.newDocument(100, 80, 72, QColor(Qt::white));

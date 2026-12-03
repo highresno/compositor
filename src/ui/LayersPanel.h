@@ -31,6 +31,7 @@ signals:
     void adjustmentMenuRequested(const QPoint& globalPosition); // The footer's adjustment button.
     void editAdjustmentRequested(const QUuid& id);
     void editTextRequested(const QUuid& id);
+    void layersDroppedOutside(const QList<QUuid>& ids, const QPoint& globalPoint);
 
 private:
     QWidget* buildHeader();

@@ -550,6 +550,7 @@ void LayerListView::mouseMoveEvent(QMouseEvent* event) {
             setCursor(Qt::ClosedHandCursor);
         }
         if (dragging_) {
+            setCursor((event->modifiers() & Qt::AltModifier) ? Qt::DragCopyCursor : Qt::ClosedHandCursor);
             drop_ = dropTarget(point);
             // Near the top or bottom edge the list scrolls along.
             const int edge = token("size.layerRow.height") / 2;
@@ -575,8 +576,22 @@ void LayerListView::mouseReleaseEvent(QMouseEvent* event) {
         session_->endVisibilitySwipe();
         return;
     }
+    if (dragging_ && !viewport()->rect().contains(event->position().toPoint())) {
+        // Out of the list: maybe onto another project.
+        const QUuid moving = pressedLayer_;
+        QList<QUuid> ids = session_->selectedLayerIDs().contains(moving) ? QList<QUuid>() : QList<QUuid>{moving};
+        if (ids.isEmpty())
+            for (const Layer& layer : session_->document()->layers)
+                if (session_->selectedLayerIDs().contains(layer.id)) ids.append(layer.id);
+        drop_ = {};
+        finishDrag(false);
+        emit layersDroppedOutside(ids, event->globalPosition().toPoint());
+        QListView::mouseReleaseEvent(event);
+        return;
+    }
     if (dragging_) {
         drop_ = dropTarget(event->position().toPoint());
+        dropCopies_ = event->modifiers() & Qt::AltModifier;
     } else if (!pressedLayer_.isNull() && session_->selectedLayerIDs().size() > 1) {
         // A plain click inside a multiple selection chooses just that layer once the button comes up without a drag.
         session_->selectLayers({pressedLayer_}, pressedLayer_);
@@ -593,7 +608,10 @@ void LayerListView::finishDrag(bool drop) {
     drop_ = {};
     unsetCursor();
     viewport()->update();
-    if (drop && target.valid) session_->placeLayer(moving, target.parent, target.above, target.atBottom);
+    if (!drop || !target.valid) return;
+    // Alt held as it's let go: a copy goes there instead.
+    if (std::exchange(dropCopies_, false)) session_->duplicateLayerTo(moving, target.parent, target.above, target.atBottom);
+    else session_->placeLayer(moving, target.parent, target.above, target.atBottom);
 }
 
 void LayerListView::leaveEvent(QEvent* event) {
