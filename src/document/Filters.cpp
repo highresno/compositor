@@ -242,6 +242,7 @@ FilterSettings FilterSettings::normalized() const {
     s.rimLight = rimLight.normalized();
     s.volumetric = volumetric.normalized();
     s.background = background.normalized();
+    s.cameraRaw = cameraRaw.normalized();
     return s;
 }
 
@@ -943,6 +944,7 @@ bool isIdentity(Kind kind, const FilterSettings& settings) {
     case Kind::LensCorrection: return s.distortion == 0;
     case Kind::LensEffects: return s.lens.isIdentity();
     case Kind::RimLight: return s.rimLight.isIdentity();
+    case Kind::CameraRaw: return s.cameraRaw.isIdentity();
     case Kind::VolumetricLight: return s.volumetric.isIdentity();
     case Kind::ProgressiveBlur: return std::max(s.progressiveFrom, s.progressiveTo) == 0;
     case Kind::RGBSplit: return s.rgbSplitDistance == 0 && s.rgbSplitBlur == 0;
@@ -965,7 +967,7 @@ double margin(Kind kind, const FilterSettings& settings) {
 QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const FilterJob& job) {
     if (image.isNull() || isIdentity(kind, settings)) return image;
     const FilterSettings s = settings.normalized();
-    const bool eightBit = kind == Kind::LensEffects || kind == Kind::RimLight || kind == Kind::VolumetricLight || kind == Kind::RemoveBackground || kind == Kind::ContentAwareFill || kind == Kind::ReduceNoise || kind == Kind::LensCorrection || kind == Kind::Dither || kind == Kind::Scanlines;
+    const bool eightBit = kind == Kind::LensEffects || kind == Kind::RimLight || kind == Kind::VolumetricLight || kind == Kind::RemoveBackground || kind == Kind::CameraRaw || kind == Kind::ContentAwareFill || kind == Kind::ReduceNoise || kind == Kind::LensCorrection || kind == Kind::Dither || kind == Kind::Scanlines;
     Buffer buffer = eightBit ? Buffer{} : toBuffer(image);
     switch (kind) {
     case Kind::GaussianBlur: buffer = gaussian(buffer, s, job); break;
@@ -995,6 +997,12 @@ QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const
     case Kind::Scanlines: return scanlines(image, s.scanlines).convertToFormat(image.format());
     case Kind::ContentAwareFill: return contentAwareFill(image, job);
     case Kind::LensEffects: return LensEffects::apply(image, s.lens, job.side);
+    case Kind::CameraRaw: {
+        CameraRawRun run = job.cameraRaw;
+        run.scale = job.scale;
+        run.seed = job.seed;
+        return CameraRaw::apply(image, s.cameraRaw, run);
+    }
     case Kind::RemoveBackground:
         if (job.subject.isNull()) return {};
         return SubjectRemoval::cutOut(image, job.subject, s.background);

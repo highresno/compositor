@@ -258,6 +258,7 @@ public:
         bool previewScaled = false;
         QImage subject, depth; // Rim Light's and Volumetric Light's, found as it opened.
         bool finding = false;  // A model is still looking for them; the layer's transparency stands in meanwhile. // `shown` is a smaller copy, which OK makes again at full size.
+        CameraRawView cameraRaw; // Camera Raw's panel and canvas tools.
     };
     // Layer › New Adjustment Layer: above the active layer, named for its kind ("New Levels Adjustment"); Gradient Map
     // runs from the foreground to the background color, Grain gets a pattern of its own. Returns the new layer.
@@ -286,6 +287,20 @@ public:
     void moveVolumetricLight(QPointF point);
     void moveRGBSplitCenter(QPointF point);
     const AdjustmentEdit* adjustmentEdit() const { return adjustment_ ? &*adjustment_ : nullptr; }
+    // MARK: Camera Raw's panel (CameraRaw.swift, CameraRawReset.swift): a section's eye, putting one back to its
+    // defaults, the panel's own view state, the white balance's Auto and the canvas tools.
+    void setCameraRawGroupShown(CameraRawGroup group, bool shown);
+    void resetCameraRaw(CameraRawGroup group);
+    // Changes what the panel shows (a page, a tool, the clipping views), redrawing the preview when that changes it.
+    void updateCameraRawView(const std::function<void(CameraRawView&)>& change);
+    // White Balance › Auto: the mode set at once, Temperature and Tint once the layer's average is known.
+    void applyCameraRawAutoWhiteBalance();
+    // The armed canvas tool at a document point: an eyedropper's sample, a point color, or a targeted drag.
+    bool cameraRawCanvasPress(QPointF documentPoint);
+    void cameraRawCanvasDrag(QPointF documentPoint);
+    void cameraRawCanvasRelease();
+    // The previewed RGB under the pointer, for the panel's readout; none outside the layer.
+    void updateCameraRawReadout(std::optional<QPointF> documentPoint);
     void updateAdjustment(const AdjustmentSettings& settings, bool preview);
     // OK: the adjustment at full size into the layer, "Levels", "Curves" and so on. Settings that change nothing record nothing.
     void commitAdjustment();
@@ -511,6 +526,7 @@ signals:
     void brushPainted(const QRectF& documentRect); // A stroke in progress changed this part of the canvas.
     void paintRefused(const QString& message);
     void subjectSelected();
+    void cameraRawReadoutChanged();
     void brushSettingsChanged();
     void paletteChanged();
     void colorPickerChanged(); // Opened, closed, or its color moved.
@@ -543,6 +559,7 @@ private:
     void findSubject();
     void takeFound(const Found& found);
     void commitBackgroundMask(const AdjustmentEdit& job);
+    void renderCameraRawPreview(AdjustmentEdit& edit);
     FilterSettings filterSettings_; // The filters' settings as last applied, which each opens with.
     void growForFilter(AdjustmentEdit& edit);
     struct HueTarget { ColorRange range; RangeAdjustment start; };

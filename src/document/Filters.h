@@ -9,6 +9,7 @@
 #include "document/LensEffects.h"
 #include "document/LightEffects.h"
 #include "document/SubjectRemoval.h"
+#include "document/CameraRaw.h"
 #include <optional>
 #include <vector>
 
@@ -145,6 +146,7 @@ struct FilterSettings {
     RimLightSettings rimLight;
     VolumetricLightSettings volumetric;
     BackgroundSettings background; // Remove Background.
+    CameraRawSettings cameraRaw;
 
     // Every value within its range; non-finite ones back at their defaults.
     FilterSettings normalized() const;
@@ -176,12 +178,14 @@ struct FilterJob {
     // enlarged or shrunk to the image as needed; null when there's none.
     QImage subject;
     QImage depth;
+    // Camera Raw's preview views (clipping, the sharpen mask, a point color), its grain seed and measured brightness.
+    CameraRawRun cameraRaw;
 };
 
 namespace Filters {
 
 enum class Kind { GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, RGBSplit, LensEffects, AddNoise, Vignette, BloomGlow, TonalContrast, Dither, Scanlines,
-                  VolumetricLight, RimLight, LensCorrection, RemoveBackground, ContentAwareFill };
+                  VolumetricLight, RimLight, LensCorrection, CameraRaw, RemoveBackground, ContentAwareFill };
 
 // Slow enough at full size that its preview runs on a smaller copy.
 inline bool isSlow(Kind kind) { return kind == Kind::LensEffects || kind == Kind::RimLight || kind == Kind::VolumetricLight; }

@@ -226,6 +226,7 @@ QString adjustmentName(AdjustmentKind kind) {
     case AdjustmentKind::LensCorrection: return QObject::tr("Lens Correction");
     case AdjustmentKind::VolumetricLight: return QObject::tr("Volumetric Light");
     case AdjustmentKind::RimLight: return QObject::tr("Rim Light");
+    case AdjustmentKind::CameraRaw: return QObject::tr("Camera Raw Filter");
     case AdjustmentKind::RemoveBackground: return QObject::tr("Remove Background");
     case AdjustmentKind::ContentAwareFill: return QObject::tr("Content-Aware Fill");
     }
@@ -250,6 +251,7 @@ std::optional<Filters::Kind> filterKind(AdjustmentKind kind) {
     case AdjustmentKind::LensCorrection: return Filters::Kind::LensCorrection;
     case AdjustmentKind::VolumetricLight: return Filters::Kind::VolumetricLight;
     case AdjustmentKind::RimLight: return Filters::Kind::RimLight;
+    case AdjustmentKind::CameraRaw: return Filters::Kind::CameraRaw;
     case AdjustmentKind::RemoveBackground: return Filters::Kind::RemoveBackground;
     case AdjustmentKind::ContentAwareFill: return Filters::Kind::ContentAwareFill;
     default: return std::nullopt;

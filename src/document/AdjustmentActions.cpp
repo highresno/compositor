@@ -203,6 +203,39 @@ void EditorSession::refindSubject() {
     emit adjustmentChanged();
 }
 
+// Camera Raw previews at full size (Filters.swift prepared: native detail through slider drags), and measures the
+// graded pixels for its histogram before any clipping paint.
+void EditorSession::renderCameraRawPreview(AdjustmentEdit& edit) {
+    CameraRawView& view = edit.cameraRaw;
+    if (!view.brightness) view.brightness = CameraRaw::brightness(edit.original);
+    const CameraRawSettings rendered = edit.settings.filter.cameraRaw.showing(view.shown);
+    FilterJob job = filterJob(edit);
+    job.cameraRaw.brightness = view.brightness;
+    AdjustmentSettings grade = edit.settings;
+    grade.filter.cameraRaw = rendered;
+    const bool active = edit.preview && edit.settings.isValid();
+    QImage graded = active ? Adjustments::apply(edit.original, grade, {}, 1, job) : edit.original;
+    if (graded.isNull()) graded = edit.original;
+    view.scope = CameraRawScope::make(graded);
+    QImage shown = graded;
+    if (active) {
+        if (view.clipping || view.sharpenMask || view.visualizedPoint(rendered) >= 0) {
+            job.cameraRaw.clipping = view.clipping;
+            job.cameraRaw.sharpenMask = view.sharpenMask;
+            job.cameraRaw.visualizePointColor = view.visualizedPoint(rendered);
+            shown = Adjustments::apply(edit.original, grade, {}, 1, job);
+        } else if (view.showsShadowClipping || view.showsHighlightClipping) {
+            shown = CameraRaw::clippingOverlay(graded, view.showsShadowClipping, view.showsHighlightClipping);
+        }
+    }
+    if (!active || (shown.cacheKey() == edit.original.cacheKey())) {
+        edit.shown = QImage();
+        return;
+    }
+    if (edit.clip) shown = Adjustments::blendThroughSelection(shown, edit.original, edit.pixelToDocument, *edit.clip);
+    edit.shown = shown;
+}
+
 // Pads the layer out so a blur has somewhere to spread, on the sides that aren't at the canvas's edge; only ever grows,
 // so easing the amount back off doesn't rebuild anything (FilterEdit.growForBlur). Not for a masked layer, whose mask
 // covers its pixels as they are.
@@ -262,6 +295,11 @@ void EditorSession::renderAdjustmentPreview() {
         this->edit(QStringLiteral("Adjustment"), [&](Document& doc) {
             if (Layer* layer = doc.layer(id)) layer->extra.insert(QStringLiteral("adjustment"), record);
         });
+        return;
+    }
+    if (edit.settings.kind == AdjustmentKind::CameraRaw) {
+        renderCameraRawPreview(edit);
+        emit canvasPreviewChanged();
         return;
     }
     if (!edit.preview || edit.settings.isIdentity() || !edit.settings.isValid()) {
@@ -351,6 +389,11 @@ void EditorSession::commitAdjustment() {
     }
     AdjustmentEdit job = std::move(*adjustment_);
     adjustment_.reset();
+    if (job.settings.kind == AdjustmentKind::CameraRaw) {
+        // What OK writes is the grade as the preview shows it: a hidden section's amounts left out, no clipping paint.
+        job.settings.filter.cameraRaw = job.settings.filter.cameraRaw.showing(job.cameraRaw.shown);
+        if (job.cameraRaw.hasOverlay(job.settings.filter.cameraRaw)) job.shown = QImage();
+    }
     hueTarget_.reset();
     const Layer* layer = document_ ? document_->layer(job.layerID) : nullptr;
     // Only onto the pixels the dialog opened on.

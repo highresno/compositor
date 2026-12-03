@@ -55,12 +55,17 @@ add_library(pe_core STATIC
     src/document/LensEffects.cpp
     src/document/LightEffects.cpp
     src/document/SubjectRemoval.cpp
+    src/document/CameraRaw.cpp
+    src/document/CameraRawActions.cpp
     src/document/AdjustmentJson.cpp
     src/document/AdjustmentActions.cpp
     src/document/Viewport.cpp
     src/ml/Models.cpp
 )
 target_include_directories(pe_core PUBLIC src)
+# Camera Raw's color tables and Shadows' coefficients, measured from Photoshop by the original (resources/cameraraw).
+qt_add_resources(pe_core "cameraraw" PREFIX "/cameraraw" BASE resources/cameraraw
+    FILES resources/cameraraw/CameraRawTables.bin resources/cameraraw/CameraRawShadows.bin)
 find_package(Threads REQUIRED)
 target_link_libraries(pe_pixels PUBLIC Threads::Threads)
 target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Concurrent Threads::Threads pe_pixels)
@@ -165,7 +170,7 @@ foreach(target IN ITEMS pe_core pe_ui ${APP_TARGET})
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests)
+foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests CameraRawTests)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
     if(MSVC)

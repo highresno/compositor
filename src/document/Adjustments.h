@@ -22,7 +22,7 @@ namespace pe {
 enum class AdjustmentKind {
     Curves, Levels, HueSaturation, BlackWhite, ColorBalance, Exposure, GradientMap, Grain, Invert,
     GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, AddNoise, Vignette, BloomGlow, RGBSplit, LensEffects, TonalContrast,
-    Dither, Scanlines, VolumetricLight, RimLight, LensCorrection, RemoveBackground,
+    Dither, Scanlines, VolumetricLight, RimLight, LensCorrection, CameraRaw, RemoveBackground,
     ContentAwareFill // Edit › Content-Aware Fill…, which runs as a filter on the selection.
 };
 constexpr AdjustmentKind lastImageAdjustment = AdjustmentKind::Invert;
