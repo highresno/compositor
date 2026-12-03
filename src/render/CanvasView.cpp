@@ -48,6 +48,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         const QColor accent = Theme::color(QStringLiteral("color.accent"));
+        paintPixelGrid(painter);
         paintGrid(painter);
         paintGuides(painter);
         paintSelection(painter);
@@ -153,6 +154,31 @@ protected:
 
 private:
     // The layout grid over the document: majors in the chosen style, dotted subdivisions, both in the chosen color.
+    // One-screen-pixel lines on document pixel boundaries over the image, from 800%.
+    void paintPixelGrid(QPainter& painter) {
+        if (!canvas_->showsPixelGrid() || canvas_->viewport().zoom() < Theme::size(QStringLiteral("size.canvas.pixelGridZoom"))) return;
+        const QTransform toView = canvas_->documentToView();
+        const QRectF canvas = toView.mapRect(QRectF(QPointF(), QSizeF(session->document()->size())));
+        const QRectF area = canvas.intersected(QRectF(rect()));
+        if (area.isEmpty()) return;
+        const QTransform toDocument = toView.inverted();
+        const QPointF first = toDocument.map(area.topLeft()), last = toDocument.map(area.bottomRight());
+        QList<QLineF> lines;
+        for (int column = int(std::ceil(first.x())); column <= int(std::floor(last.x())); ++column) {
+            const double x = toView.map(QPointF(column, 0)).x();
+            lines.append(QLineF(x, area.top(), x, area.bottom()));
+        }
+        for (int row = int(std::ceil(first.y())); row <= int(std::floor(last.y())); ++row) {
+            const double y = toView.map(QPointF(0, row)).y();
+            lines.append(QLineF(area.left(), y, area.right(), y));
+        }
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.canvas.pixelGrid")), 0));
+        painter.drawLines(lines);
+        painter.restore();
+    }
+
     void paintGrid(QPainter& painter) {
         const auto grid = session->visibleGrid();
         if (!grid) return;
@@ -728,6 +754,11 @@ void CanvasView::zoomByStep(int step) {
     viewport_.setZoom(target, viewport_.center(), documentSize());
     refreshView();
     emit viewportChanged();
+}
+
+void CanvasView::setShowsPixelGrid(bool on) {
+    showsPixelGrid_ = on;
+    overlay_->update();
 }
 
 void CanvasView::resizeEvent(QResizeEvent* event) {

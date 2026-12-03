@@ -708,6 +708,38 @@ private slots:
         QCOMPARE(QSettings().value("view/gridSpacing").toInt(), 32);
     }
 
+    void pixelGridFromEightHundredPercent() {
+        CanvasView* canvas = window_->canvas();
+        auto* toggle = window_->findChild<QAction*>(QStringLiteral("pixelGridAction"));
+        QVERIFY(toggle);
+        toggle->setChecked(true);
+        const auto lineAndMiddle = [&] {
+            const QImage shown = canvas->grab().toImage();
+            const double ratio = shown.devicePixelRatio();
+            const QPoint line = (canvas->viewPoint(QPointF(200, 150.5)) * ratio).toPoint();
+            const QPoint middle = (canvas->viewPoint(QPointF(200.5, 150.5)) * ratio).toPoint();
+            // The darkest pixel next to the boundary: the hairline lands on either side of it.
+            QColor darkest = shown.pixelColor(line);
+            for (int dx = -1; dx <= 1; ++dx)
+                if (shown.pixelColor(line + QPoint(dx, 0)).lightness() < darkest.lightness()) darkest = shown.pixelColor(line + QPoint(dx, 0));
+            return std::pair(darkest, shown.pixelColor(middle));
+        };
+        canvas->zoomToActualPixels();
+        canvas->centerOn(QPointF(200, 150));
+        auto [line, middle] = lineAndMiddle();
+        QCOMPARE(line, middle); // Under 800%, no grid.
+        while (canvas->viewport().zoom() < 8) canvas->zoomByStep(1);
+        canvas->centerOn(QPointF(200, 150));
+        shoot(window_.get(), "pixel-grid");
+        std::tie(line, middle) = lineAndMiddle();
+        QVERIFY2(line != middle, qPrintable(line.name() + " " + middle.name() + " " + QString::number(canvas->viewport().zoom())));
+        toggle->setChecked(false);
+        std::tie(line, middle) = lineAndMiddle();
+        QCOMPARE(line, middle);
+        toggle->setChecked(true);
+        canvas->fit(true);
+    }
+
     void fullscreenAndNavigator() {
         addPixels(session(), "Red", QRectF(0, 0, 200, 150), Qt::red);
         CanvasView* canvas = window_->canvas();

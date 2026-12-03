@@ -1056,6 +1056,15 @@ void MainWindow::buildMenus() {
         QSettings().setValue(QStringLiteral("navigator/visible"), on);
         canvas_->navigator()->setEnabledByMenu(on);
     });
+    QAction* pixelGrid = view->addAction(tr("&Pixel Grid (800% and above)"));
+    pixelGrid->setObjectName(QStringLiteral("pixelGridAction"));
+    pixelGrid->setCheckable(true);
+    pixelGrid->setChecked(QSettings().value(QStringLiteral("view/pixelGrid"), true).toBool());
+    canvas_->setShowsPixelGrid(pixelGrid->isChecked());
+    connect(pixelGrid, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue(QStringLiteral("view/pixelGrid"), on);
+        canvas_->setShowsPixelGrid(on);
+    });
     view->addSeparator();
     {
         using Option = EditorSession::ViewOption;

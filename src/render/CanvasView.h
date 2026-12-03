@@ -40,6 +40,9 @@ public:
     bool isCanvasOnly() const { return canvasOnly_; }
     QColor surroundColor() const;
     class NavigatorMinimap* navigator() const { return navigator_; }
+    // View > Pixel Grid: lines between document pixels from 800%.
+    bool showsPixelGrid() const { return showsPixelGrid_; }
+    void setShowsPixelGrid(bool on);
     void zoomToActualPixels();
     void zoomByStep(int step);
     QString rendererDescription() const;
@@ -149,6 +152,7 @@ private:
     std::optional<CropMath::Drag> cropDrag_;
     bool guideDragging_ = false;
     bool canvasOnly_ = false;
+    bool showsPixelGrid_ = true;
     class NavigatorMinimap* navigator_ = nullptr;
     std::optional<CropMath::Snap> cropSnap_;
     static QCursor rotationCursor(double angle);

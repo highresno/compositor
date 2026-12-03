@@ -27,7 +27,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 
 - [x] Layers and folders, with opacity and Photoshop's full set of blend modes in its order — a folder's opacity dims everything inside it
 - [x] Layer masks: paint, fill, invert, blur and feather them anywhere on the canvas, past the layer's own pixels; link or unlink them to transform a mask on its own
-- [ ] Clipping masks and folder masks
+- [x] Clipping masks and folder masks
 - [x] Adjustment layers: Hue/Saturation, Levels, Curves, Exposure, Gradient Map, Grain, Black & White, Color Balance, Invert (Layer › New Adjustment Layer, the panel footer button, Edit Adjustment… and double-click; mask, opacity, blend mode, folders; saved as the original writes them)
 - [x] Filter layers: Gaussian Blur, Motion Blur, Sharpen, Reduce Noise, Add Noise, Vignette, Bloom / Glow and Tonal Contrast, edited in the filter's panel
 - [x] Filter layers: Progressive Blur and RGB Split, their line and center on the canvas
@@ -97,14 +97,14 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Canvas Size, Image Size and Trim
 - [ ] The tool bar moves into two columns when the window is too short for one
 - [x] A Navigator minimap in the canvas's corner from 300% zoom: the whole document in small with a box around the view; click or drag to move there (View › Navigator)
-- [ ] Sharp high-quality downsampling when zoomed out, and a pixel grid when zoomed in
+- [x] Sharp high-quality downsampling when zoomed out, and a pixel grid when zoomed in
 - [ ] Import JPEG, PNG, HEIC, TIFF, WebP, SVG, PDF (every page its own layer, at 300 DPI or fitted to the canvas), animated GIF (one layer whose frames show in a strip under the canvas, to play, paint on, duplicate, delete and retime), camera RAW (with a develop step first) and Photoshop PSD and PSB (8-bit RGB; not CMYK). Each Photoshop artboard opens in a tab of its own; folders, masks, blend modes, fill rectangles/ellipses, and simple horizontal text stay editable; other vectors and vertical text become pixels. A conversion report is shown before anything is applied.
 - [ ] Large documents: the memory budget scales with your Mac, and a Photoshop file too big to open has its layers cropped to the canvas instead
 - [x] Export As (Ctrl+Alt+Shift+S or Ctrl+Alt+Shift+W): JPEG (quality, background), PNG, TIFF (deflated, straight alpha), a one-page PDF at the print size and Channel Pack, scaled by size fields or 25–200%, with a live preview (Fit, zoom steps, drag, double-click for 100%) and the file size; it starts on the format last used. Still to do: animated GIF, PSD, EXR, CMYK, 16-bit PNG, export layers as PNGs, RGB Split
 - [ ] Export PNG (Shift+Ctrl+E) and Export As (Shift+Alt+Ctrl+S, or Shift+Alt+Ctrl+W) for PNG, JPEG, a one-page PDF at the print size or, with a GIF layer, an animated GIF, scaled if you like, with a live preview, JPEG quality and file size; Channel Pack in Export As packs layers into a PNG's red, green, blue and alpha for game textures, and RGB Split's Split to Layers turns a layer back into those four; right-click layers in the Layers panel to export each as its own PNG, trimmed to its pixels; Copy Merged
 - [ ] Keep working while a project saves
 - [ ] Photoshop-style keyboard shortcuts throughout, remappable in Edit > Keyboard Shortcuts
-- [ ] Drag a number's label to scrub its value, as in Photoshop
+- [x] Drag a number's label to scrub its value, as in Photoshop
 - [ ] Automatic updates, signed and notarized
 
 
