@@ -1,0 +1,326 @@
+#include "document/EditorSession.h"
+#include "document/ProjectStore.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace pe;
+
+namespace {
+
+QImage solid(int w, int h, QColor color) {
+    QImage image(w, h, QImage::Format_RGBA8888_Premultiplied);
+    image.fill(color);
+    return image;
+}
+
+Layer pixelLayer(const QString& name, const QImage& image) {
+    Layer layer;
+    layer.id = QUuid::createUuid();
+    layer.name = name;
+    layer.image = image;
+    layer.transform.size = QSizeF(image.width(), image.height());
+    return layer;
+}
+
+// Writes a package by hand, as another program (or the macOS app) would.
+void writePackage(const QString& path, const QJsonObject& manifest, const QMap<QString, QByteArray>& images = {}) {
+    QDir().mkpath(path + QStringLiteral("/images"));
+    QFile file(path + QStringLiteral("/manifest.json"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QJsonDocument(manifest).toJson());
+    for (auto it = images.begin(); it != images.end(); ++it) {
+        QFile image(path + QStringLiteral("/images/") + it.key());
+        QVERIFY(image.open(QIODevice::WriteOnly));
+        image.write(it.value());
+    }
+}
+
+QByteArray png(const QImage& image) {
+    QByteArray data;
+    QBuffer buffer(&data);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return data;
+}
+
+QJsonObject minimalManifest(const QString& layerID, int version = 23) {
+    return QJsonObject{
+        {"format", "com.compositor.project"}, {"version", version}, {"colorSpace", "sRGB"},
+        {"documentID", "0C5E7A91-3B2D-4F6A-8E1C-9D0B7A6F5E4D"}, {"width", 4}, {"height", 2}, {"resolution", 72},
+        {"activeLayerID", layerID},
+        {"layers", QJsonArray{QJsonObject{
+            {"id", layerID}, {"name", "Background"}, {"imageFile", layerID + ".png"}, {"isVisible", true},
+            {"isGroup", false}, {"opacity", 1}, {"blendMode", "Normal"},
+            {"transform", QJsonObject{{"origin", QJsonArray{0, 0}}, {"size", QJsonArray{4, 2}}, {"rotation", 0},
+                                      {"flipX", false}, {"flipY", false}, {"sampling", "High quality"}}}}}},
+    };
+}
+
+const QString kLayerID = QStringLiteral("6F1D3C2A-0B7E-4E8A-9C4D-2A1B3C4D5E6F");
+
+} // namespace
+
+class DocumentTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void blendModeNamesRoundTrip() {
+        for (const auto& group : blendModeGroups())
+            for (BlendMode mode : group) QCOMPARE(blendModeFromName(blendModeName(mode)), std::optional<BlendMode>(mode));
+        QCOMPARE(blendModeName(BlendMode::LinearDodge), QStringLiteral("Linear Dodge (Add)"));
+        QVERIFY(!blendModeFromName(QStringLiteral("normal")));
+    }
+
+    void saveAndLoadRoundTrip() {
+        QTemporaryDir dir;
+        Document doc;
+        doc.width = 64;
+        doc.height = 32;
+        doc.resolution = 300;
+
+        Layer folder;
+        folder.id = QUuid::createUuid();
+        folder.name = QStringLiteral("Folder");
+        folder.isGroup = true;
+        folder.opacity = 0.5;
+        folder.transform.size = QSizeF(64, 32);
+
+        Layer base = pixelLayer(QStringLiteral("Red"), solid(16, 8, QColor(255, 0, 0, 128)));
+        base.parentID = folder.id;
+        base.blendMode = BlendMode::Multiply;
+        base.opacity = 0.25;
+        base.transform.origin = QPointF(10.5, -3);
+        base.transform.size = QSizeF(32, 16);
+        base.transform.rotation = 30;
+        base.transform.flipX = true;
+        base.transform.sampling = Sampling::Nearest;
+        QImage mask(16, 8, QImage::Format_Grayscale8);
+        mask.fill(200);
+        base.mask = LayerMask{mask, false};
+
+        Layer clipped = pixelLayer(QStringLiteral("Clipped"), solid(4, 4, Qt::blue));
+        clipped.parentID = folder.id;
+        clipped.maskSourceID = base.id;
+        clipped.visible = false;
+
+        doc.layers = {folder, base, clipped};
+        doc.activeLayerID = base.id;
+        doc.guides = {Guide{QUuid::createUuid(), Qt::Vertical, 12.5}};
+
+        const QString path = dir.filePath(QStringLiteral("Test.comp"));
+        QCOMPARE(ProjectStore::save(doc, path), QString());
+        const auto loaded = ProjectStore::load(path);
+        QVERIFY2(loaded.document, qPrintable(loaded.error));
+        const Document& back = *loaded.document;
+
+        QCOMPARE(back.id, doc.id);
+        QCOMPARE(back.size(), doc.size());
+        QCOMPARE(back.resolution, 300.0);
+        QCOMPARE(back.activeLayerID, base.id);
+        QCOMPARE(back.guides, doc.guides);
+        QCOMPARE(back.layers.size(), 3);
+        for (int i = 0; i < 3; ++i) {
+            const Layer& a = doc.layers[i];
+            const Layer& b = back.layers[i];
+            QCOMPARE(b.id, a.id);
+            QCOMPARE(b.name, a.name);
+            QCOMPARE(b.visible, a.visible);
+            QCOMPARE(b.isGroup, a.isGroup);
+            QCOMPARE(b.parentID, a.parentID);
+            QCOMPARE(b.opacity, a.opacity);
+            QCOMPARE(b.blendMode, a.blendMode);
+            QCOMPARE(b.maskSourceID, a.maskSourceID);
+            QVERIFY(b.transform == a.transform);
+            QCOMPARE(b.image.isNull(), a.image.isNull());
+            if (!a.image.isNull()) QCOMPARE(b.image, a.image.convertToFormat(b.image.format()));
+        }
+        QVERIFY(back.layers[1].mask);
+        QCOMPARE(back.layers[1].mask->enabled, false);
+        QCOMPARE(back.layers[1].mask->pixels, mask);
+        QVERIFY(back.isEffectivelyVisible(back.layers[1]));
+        QVERIFY(!back.isEffectivelyVisible(back.layers[2]));
+
+        // The format's spelling: uppercase IDs and file names, as the macOS app writes and expects.
+        QFile manifest(path + QStringLiteral("/manifest.json"));
+        QVERIFY(manifest.open(QIODevice::ReadOnly));
+        const QJsonObject json = QJsonDocument::fromJson(manifest.readAll()).object();
+        QCOMPARE(json.value("version").toInt(), ProjectStore::currentVersion);
+        const QString id = ProjectStore::uuidString(base.id);
+        QCOMPARE(json.value("layers").toArray()[1].toObject().value("imageFile").toString(), id + ".png");
+        QVERIFY(QFile::exists(path + "/images/" + id + ".mask.png"));
+    }
+
+    void savingOverAProjectLeavesNoStagingFiles() {
+        QTemporaryDir dir;
+        Document doc;
+        doc.width = doc.height = 8;
+        doc.layers = {pixelLayer(QStringLiteral("A"), solid(8, 8, Qt::green))};
+        const QString path = dir.filePath(QStringLiteral("Over.comp"));
+        QCOMPARE(ProjectStore::save(doc, path), QString());
+        doc.layers[0].name = QStringLiteral("B");
+        QCOMPARE(ProjectStore::save(doc, path), QString());
+        QCOMPARE(ProjectStore::load(path).document->layers[0].name, QStringLiteral("B"));
+        QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden), QStringList{"Over.comp"});
+    }
+
+    void readsTheDocumentedExample() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Example.comp"));
+        writePackage(path, minimalManifest(kLayerID), {{kLayerID + ".png", png(solid(4, 2, Qt::red))}});
+        const auto result = ProjectStore::load(path);
+        QVERIFY2(result.document, qPrintable(result.error));
+        QCOMPARE(result.document->layers.size(), 1);
+        QCOMPARE(result.document->layers[0].image.pixelColor(0, 0), QColor(Qt::red));
+    }
+
+    void keepsFieldsItDoesNotEdit() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Extra.comp"));
+        QJsonObject manifest = minimalManifest(kLayerID);
+        QJsonArray layers = manifest.value("layers").toArray();
+        QJsonObject layer = layers[0].toObject();
+        layer.insert("effects", QJsonObject{{"stroke", QJsonObject{{"size", 3}}}});
+        layer.insert("gif", QJsonObject{{"sourceFile", kLayerID + ".gif"}, {"selectedFrameIndex", 0}});
+        layers[0] = layer;
+        const QString adjustmentID = QStringLiteral("A1B2C3D4-E5F6-4A7B-8C9D-0E1F2A3B4C5D");
+        layers.append(QJsonObject{
+            {"id", adjustmentID}, {"name", "Warm Grade"}, {"isVisible", true},
+            {"transform", QJsonObject{{"origin", QJsonArray{0, 0}}, {"size", QJsonArray{4, 2}}}},
+            {"adjustment", QJsonObject{{"kind", "Invert"}}}});
+        manifest.insert("layers", layers);
+        manifest.insert("futureField", "kept");
+        writePackage(path, manifest, {{kLayerID + ".png", png(solid(4, 2, Qt::red))}, {kLayerID + ".gif", "GIF89a-bytes"}});
+
+        auto loaded = ProjectStore::load(path);
+        QVERIFY2(loaded.document, qPrintable(loaded.error));
+        QVERIFY(loaded.document->layers[1].hasAdjustment());
+        const QString copy = dir.filePath(QStringLiteral("Copy.comp"));
+        QCOMPARE(ProjectStore::save(*loaded.document, copy), QString());
+
+        QFile file(copy + "/manifest.json");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+        QCOMPARE(json.value("futureField").toString(), QStringLiteral("kept"));
+        const QJsonArray saved = json.value("layers").toArray();
+        QCOMPARE(saved[0].toObject().value("effects").toObject().value("stroke").toObject().value("size").toInt(), 3);
+        QCOMPARE(saved[1].toObject().value("adjustment").toObject().value("kind").toString(), QStringLiteral("Invert"));
+        QFile gif(copy + "/images/" + kLayerID + ".gif");
+        QVERIFY(gif.open(QIODevice::ReadOnly));
+        QCOMPARE(gif.readAll(), QByteArray("GIF89a-bytes"));
+    }
+
+    void rejectsDamagedProjects_data() {
+        QTest::addColumn<QString>("field");
+        QTest::addColumn<QJsonValue>("value");
+        QTest::addColumn<QString>("message");
+        const QString invalid = QStringLiteral("not a valid Compositor project");
+        QTest::newRow("format") << "format" << QJsonValue("something.else") << invalid;
+        QTest::newRow("version") << "version" << QJsonValue(99) << QStringLiteral("format version 99");
+        QTest::newRow("colorSpace") << "colorSpace" << QJsonValue("Display P3") << invalid;
+        QTest::newRow("width") << "width" << QJsonValue(40000) << QStringLiteral("exceeds");
+        QTest::newRow("resolution") << "resolution" << QJsonValue(0) << invalid;
+        QTest::newRow("activeLayer") << "activeLayerID" << QJsonValue("11111111-1111-1111-1111-111111111111") << invalid;
+        QTest::newRow("layer.imageFile") << "layer.imageFile" << QJsonValue("other.png") << invalid;
+        QTest::newRow("layer.opacity") << "layer.opacity" << QJsonValue(1.5) << invalid;
+        QTest::newRow("layer.blendMode") << "layer.blendMode" << QJsonValue("Dissolve") << invalid;
+        QTest::newRow("layer.parent") << "layer.parentID" << QJsonValue("22222222-2222-2222-2222-222222222222") << invalid;
+        QTest::newRow("layer.groupImage") << "layer.isGroup" << QJsonValue(true) << invalid;
+        QTest::newRow("layer.name") << "layer.name" << QJsonValue("   ") << invalid;
+    }
+
+    void rejectsDamagedProjects() {
+        QFETCH(QString, field);
+        QFETCH(QJsonValue, value);
+        QFETCH(QString, message);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Bad.comp"));
+        QJsonObject manifest = minimalManifest(kLayerID);
+        if (field.startsWith("layer.")) {
+            QJsonArray layers = manifest.value("layers").toArray();
+            QJsonObject layer = layers[0].toObject();
+            layer.insert(field.mid(6), value);
+            layers[0] = layer;
+            manifest.insert("layers", layers);
+        } else {
+            manifest.insert(field, value);
+        }
+        writePackage(path, manifest, {{kLayerID + ".png", png(solid(4, 2, Qt::red))}});
+        const auto result = ProjectStore::load(path);
+        QVERIFY(!result.document);
+        QVERIFY2(result.error.contains(message), qPrintable(result.error));
+    }
+
+    void rejectsMissingImages() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Missing.comp"));
+        writePackage(path, minimalManifest(kLayerID));
+        const auto result = ProjectStore::load(path);
+        QVERIFY(!result.document);
+        QVERIFY(result.error.contains(QStringLiteral("missing or damaged")));
+    }
+
+    void rejectsFeaturesNewerThanTheFileVersion() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Old.comp"));
+        QJsonObject manifest = minimalManifest(kLayerID, 2);
+        QJsonArray layers = manifest.value("layers").toArray();
+        QJsonObject layer = layers[0].toObject();
+        layer.insert("blendMode", "Screen"); // Blend modes arrived in version 3.
+        layers[0] = layer;
+        manifest.insert("layers", layers);
+        writePackage(path, manifest, {{kLayerID + ".png", png(solid(4, 2, Qt::red))}});
+        QVERIFY(!ProjectStore::load(path).document);
+    }
+
+    void undoRedoAndSavedState() {
+        QTemporaryDir dir;
+        EditorSession session;
+        session.newDocument(20, 10, 72, true);
+        QVERIFY(!session.isModified());
+        QCOMPARE(session.document()->layers.size(), 1);
+        QCOMPARE(session.document()->layers[0].image.pixelColor(0, 0), QColor(Qt::white));
+
+        session.edit(QStringLiteral("Rename Layer"), [](Document& d) { d.layers[0].name = QStringLiteral("Renamed"); });
+        QVERIFY(session.isModified());
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Rename Layer"));
+
+        const QString path = dir.filePath(QStringLiteral("Session.comp"));
+        QCOMPARE(session.save(path), QString());
+        QVERIFY(!session.isModified());
+
+        session.undo();
+        QCOMPARE(session.document()->layers[0].name, QStringLiteral("Background"));
+        QVERIFY(session.isModified());
+        session.redo();
+        QCOMPARE(session.document()->layers[0].name, QStringLiteral("Renamed"));
+        QVERIFY(!session.isModified());
+
+        // A new edit after undo drops the redo steps.
+        session.undo();
+        session.edit(QStringLiteral("Hide Layer"), [](Document& d) { d.layers[0].visible = false; });
+        QVERIFY(!session.history().canRedo());
+        QVERIFY(session.isModified());
+
+        QCOMPARE(session.open(path), QString());
+        QCOMPARE(session.document()->layers[0].name, QStringLiteral("Renamed"));
+        QVERIFY(!session.history().canUndo());
+    }
+
+    void undoKeepsEarlierPixels() {
+        EditorSession session;
+        session.newDocument(4, 4, 72, true);
+        session.edit(QStringLiteral("Fill"), [](Document& d) { d.layers[0].image.fill(Qt::black); });
+        QCOMPARE(session.document()->layers[0].image.pixelColor(1, 1), QColor(Qt::black));
+        session.undo();
+        QCOMPARE(session.document()->layers[0].image.pixelColor(1, 1), QColor(Qt::white));
+    }
+};
+
+QTEST_GUILESS_MAIN(DocumentTests)
+#include "DocumentTests.moc"

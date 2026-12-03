@@ -1,0 +1,102 @@
+#pragma once
+
+#include "document/BlendMode.h"
+
+#include <QImage>
+#include <QJsonObject>
+#include <QList>
+#include <QMap>
+#include <QPointF>
+#include <QSizeF>
+#include <QString>
+#include <QUuid>
+#include <optional>
+
+namespace pe {
+
+enum class Sampling { Nearest, Smooth, High };
+QString samplingName(Sampling sampling);
+std::optional<Sampling> samplingFromName(const QString& name);
+
+// Unrotated bounds in document pixels; rotation is clockwise, in degrees, around their center
+// (LayerTransform.swift).
+struct LayerTransform {
+    QPointF origin;
+    QSizeF size;
+    double rotation = 0;
+    bool flipX = false;
+    bool flipY = false;
+    Sampling sampling = Sampling::High;
+
+    QPointF center() const { return origin + QPointF(size.width() / 2, size.height() / 2); }
+    bool isValid() const;
+    friend bool operator==(const LayerTransform&, const LayerTransform&) = default;
+};
+
+// A layer's raster mask: 8-bit grayscale, white shows the layer. Covers the layer's own pixels.
+struct LayerMask {
+    QImage pixels; // Format_Grayscale8.
+    bool enabled = true;
+};
+
+// One entry in the layer stack (EditorSession.swift, ImageLayer). Folders are layers with isGroup set and no
+// pixels. Fields this port doesn't edit yet (adjustment, text, effects, shape, gif, movie, mask placement ...)
+// are kept verbatim in `extra`, together with the files they name, so opening and saving never loses them.
+struct Layer {
+    QUuid id;
+    QString name;
+    bool visible = true;
+    bool isGroup = false;
+    QUuid parentID;     // Null at the root.
+    double opacity = 1;
+    BlendMode blendMode = BlendMode::Normal;
+    LayerTransform transform;
+    QImage image;       // Premultiplied RGBA (8 or 16 bits a channel). Null for blank layers, folders, adjustments.
+    std::optional<LayerMask> mask;
+    QUuid maskSourceID; // Clipping mask base; null for none.
+
+    QJsonObject extra;                   // Manifest fields not modelled above.
+    QMap<QString, QByteArray> extraFiles; // Files in images/ that `extra` refers to, by file name.
+
+    bool hasAdjustment() const { return extra.contains(QStringLiteral("adjustment")); }
+};
+
+struct Guide {
+    QUuid id;
+    Qt::Orientation axis = Qt::Horizontal;
+    double position = 0;
+    friend bool operator==(const Guide&, const Guide&) = default;
+};
+
+// A whole project (EditorSession.swift, CanvasDocument). A value: copying is cheap because images are shared
+// until written, which is what undo relies on.
+struct Document {
+    QUuid id = QUuid::createUuid();
+    int width = 0;
+    int height = 0;
+    double resolution = 72;
+    QList<Layer> layers; // Bottom to top.
+    QList<Guide> guides;
+    QUuid activeLayerID;
+    QJsonObject extra;   // Top-level manifest fields not modelled above.
+
+    QSize size() const { return QSize(width, height); }
+    int indexOf(const QUuid& layerID) const;
+    const Layer* layer(const QUuid& layerID) const;
+    Layer* layer(const QUuid& layerID);
+    // Children of a folder (or of the root for a null id), bottom to top.
+    QList<int> childIndexes(const QUuid& parentID) const;
+    // Hidden itself or inside a hidden folder.
+    bool isEffectivelyVisible(const Layer& layer) const;
+};
+
+namespace DocumentLimits {
+constexpr int maxSide = 30000;
+constexpr int maxLayers = 10000;
+constexpr int maxGroupDepth = 64;
+constexpr int maxGuides = 1000;
+constexpr qint64 maxManifestBytes = 4 * 1024 * 1024;
+constexpr qint64 maxAssetBytes = 512LL * 1024 * 1024;
+} // namespace DocumentLimits
+
+} // namespace pe

@@ -28,6 +28,9 @@ jobs:
       - name: Build
         run: cmake --build --preset windows-release
 
+      - name: Test
+        run: ctest --test-dir build/release --output-on-failure
+
       - name: Package
         shell: pwsh
         run: |
@@ -41,7 +44,9 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          dist/PhotoEditor.exe --screenshot screenshot.png
+          # A GUI program returns at once in PowerShell; wait for it to write the file and quit.
+          $p = Start-Process -FilePath dist/PhotoEditor.exe -ArgumentList '--screenshot', "$PWD/screenshot.png" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The app exited with code $($p.ExitCode)" }
           if (-not (Test-Path screenshot.png)) { throw "No screenshot was written" }
 
       - uses: actions/upload-artifact@v4
