@@ -738,6 +738,18 @@ void AdjustmentPanel::buildFilter() {
                   [](AdjustmentSettings& s) -> double& { return s.filter.reduceNoiseColor; })
             ->setToolTip(tr("How much colored speckle is smoothed into the colors around it"));
         break;
+    case AdjustmentKind::ContentAwareFill: {
+        body_->addWidget(caption(this, tr("Fill the selection using surrounding pixels from this layer.")));
+        QLabel* failure = caption(this, Filters::contentAwareFillFailure());
+        failure->setObjectName(QStringLiteral("ContentFillFailure"));
+        failure->hide();
+        body_->addWidget(failure);
+        syncs_.append([this, failure](const AdjustmentSettings&) {
+            const auto* edit = session_->adjustmentEdit();
+            failure->setVisible(edit && edit->failed);
+        });
+        break;
+    }
     case AdjustmentKind::LensCorrection:
         addSlider(body_, tr("Remove Distortion"), -100, 100, 0, {}, false, [](AdjustmentSettings& s) -> double& { return s.filter.distortion; });
         body_->addWidget(caption(this, tr("Positive straightens lines that bow outward (barrel); negative, lines that bow inward (pincushion).")));

@@ -1138,6 +1138,37 @@ private slots:
         QVERIFY(listed);
     }
 
+    void contentAwareFillFromTheEditMenu() {
+        const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(90, 140, 200));
+        session().edit("Spot", [&](Document& doc) {
+            QPainter painter(&doc.layer(id)->image);
+            for (int x = 0; x < 400; x += 20) painter.fillRect(QRect(x, 0, 10, 300), QColor(250, 220, 90));
+            painter.fillRect(QRect(180, 120, 40, 40), Qt::red);
+        });
+        auto* fill = window_->findChild<QAction*>(QStringLiteral("edit.contentAwareFill"));
+        QVERIFY(fill);
+        QCOMPARE(fill->shortcut(), QKeySequence(Qt::SHIFT | Qt::Key_Backspace));
+        QVERIFY(!fill->isEnabled());
+        Selection selection;
+        selection.path.addRect(QRectF(170, 110, 60, 60));
+        session().setSelection(selection, QStringLiteral("Select"));
+        QVERIFY(fill->isEnabled());
+        fill->trigger();
+        AdjustmentPanel* panel = window_->adjustmentPanel();
+        QVERIFY(panel);
+        QCOMPARE(panel->kind(), AdjustmentKind::ContentAwareFill);
+        QVERIFY(!panel->findChild<QLabel*>(QStringLiteral("ContentFillFailure"))->isVisible());
+        window_->canvas()->fit(true);
+        QTest::qWait(20);
+        shoot(window_.get(), "content-aware-fill-window");
+        shoot(panel, "contentawarefill-panel");
+        panel->accept();
+        QTest::qWait(10);
+        QCOMPARE(session().history().undoLabel(), QString("Content-Aware Fill"));
+        const QColor middle = session().document()->layer(id)->image.pixelColor(200, 140);
+        QVERIFY(!(middle.red() > 200 && middle.green() < 100));
+    }
+
     void progressiveBlurAndRGBSplitOnTheCanvas() {
         const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(90, 140, 200));
         session().edit("Stripes", [&](Document& doc) {

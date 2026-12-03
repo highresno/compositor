@@ -253,6 +253,7 @@ public:
         int canvasSides = 0;
         bool startedEmpty = false;
         std::optional<QRectF> frame;
+        bool failed = false; // Content-Aware Fill found nothing to draw from.
     };
     // Layer › New Adjustment Layer: above the active layer, named for its kind ("New Levels Adjustment"); Gradient Map
     // runs from the foreground to the background color, Grain gets a pattern of its own. Returns the new layer.
@@ -267,6 +268,8 @@ public:
     bool beginAdjustment(AdjustmentKind kind);
     // Filter menu: the same, for a filter (Vignette also on an empty layer, which it frames the canvas on).
     bool canFilter(AdjustmentKind kind) const;
+    // Edit › Content-Aware Fill…: a pixel layer with no mask, and a selection that holds something.
+    bool canContentAwareFill() const;
     // Filter › Last Filter (Ctrl+Alt+F): the last filter applied, again, with its settings and no panel.
     std::optional<AdjustmentKind> lastFilter() const { return lastFilter_ ? std::optional(lastFilter_->kind) : std::nullopt; }
     bool canRepeatLastFilter() const;

@@ -19,6 +19,8 @@ FilterJob filterJob(const EditorSession::AdjustmentEdit& edit) {
     job.frame = edit.frame;
     job.fillsClear = edit.startedEmpty;
     job.toPixels = edit.pixelToDocument.inverted();
+    job.hole = edit.clip ? &*edit.clip : nullptr;
+    job.seed = edit.settings.filter.noiseSeed;
     return job;
 }
 
@@ -59,7 +61,14 @@ bool EditorSession::canAdjustColors() const {
     return layer && !layer->isGroup && !layer->hasAdjustment() && !layer->image.isNull();
 }
 
+bool EditorSession::canContentAwareFill() const {
+    if (!canAdjustColors() || !document_ || !document_->selection || document_->selection->isEmpty()) return false;
+    const Layer* layer = activeLayer();
+    return layer && !layer->mask;
+}
+
 bool EditorSession::canFilter(AdjustmentKind kind) const {
+    if (kind == AdjustmentKind::ContentAwareFill) return canContentAwareFill();
     if (canAdjustColors()) return true;
     // Vignette also starts an empty layer, framing the canvas.
     if (kind != AdjustmentKind::Vignette || adjustment_ || !canPaint() || isMaskSelected()) return false;
@@ -140,11 +149,25 @@ void EditorSession::growForFilter(AdjustmentEdit& edit) {
     const auto kind = filterKind(edit.settings.kind);
     const Layer* layer = document_ ? document_->layer(edit.layerID) : nullptr;
     if (!kind || !layer || layer->mask || edit.startedEmpty) return;
-    const int room = int(std::ceil(Filters::margin(*kind, edit.settings.filter)));
-    if (room <= edit.grownMargin) return;
     const QSize size = edit.layerImage.size();
-    const int left = edit.canvasSides & FilterJob::Left ? 0 : room, right = edit.canvasSides & FilterJob::Right ? 0 : room;
-    const int top = edit.canvasSides & FilterJob::Top ? 0 : room, bottom = edit.canvasSides & FilterJob::Bottom ? 0 : room;
+    int left = 0, right = 0, top = 0, bottom = 0, room = 0;
+    if (*kind == Filters::Kind::ContentAwareFill) {
+        // Content-Aware Fill covers all of the selection on the canvas, past the layer's edge too (growingTo: area).
+        if (edit.grownMargin || !edit.clip || !document_ || !document_->selection) return;
+        const QRectF area = document_->selection->path.boundingRect().intersected(QRectF(QPointF(0, 0), QSizeF(document_->size())));
+        if (area.isEmpty()) return;
+        const QRectF inPixels = layerToDocument(edit.layerTransform, size).inverted().mapRect(area);
+        left = std::max(0, int(std::ceil(-inPixels.left() - 0.01)));
+        top = std::max(0, int(std::ceil(-inPixels.top() - 0.01)));
+        right = std::max(0, int(std::ceil(inPixels.right() - size.width() - 0.01)));
+        bottom = std::max(0, int(std::ceil(inPixels.bottom() - size.height() - 0.01)));
+        room = 1;
+    } else {
+        room = int(std::ceil(Filters::margin(*kind, edit.settings.filter)));
+        if (room <= edit.grownMargin) return;
+        left = edit.canvasSides & FilterJob::Left ? 0 : room, right = edit.canvasSides & FilterJob::Right ? 0 : room;
+        top = edit.canvasSides & FilterJob::Top ? 0 : room, bottom = edit.canvasSides & FilterJob::Bottom ? 0 : room;
+    }
     if (!(left || right || top || bottom)) return;
     const QSize grown(size.width() + left + right, size.height() + top + bottom);
     if (grown.width() > DocumentLimits::maxSide || grown.height() > DocumentLimits::maxSide
@@ -185,6 +208,12 @@ void EditorSession::renderAdjustmentPreview() {
     } else {
         growForFilter(edit);
         QImage result = Adjustments::apply(edit.original, edit.settings, {}, 1, filterJob(edit));
+        edit.failed = result.isNull();
+        if (edit.failed) {
+            edit.shown = QImage();
+            emit canvasPreviewChanged();
+            return;
+        }
         if (edit.clip) result = Adjustments::blendThroughSelection(result, edit.original, edit.pixelToDocument, *edit.clip);
         edit.shown = result;
     }
@@ -243,6 +272,12 @@ void EditorSession::commitAdjustment() {
         const bool fresh = !job.preview || job.shown.isNull();
         if (fresh) growForFilter(job);
         QImage result = fresh ? Adjustments::apply(job.original, job.settings, {}, 1, filterJob(job)) : job.shown;
+        if (result.isNull()) {
+            emit paintRefused(Filters::contentAwareFillFailure());
+            emit canvasPreviewChanged();
+            emit adjustmentChanged();
+            return;
+        }
         if (fresh && job.clip) result = Adjustments::blendThroughSelection(result, job.original, job.pixelToDocument, *job.clip);
         const QUuid id = job.layerID;
         const std::optional<LayerTransform> placed = job.transform;
@@ -252,7 +287,7 @@ void EditorSession::commitAdjustment() {
                 if (placed) target->transform = *placed;
             }
         });
-        if (isFilter(job.settings.kind)) {
+        if (isFilter(job.settings.kind) && job.settings.kind != AdjustmentKind::ContentAwareFill) {
             lastFilter_ = job.settings;
             filterSettings_ = job.settings.filter;
         }

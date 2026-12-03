@@ -56,7 +56,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [ ] Select Subject, and Expand, Contract and Feather on any selection
 - [ ] Add to and subtract from selections, move the outline, or move and duplicate the pixels inside
 - [x] Load a layer's pixels or a mask as a selection
-- [ ] Content-Aware Fill, which can also extend an image past its edges
+- [x] Content-Aware Fill, which can also extend an image past its edges
 
 
 ### Painting and retouching

@@ -766,6 +766,10 @@ void MainWindow::buildMenus() {
                       [this] { session_->fillSelection(true); }, [this] { return session_->canEditPixels(); });
         addEditAction(tr("C&lear Selection Pixels"), {}, [this] { session_->clearSelectedPixels(); },
                       [this] { return session_->selection() && session_->canEditPixels(); });
+        addEditAction(tr("Content-&Aware Fill…"), {QKeySequence(Qt::SHIFT | Qt::Key_Backspace)},
+                      [this] { beginAdjustment(AdjustmentKind::ContentAwareFill); },
+                      [this] { return session_->canContentAwareFill(); })
+            ->setObjectName(QStringLiteral("edit.contentAwareFill"));
         // Whatever another app copies since replaces what Copy kept here.
         connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
             const QMimeData* data = QGuiApplication::clipboard()->mimeData();
@@ -934,7 +938,7 @@ void MainWindow::buildMenus() {
                                }});
         filter->addSeparator();
         // Those that can also be adjustment layers, in that menu's order, then the rest.
-        for (int i = int(lastImageAdjustment) + 1; i <= int(lastAdjustmentKind); ++i) {
+        for (int i = int(lastImageAdjustment) + 1; i <= int(lastFilterMenuKind); ++i) {
             const AdjustmentKind kind = AdjustmentKind(i);
             if (i == int(lastLayerKind) + 1) filter->addSeparator();
             QAction* action = add(filter, adjustmentName(kind) + QStringLiteral("…"), {}, [this, kind] { beginAdjustment(kind); }, false);

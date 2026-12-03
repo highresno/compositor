@@ -392,6 +392,76 @@ private slots:
         session.cancelAdjustment();
     }
 
+    void contentAwareFillMakesTheHoleFromItsSurroundings() {
+        // Stripes, with a red block in them: the fill takes the block out, in the stripes' colors.
+        QImage stripes(96, 96, QImage::Format_RGBA8888_Premultiplied);
+        for (int y = 0; y < 96; ++y)
+            for (int x = 0; x < 96; ++x) stripes.setPixelColor(x, y, (x / 6) % 2 ? QColor(20, 120, 20) : QColor(230, 230, 200));
+        QImage holed = stripes;
+        for (int y = 40; y < 56; ++y)
+            for (int x = 40; x < 56; ++x) holed.setPixelColor(x, y, Qt::red);
+        Selection selection;
+        selection.path.addRect(QRectF(38, 38, 20, 20));
+        const SelectionClip clip = selectionClip(selection, QSize(96, 96));
+        FilterJob job;
+        job.hole = &clip;
+        job.seed = 7;
+        const QImage filled = Filters::run(Filters::Kind::ContentAwareFill, holed, {}, job);
+        QVERIFY(!filled.isNull());
+        QCOMPARE(filled.format(), holed.format());
+        int red = 0;
+        for (int y = 40; y < 56; ++y)
+            for (int x = 40; x < 56; ++x) {
+                const QColor c = at(filled, x, y);
+                if (c.red() > 200 && c.green() < 100) ++red;
+            }
+        QCOMPARE(red, 0);
+        // Outside the hole, nothing changes; the same seed, the same fill.
+        QCOMPARE(at(filled, 10, 10), at(holed, 10, 10));
+        QCOMPARE(Filters::run(Filters::Kind::ContentAwareFill, holed, {}, job), filled);
+        // Nothing to draw from: all of it selected.
+        Selection all;
+        all.path.addRect(QRectF(0, 0, 96, 96));
+        const SelectionClip whole = selectionClip(all, QSize(96, 96));
+        job.hole = &whole;
+        QVERIFY(Filters::run(Filters::Kind::ContentAwareFill, holed, {}, job).isNull());
+    }
+
+    void contentAwareFillGrowsOverTheSelection() {
+        EditorSession session;
+        session.newDocument(80, 80, 72, QColor(Qt::white));
+        QImage gray = solid(QColor(90, 90, 90), QSize(60, 60), QImage::Format_RGBA8888_Premultiplied);
+        const QUuid id = addLayer(session, QRect(0, 0, 60, 60), gray);
+        QVERIFY(!session.canContentAwareFill());
+        QVERIFY(!session.canFilter(AdjustmentKind::ContentAwareFill));
+        Selection selection;
+        selection.path.addRect(QRectF(50, 50, 20, 20));
+        session.setSelection(selection, QStringLiteral("Select"));
+        QVERIFY(session.canContentAwareFill());
+        QVERIFY(session.beginAdjustment(AdjustmentKind::ContentAwareFill));
+        QVERIFY(!session.adjustmentEdit()->failed);
+        session.commitAdjustment();
+        const Layer* layer = session.document()->layer(id);
+        // Grown to cover the selection, and the part past the old edge filled in gray.
+        QCOMPARE(layer->image.size(), QSize(70, 70));
+        QCOMPARE(layer->transform.origin, QPointF(0, 0));
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Content-Aware Fill"));
+        const QColor grown = at(layer->image, 65, 65);
+        QCOMPARE(grown.alpha(), 255);
+        QVERIFY(std::abs(grown.red() - 90) < 4);
+        // Not a Last Filter.
+        QVERIFY(!session.canRepeatLastFilter());
+        // A layer that's all selected has nothing to fill from: OK refuses, and nothing changes.
+        session.selectAll();
+        QSignalSpy refused(&session, &EditorSession::paintRefused);
+        QVERIFY(session.beginAdjustment(AdjustmentKind::ContentAwareFill));
+        QVERIFY(session.adjustmentEdit()->failed);
+        session.commitAdjustment();
+        QCOMPARE(refused.count(), 1);
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Select All"));
+        QCOMPARE(session.document()->layer(id)->image.size(), QSize(70, 70));
+    }
+
     void vignetteStartsAnEmptyLayer() {
         EditorSession session;
         session.newDocument(30, 20, 72, QColor(Qt::white));

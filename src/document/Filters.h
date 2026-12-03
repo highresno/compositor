@@ -14,6 +14,8 @@
 // 16-bit, the layer's own format kept.
 namespace pe {
 
+struct SelectionClip;
+
 // Filter › Dither's looks, as the panel's menu groups them (Dither.swift DitherStyle; DitherPixels.h's order).
 enum class DitherStyle { Atkinson, FloydSteinberg, Bayer2, Bayer4, Bayer8, Dots, Lines, Diamonds, Patterns, Ascii };
 QString ditherStyleName(DitherStyle style);
@@ -157,13 +159,18 @@ struct FilterJob {
     bool fillsClear = false;
     // From the document into the image's pixels, for the positions the filters keep in the document.
     QTransform toPixels;
+    // Content-Aware Fill's hole: the selection, in the document.
+    const SelectionClip* hole = nullptr;
+    uint32_t seed = 0;
 };
 
 namespace Filters {
 
 enum class Kind { GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, RGBSplit, AddNoise, Vignette, BloomGlow, TonalContrast, Dither, Scanlines,
-                  LensCorrection };
+                  LensCorrection, ContentAwareFill };
 
+// Why Content-Aware Fill made nothing (its `run` is null).
+QString contentAwareFillFailure();
 // The image through the filter, in its own format.
 QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const FilterJob& job = {});
 // How far the filter reaches past a pixel, in layer pixels: the room a layer needs around it for a blur to spread.
