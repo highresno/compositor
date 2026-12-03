@@ -32,7 +32,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Filter layers: Gaussian Blur, Motion Blur, Sharpen, Reduce Noise, Add Noise, Vignette, Bloom / Glow and Tonal Contrast, edited in the filter's panel
 - [x] Filter layers: Progressive Blur and RGB Split, their line and center on the canvas
 - [x] Filter layers: Lens Effects
-- [ ] Layer effects: Stroke, Drop Shadow, Color Overlay, Inner Shadow, Outer Glow and Inner Glow, rendered on the GPU and editable at any time
+- [x] Layer effects: Stroke, Drop Shadow, Color Overlay, Inner Shadow, Outer Glow and Inner Glow, editable at any time (rendered on the CPU with the flattened canvas for now; a GPU pass can follow)
 - [x] Merge Down, Merge Layers and Merge Group (Ctrl+E)
 - [ ] Duplicate, rename inline, reorder and nest by drag and drop; Alt-drag to duplicate; a right-click menu in the Layers panel
 - [ ] Copy and paste whole layers and folders (Ctrl+C/Ctrl+V with no selection), within a project or between projects, or drag them between projects

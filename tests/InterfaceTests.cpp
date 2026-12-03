@@ -17,6 +17,7 @@
 #include "ui/AdjustmentControls.h"
 #include "ui/AdjustmentPanel.h"
 #include "ui/CameraRawPanel.h"
+#include "ui/EffectsPanel.h"
 #include "ui/Controls.h"
 #include "ui/ProjectTabs.h"
 #include "ui/ToolHeaderBar.h"
@@ -1328,6 +1329,63 @@ private slots:
         shoot(window_.get(), "object-selection");
         QTest::keyClick(canvas, Qt::Key_Tab);
         QCOMPARE(session().wandMode(), WandMode::Wand);
+    }
+
+    void layerEffectsAddEditAndRemove() {
+        const QUuid id = addPixels(session(), "Badge", QRectF(0, 0, 400, 300), QColor(0, 0, 0, 0));
+        session().edit("Badge", [&](Document& doc) {
+            QPainter painter(&doc.layer(id)->image);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setBrush(QColor(230, 90, 60));
+            painter.setPen(Qt::NoPen);
+            painter.drawEllipse(QRectF(120, 70, 160, 160));
+        });
+        window_->canvas()->fit(true);
+        // The footer's effects button offers each effect; Stroke opens its editor.
+        QToolButton* button = nullptr;
+        for (QToolButton* b : window_->findChildren<QToolButton*>())
+            if (b->toolTip() == QStringLiteral("Add layer effect") && b->isVisible()) button = b;
+        QVERIFY(button && button->isEnabled());
+        button->click();
+        QTest::qWait(20);
+        auto* menu = window_->findChild<QMenu*>(QStringLiteral("LayerEffectsMenu"));
+        QVERIFY(menu);
+        QCOMPARE(menu->actions().size(), 6);
+        menu->actions().first()->trigger();
+        menu->close();
+        QTest::qWait(20);
+        QVERIFY(session().effectsEditing().has_value());
+        auto* panel = window_->findChild<EffectsPanel*>();
+        QVERIFY(panel && panel->isVisible());
+        QCOMPARE(panel->kind(), LayerEffectKind::Stroke);
+        AdjustmentSlider* size = nullptr;
+        for (AdjustmentSlider* slider : panel->findChildren<AdjustmentSlider*>())
+            if (slider->accessibleName() == QStringLiteral("Size")) size = slider;
+        QVERIFY(size);
+        emit size->edited(12);
+        QTest::qWait(20);
+        QCOMPARE(session().activeEffects().stroke->size, 12.0);
+        session().changeEffects([](LayerEffects& e) { e.setColor(LayerEffectKind::Stroke, QColor(30, 40, 90)); });
+        shoot(panel, "effects-panel");
+        panel->accept();
+        QTest::qWait(20);
+        QVERIFY(!session().effectsEditing());
+        // The stroke shows around the circle, and its row sits under the layer's.
+        const QImage flat = flattenDocument(*session().document());
+        QVERIFY(qBlue(flat.pixel(200, 64)) < 120 && qRed(flat.pixel(200, 64)) < 60);
+        auto* list = window_->findChild<LayerListView*>();
+        QVERIFY(list);
+        const QRect row = list->visualRect(list->model()->index(0, 0));
+        QCOMPARE(row.height(), Theme::size("size.layerRow.height") + Theme::size("size.layerRow.effectHeight"));
+        shoot(window_.get(), "effects-window");
+        // Click the effect's row to select it; its eye hides it; Delete removes it.
+        const QPoint effectRow(row.center().x(), row.bottom() - Theme::size("size.layerRow.effectHeight") / 2);
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, effectRow);
+        QVERIFY(session().selectedEffect().has_value());
+        QTest::keyClick(list, Qt::Key_Delete);
+        QTest::qWait(20);
+        QVERIFY(!session().activeEffects().stroke);
+        QVERIFY(session().document()->layer(id)); // The layer itself stays.
     }
 
     void cameraRawPanelEditsTheGrade() {

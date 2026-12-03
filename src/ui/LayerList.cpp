@@ -253,6 +253,17 @@ LayerRowGeometry LayerRowGeometry::of(const QRect& row, const Layer& layer, int 
     const QFontMetrics detailMetrics(Theme::font(FontRole::Caption));
     g.name = QRect(textLeft, row.top() + token("size.layerRow.nameTop"), std::max(0, textRight - textLeft), nameMetrics.height());
     g.details = QRect(textLeft, g.name.bottom() + 1 + token("size.layerRow.nameGap"), g.name.width(), detailMetrics.height());
+    // The same step in as the row above them, so a clipped layer's effects sit under it.
+    const int effectHeight = token("size.layerRow.effectHeight");
+    const int eyeLeft = row.left() + token("size.layerRow.effectEyeLeft") + indent;
+    int top = row.top() + height;
+    for (LayerEffectKind kind : layerEffects(layer).kinds()) {
+        const QRect line(row.left(), top, row.width(), effectHeight);
+        const QRect eye(eyeLeft, top + 1, token("size.layerRow.eyeWidth"), effectHeight - 2);
+        const int labelLeft = eye.right() + 1 + token("size.layerRow.effectLabelGap");
+        g.effects.append({kind, line, eye, QRect(labelLeft, top, std::max(0, textRight - labelLeft), effectHeight)});
+        top += effectHeight;
+    }
     return g;
 }
 
@@ -261,8 +272,10 @@ LayerRowGeometry LayerRowGeometry::of(const QRect& row, const Layer& layer, int 
 LayerRowDelegate::LayerRowDelegate(EditorSession* session, LayerListModel* model, QObject* parent)
     : QStyledItemDelegate(parent), session_(session), model_(model) {}
 
-QSize LayerRowDelegate::sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const {
-    return QSize(100, token("size.layerRow.height"));
+QSize LayerRowDelegate::sizeHint(const QStyleOptionViewItem&, const QModelIndex& index) const {
+    const Layer* layer = model_->layerAt(index.row());
+    const int effects = layer ? int(layerEffects(*layer).kinds().size()) : 0;
+    return QSize(100, token("size.layerRow.height") + effects * token("size.layerRow.effectHeight"));
 }
 
 void LayerRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const {
@@ -357,6 +370,20 @@ void LayerRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     painter->setPen(color("color.ink.muted"));
     painter->setFont(Theme::font(FontRole::Caption));
     painter->drawText(g.details, Qt::AlignLeft | Qt::AlignVCenter, painter->fontMetrics().elidedText(details, Qt::ElideRight, g.details.width()));
+    // Its effects: the selected one tinted, a hidden one's name dimmed.
+    if (!g.effects.isEmpty()) {
+        const LayerEffects effects = layerEffects(*layer);
+        const auto selectedEffect = session_->selectedEffect();
+        for (const LayerRowGeometry::EffectRow& effect : g.effects) {
+            if (selectedEffect && selectedEffect->layerID == layer->id && selectedEffect->kind == effect.kind)
+                painter->fillRect(effect.row, color("color.layer.effectSelected"));
+            const bool enabled = effects.isEnabled(effect.kind);
+            drawIcon(enabled ? Icon::Visible : Icon::Hidden, effect.eye, iconSize - 2);
+            painter->setPen(color(enabled ? "color.ink" : "color.ink.muted"));
+            painter->drawText(effect.label, Qt::AlignLeft | Qt::AlignVCenter,
+                              painter->fontMetrics().elidedText(layerEffectName(effect.kind), Qt::ElideRight, effect.label.width()));
+        }
+    }
     painter->restore();
 }
 
@@ -385,7 +412,7 @@ LayerListView::LayerListView(EditorSession* session, LayerListModel* model, QWid
     setItemDelegate(new LayerRowDelegate(session, model, this));
     setSelectionMode(QAbstractItemView::NoSelection);
     setEditTriggers(QAbstractItemView::NoEditTriggers);
-    setUniformItemSizes(true);
+    setUniformItemSizes(false); // A layer's effects make its row taller.
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     setFrameShape(QFrame::NoFrame);
@@ -397,6 +424,7 @@ LayerListView::LayerListView(EditorSession* session, LayerListModel* model, QWid
         viewport()->update();
     });
     connect(session_, &EditorSession::activeLayerChanged, this, &LayerListView::scrollToActive);
+    connect(session_, &EditorSession::effectsChanged, viewport(), qOverload<>(&QWidget::update));
     connect(model_, &QAbstractItemModel::modelReset, this, &LayerListView::scrollToActive);
 }
 
@@ -417,6 +445,19 @@ void LayerListView::renameActiveLayer() {
     if (auto* field = qobject_cast<QLineEdit*>(indexWidget(model_->index(row)))) field->selectAll();
 }
 
+std::optional<std::pair<QUuid, LayerEffectKind>> LayerListView::effectAt(const QPoint& point, bool* onEye) const {
+    const QModelIndex index = indexAt(point);
+    const Layer* layer = model_->layerAt(index.row());
+    if (!layer || !session_->document()) return std::nullopt;
+    const LayerRowGeometry g = LayerRowGeometry::of(visualRect(index), *layer, model_->entryAt(index.row()).depth, session_->document()->size());
+    for (const LayerRowGeometry::EffectRow& effect : g.effects)
+        if (effect.row.contains(point)) {
+            if (onEye) *onEye = effect.eye.contains(point);
+            return std::pair(layer->id, effect.kind);
+        }
+    return std::nullopt;
+}
+
 void LayerListView::mousePressEvent(QMouseEvent* event) {
     setFocus(Qt::MouseFocusReason);
     const QModelIndex index = indexAt(event->position().toPoint());
@@ -425,6 +466,15 @@ void LayerListView::mousePressEvent(QMouseEvent* event) {
         QListView::mousePressEvent(event);
         return;
     }
+    // An effect row: its eye shows or hides it; a click selects it; Alt-drag copies it onto another layer.
+    bool onEye = false;
+    if (const auto effect = effectAt(event->position().toPoint(), &onEye)) {
+        if (onEye) session_->toggleEffect(effect->second, effect->first);
+        else if ((event->modifiers() & Qt::AltModifier) && session_->canEditLayers()) effectDrag_ = effect;
+        else session_->selectEffect(effect->second, effect->first);
+        return;
+    }
+    session_->clearEffectSelection();
     const LayerRowGeometry g = LayerRowGeometry::of(visualRect(index), *layer, model_->entryAt(index.row()).depth, session_->document()->size());
     const QPoint point = event->position().toPoint();
     if (g.eye.contains(point)) {
@@ -484,6 +534,11 @@ void LayerListView::mousePressEvent(QMouseEvent* event) {
 
 void LayerListView::mouseMoveEvent(QMouseEvent* event) {
     const QPoint point = event->position().toPoint();
+    if (effectDrag_) {
+        const Layer* target = model_->layerAt(indexAt(point).row());
+        setCursor(target && session_->canCopyEffect(effectDrag_->second, effectDrag_->first, target->id) ? Qt::DragCopyCursor : Qt::ForbiddenCursor);
+        return;
+    }
     if (swiping_) {
         // Every eye passed over takes the state the first one got.
         if (const Layer* layer = model_->layerAt(indexAt(point).row())) session_->setVisibilityInSwipe(layer->id, swipeVisible_);
@@ -508,6 +563,13 @@ void LayerListView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void LayerListView::mouseReleaseEvent(QMouseEvent* event) {
+    if (const auto effect = std::exchange(effectDrag_, std::nullopt)) {
+        unsetCursor();
+        const Layer* target = model_->layerAt(indexAt(event->position().toPoint()).row());
+        if (target && target->id != effect->first) session_->copyEffect(effect->second, effect->first, target->id);
+        else session_->selectEffect(effect->second, effect->first); // Let go without a drag: a plain click.
+        return;
+    }
     if (swiping_) {
         swiping_ = false;
         session_->endVisibilitySwipe();
@@ -614,6 +676,12 @@ void LayerListView::paintEvent(QPaintEvent* event) {
 }
 
 void LayerListView::mouseDoubleClickEvent(QMouseEvent* event) {
+    // Double-click an effect to edit it.
+    bool onEye = false;
+    if (const auto effect = effectAt(event->position().toPoint(), &onEye)) {
+        if (!onEye) session_->selectEffect(effect->second, effect->first, true);
+        return;
+    }
     const QModelIndex index = indexAt(event->position().toPoint());
     const Layer* layer = model_->layerAt(index.row());
     if (!layer || !session_->document()) return;
@@ -703,7 +771,8 @@ void LayerListView::keyPressEvent(QKeyEvent* event) {
     }
     case Qt::Key_Delete:
     case Qt::Key_Backspace:
-        if (session_->isMaskSelected()) session_->deleteLayerMask();
+        if (session_->selectedEffect()) session_->removeSelectedEffect();
+        else if (session_->isMaskSelected()) session_->deleteLayerMask();
         else session_->deleteSelectedLayers();
         return;
     case Qt::Key_F2:

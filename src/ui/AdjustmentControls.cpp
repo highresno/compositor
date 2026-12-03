@@ -88,6 +88,8 @@ void TrackSlider::setRange(double minimum, double maximum) {
 }
 
 void TrackSlider::setValue(double value) {
+    // A value past the ends (typed into a field that reaches further) pins the thumb at the end.
+    if (minimum_ < maximum_) value = std::clamp(value, minimum_, maximum_);
     if (value_ == value) return;
     value_ = value;
     update();
@@ -261,6 +263,10 @@ int AdjustmentSlider::labelHint() const { return title_->sizeHint().width(); }
 void AdjustmentSlider::setRange(double minimum, double maximum) {
     minimum_ = minimum;
     maximum_ = maximum;
+    slider_->setRange(logarithmic_ ? std::log(minimum) : minimum, logarithmic_ ? std::log(maximum) : maximum);
+}
+
+void AdjustmentSlider::setSliderRange(double minimum, double maximum) {
     slider_->setRange(logarithmic_ ? std::log(minimum) : minimum, logarithmic_ ? std::log(maximum) : maximum);
 }
 

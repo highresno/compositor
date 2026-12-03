@@ -42,6 +42,8 @@ add_library(pe_core STATIC
     src/document/MaskActions.cpp
     src/document/Selection.cpp
     src/document/MagicWand.cpp
+    src/document/LayerEffects.cpp
+    src/document/EffectActions.cpp
     src/document/SelectionActions.cpp
     src/document/EditActions.cpp
     src/document/CanvasActions.cpp
@@ -128,6 +130,7 @@ set(UI_SOURCES
     src/ui/AdjustmentControls.cpp
     src/ui/AdjustmentPanel.cpp
     src/ui/CameraRawPanel.cpp
+    src/ui/EffectsPanel.cpp
     src/ui/ModelDownloads.cpp
     src/render/CanvasView.cpp
     src/render/CanvasRulers.cpp
@@ -172,7 +175,7 @@ foreach(target IN ITEMS pe_core pe_ui ${APP_TARGET})
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests CameraRawTests)
+foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests CameraRawTests EffectTests)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
     if(MSVC)

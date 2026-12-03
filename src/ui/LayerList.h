@@ -1,6 +1,7 @@
 #pragma once
 
 #include "document/Document.h"
+#include "document/LayerEffects.h"
 
 #include <QAbstractListModel>
 #include <QHash>
@@ -70,6 +71,12 @@ private:
 // Where things sit in a row, for drawing it and for clicks (NativeLayerList.swift, LayerCell).
 struct LayerRowGeometry {
     QRect eye, disclosure, thumbnailSlot, thumbnail, maskSlot, mask, name, details;
+    // The layer's effects, one short row each under it, with an eye and the effect's name.
+    struct EffectRow {
+        LayerEffectKind kind;
+        QRect row, eye, label;
+    };
+    QList<EffectRow> effects;
     static LayerRowGeometry of(const QRect& row, const Layer& layer, int depth, QSize canvas);
 };
 
@@ -125,6 +132,8 @@ private:
     };
     DropTarget dropTarget(const QPoint& position) const;
     void finishDrag(bool drop);
+    // The effect row under a point, if any.
+    std::optional<std::pair<QUuid, LayerEffectKind>> effectAt(const QPoint& point, bool* onEye = nullptr) const;
 
     EditorSession* session_;
     LayerListModel* model_;
@@ -134,6 +143,8 @@ private:
     bool swipeVisible_ = false;
     bool dragging_ = false;
     DropTarget drop_;
+    // Alt-dragging an effect onto another layer copies it there.
+    std::optional<std::pair<QUuid, LayerEffectKind>> effectDrag_;
 };
 
 } // namespace pe

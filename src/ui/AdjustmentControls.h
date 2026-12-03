@@ -60,6 +60,8 @@ public:
     void setLabelWidth(int width);
     int labelHint() const;
     void setRange(double minimum, double maximum);
+    // A shorter reach for the slider than the field takes: a typed larger value stays, the thumb pinned at the end.
+    void setSliderRange(double minimum, double maximum);
     void setDefault(std::optional<double> value) { default_ = value; } // What a double-click puts back.
     TrackSlider* slider() const { return slider_; }
     QLineEdit* field() const { return field_; }

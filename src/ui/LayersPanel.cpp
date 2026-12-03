@@ -99,6 +99,7 @@ LayersPanel::LayersPanel(EditorSession* session, QWidget* parent) : QWidget(pare
 
     connect(session_, &EditorSession::documentChanged, this, &LayersPanel::refresh);
     connect(session_, &EditorSession::activeLayerChanged, this, &LayersPanel::refresh);
+    connect(session_, &EditorSession::effectsChanged, this, &LayersPanel::refresh);
     connect(model_, &QAbstractItemModel::modelReset, this, &LayersPanel::refresh);
     refresh();
 }
@@ -346,7 +347,8 @@ QWidget* LayersPanel::buildFooter() {
     connect(newLayer_, &QToolButton::clicked, session_, &EditorSession::addBlankLayer);
     connect(newFolder_, &QToolButton::clicked, session_, &EditorSession::groupSelectedLayers);
     connect(delete_, &QToolButton::clicked, this, [this] {
-        if (session_->isMaskSelected()) session_->deleteLayerMask();
+        if (session_->selectedEffect()) session_->removeSelectedEffect();
+        else if (session_->isMaskSelected()) session_->deleteLayerMask();
         else session_->deleteSelectedLayers();
     });
     // These arrive with their parts of the port.
@@ -356,7 +358,20 @@ QWidget* LayersPanel::buildFooter() {
     connect(adjustment_, &QToolButton::clicked, this,
             [this] { emit adjustmentMenuRequested(adjustment_->mapToGlobal(QPoint(0, adjustment_->height()))); });
     connect(filterLayer_, &QToolButton::clicked, this, [this] { emit unavailable(tr("Filter layers")); });
-    connect(effects_, &QToolButton::clicked, this, [this] { emit unavailable(tr("Layer effects")); });
+    // The effects menu, in the original's order; each opens its editor on the active layer.
+    connect(effects_, &QToolButton::clicked, this, [this] {
+        auto* menu = new QMenu(this);
+        menu->setObjectName(QStringLiteral("LayerEffectsMenu"));
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        const LayerEffects current = session_->activeEffects();
+        for (LayerEffectKind kind : {LayerEffectKind::Stroke, LayerEffectKind::Shadow, LayerEffectKind::InnerShadow,
+                                     LayerEffectKind::OuterGlow, LayerEffectKind::InnerGlow, LayerEffectKind::ColorOverlay}) {
+            QAction* action = menu->addAction(layerEffectName(kind) + QStringLiteral("…"));
+            action->setEnabled(!current.contains(kind));
+            connect(action, &QAction::triggered, session_, [this, kind] { session_->addEffect(kind); });
+        }
+        menu->popup(effects_->mapToGlobal(QPoint(0, effects_->height())));
+    });
     for (QToolButton* button : {newLayer_, newFolder_, mask_, adjustment_, filterLayer_, effects_}) row->addWidget(button);
     row->addStretch(1);
     row->addWidget(delete_);
@@ -419,9 +434,12 @@ void LayersPanel::refresh() {
     newFolder_->setEnabled(document.has_value());
     // Adjustment and filter layers and effects arrive with their parts of the port.
     mask_->setEnabled(session_->canEditMask() && !active->mask);
-    for (QToolButton* button : {adjustment_, filterLayer_, effects_}) button->setEnabled(false);
+    adjustment_->setEnabled(document.has_value());
+    filterLayer_->setEnabled(false);
+    effects_->setEnabled(session_->canEditEffects());
     delete_->setEnabled(active != nullptr);
-    delete_->setToolTip(session_->isMaskSelected()                    ? tr("Delete layer mask")
+    delete_->setToolTip(session_->selectedEffect()                    ? tr("Delete %1").arg(layerEffectName(session_->selectedEffect()->kind))
+                        : session_->isMaskSelected()                    ? tr("Delete layer mask")
                         : session_->selectedLayerIDs().size() > 1 ? tr("Delete selected layers")
                                                                   : tr("Delete selected layer"));
 }

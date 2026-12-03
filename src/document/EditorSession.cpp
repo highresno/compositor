@@ -244,6 +244,13 @@ Document EditorSession::displayDocument() const {
     Document shown = *document_;
     if (blendPreview_)
         if (Layer* layer = shown.layer(shown.activeLayerID)) layer->blendMode = *blendPreview_;
+    // The Color Picker on an effect's color previews it on the layer.
+    if (pickerEffect_ && colorPicker_ && effectsEditing_)
+        if (Layer* layer = shown.layer(effectsEditing_->layerID)) {
+            LayerEffects effects = layerEffects(*layer);
+            effects.setColor(*pickerEffect_, colorPicker_->color());
+            setLayerEffects(*layer, effects);
+        }
     if (brush_)
         if (Layer* layer = shown.layer(brush_->layerID())) {
             if (brush_->isMask()) {

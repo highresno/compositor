@@ -14,6 +14,7 @@
 #include "ui/NewCanvasPanel.h"
 #include "ui/ProjectTabs.h"
 #include "ui/AdjustmentPanel.h"
+#include "ui/EffectsPanel.h"
 #include "ui/ModelDownloads.h"
 #include "ui/ExportDialog.h"
 #include "ui/StatusBar.h"
@@ -210,6 +211,19 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
             page->picker->raise();
         }
         refreshTabs();
+    });
+    // One effect's editor at a time, open while the session edits one, beside the Layers panel.
+    connect(session, &EditorSession::effectsChanged, this, [this, page] {
+        const auto editing = page->session->effectsEditing();
+        if (!editing) return; // The panel closes itself.
+        if (page->effects && page->effects->effect() == *editing) return;
+        if (page->effects) page->effects->close();
+        page->effects = new EffectsPanel(page->session, this);
+        page->effects->adjustSize();
+        const QPoint corner = page->layers->mapToGlobal(QPoint(0, 0));
+        page->effects->move(corner - QPoint(page->effects->width() + 12, 0));
+        page->effects->show();
+        page->effects->raise();
     });
     connect(page->canvas, &CanvasView::penSeen, page->header, [page] { page->header->setPenSeen(true); });
     // A stroke the active layer can't take: explained in a sheet, as the original's alert. Not modal to the app, so

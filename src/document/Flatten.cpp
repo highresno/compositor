@@ -3,6 +3,7 @@
 #include "document/AdjustmentJson.h"
 #include "document/Adjustments.h"
 #include "document/BlendMath.h"
+#include "document/LayerEffects.h"
 
 #include <QHash>
 #include <QPainter>
@@ -65,10 +66,26 @@ public:
     }
 
 private:
-    // A layer's own pixels with its raster mask applied, placed on the document. Null when it draws nothing.
-    Surface placedLayer(const Layer& layer) {
+    // A layer's own pixels with its raster mask applied, placed on the document, with its effects unless `bare` (a
+    // clipping base clips by its pixels alone). Null when it draws nothing.
+    Surface placedLayer(const Layer& layer, bool bare = false) {
         if (layer.image.isNull() || layer.isGroup || layer.hasAdjustment()) return {};
-        if (auto it = placed_.constFind(layer.id); it != placed_.constEnd()) return *it;
+        const LayerEffects effects = bare ? LayerEffects{} : layerEffects(layer).visible();
+        QHash<QUuid, Surface>& placed = effects.isEmpty() ? placed_ : styled_;
+        if (auto it = placed.constFind(layer.id); it != placed.constEnd()) return *it;
+        if (!effects.isEmpty()) {
+            const QImage mask = layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull() ? layer.mask->pixels : QImage();
+            const auto rendered = LayerEffectsRenderer::cached(layer.image, mask, effects);
+            if (!rendered.image.isNull()) {
+                const LayerTransform grown = LayerEffectsRenderer::placed(layer.transform, layer.image.size(), rendered.inset);
+                Surface surface = blankSurface(region_.size());
+                QPainter p(&surface);
+                drawPlaced(p, rendered.image, layerToDocument(grown, rendered.image.size()), grown, region_.topLeft());
+                p.end();
+                styled_.insert(layer.id, surface);
+                return surface;
+            }
+        }
         const QTransform toDocument = layerToDocument(layer.transform, layer.image.size());
         // Only the pixels that land in the region (with a margin for smooth sampling).
         const QRect crop = toDocument.inverted().mapRect(QRectF(region_)).toAlignedRect().adjusted(-2, -2, 2, 2).intersected(layer.image.rect());
@@ -94,7 +111,7 @@ private:
 
     // What a clipping base contributes as alpha: its own coverage, itself clipped to its base in turn.
     Surface clipCoverage(const Layer& base, int depth) {
-        Surface coverage = placedLayer(base);
+        Surface coverage = placedLayer(base, true);
         if (coverage.isNull()) return blankSurface(region_.size());
         if (!base.maskSourceID.isNull() && depth < 256) {
             if (const Layer* next = byID_.value(base.maskSourceID)) {
@@ -239,6 +256,7 @@ private:
     QRect region_;
     QHash<QUuid, const Layer*> byID_;
     QHash<QUuid, Surface> placed_;
+    QHash<QUuid, Surface> styled_; // With their effects.
 };
 
 } // namespace

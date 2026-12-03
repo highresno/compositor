@@ -32,6 +32,7 @@ class NewCanvasPanel;
 class StatusBar;
 class ToolHeaderBar;
 class ColorPickerPanel;
+class EffectsPanel;
 class ToolRail;
 class ProjectTabStrip;
 
@@ -116,6 +117,7 @@ private:
         StatusBar* status = nullptr;
         QSplitter* splitter = nullptr;
         ColorPickerPanel* picker = nullptr;
+        QPointer<EffectsPanel> effects;
         QList<QWidget*> rulers, chrome;
         std::optional<ExportFormat> exportedFormat; // What Export As starts on next time.
     };

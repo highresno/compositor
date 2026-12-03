@@ -8,6 +8,7 @@
 #include "document/Guides.h"
 #include "document/LayerAlign.h"
 #include "document/LayerDistances.h"
+#include "document/LayerEffects.h"
 #include "document/MagicWand.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
@@ -212,6 +213,35 @@ public:
     const BrushStroke* brushStroke() const { return brush_.get(); }
     // Where a Shift-click paints a straight line from: the end of the last stroke on the same layer.
     std::optional<QPointF> shiftLineStart() const;
+
+    // MARK: Layer effects (LayerEffects.swift). A pixel layer's Stroke, Drop Shadow, Color Overlay, Inner Shadow, Outer
+    // Glow and Inner Glow, each listed under it in the Layers panel, selectable, hidden with its eye, and edited in a
+    // panel bound to the layer that opened it until OK or Cancel.
+    struct EffectRef {
+        QUuid layerID;
+        LayerEffectKind kind = LayerEffectKind::Stroke;
+        friend bool operator==(const EffectRef&, const EffectRef&) = default;
+    };
+    bool canEditEffects() const; // The active layer has pixels.
+    LayerEffects activeEffects() const;
+    LayerEffects editingEffects() const; // Of the layer the open panel edits.
+    std::optional<EffectRef> selectedEffect() const;
+    const std::optional<EffectRef>& effectsEditing() const { return effectsEditing_; }
+    // Adds the effect if the layer hasn't one ("Add Stroke"), and opens it for editing.
+    void addEffect(LayerEffectKind kind);
+    void selectEffect(LayerEffectKind kind, const QUuid& layerID, bool editing = false);
+    void clearEffectSelection();
+    // OK keeps the panel's changes; Cancel puts back only this panel's effect (removing a new one again).
+    void finishEffectsEditing(bool commit);
+    void setEffects(const LayerEffects& effects, const QUuid& layerID, const QString& name = QStringLiteral("Layer Effects"));
+    // A change to the open panel's effects ("Edit Stroke"); a slider drag between beginEdit and endEdit is one step.
+    void changeEffects(const std::function<void(LayerEffects&)>& change);
+    bool canCopyEffect(LayerEffectKind kind, const QUuid& from, const QUuid& to) const;
+    void copyEffect(LayerEffectKind kind, const QUuid& from, const QUuid& to); // Alt-drag onto another layer.
+    void toggleEffect(LayerEffectKind kind, const QUuid& layerID);            // "Hide Stroke" / "Show Stroke"
+    void removeSelectedEffect();
+    // The effect's color in the Color Picker, previewed on the canvas while it's open.
+    void openEffectColorPicker(LayerEffectKind kind);
 
     // MARK: Layer masks (LayerMask.swift). Layers and folders alike take one.
     bool canEditMask() const;
@@ -555,6 +585,7 @@ signals:
     void cropChanged();           // The crop frame or its ratio changed.
     void viewOptionsChanged();    // Grid, guides, rulers or snapping switched, or the grid's settings.
     void adjustmentChanged();     // An adjustment dialog opened, closed, or its settings changed.
+    void effectsChanged();        // The effect selection or the one being edited changed.
 
 private:
     std::optional<Document> document_;
@@ -571,6 +602,9 @@ private:
     std::optional<TransformEdit> transform_;
     std::optional<AdjustmentEdit> adjustment_;
     std::optional<AdjustmentSettings> lastFilter_;
+    std::optional<EffectRef> effectSelection_, effectsEditing_;
+    std::optional<LayerEffects> effectsEditingOriginal_;
+    std::optional<LayerEffectKind> pickerEffect_; // The Color Picker is open on this effect's color.
     // The subject (and depth) a model is finding for the open Rim Light or Volumetric Light, off the main thread.
     struct Found {
         QImage subject, depth;
