@@ -13,6 +13,8 @@
 #include "ui/LayersPanel.h"
 #include "ui/MainWindow.h"
 #include "ui/ExportDialog.h"
+#include "ui/AdjustmentControls.h"
+#include "ui/AdjustmentPanel.h"
 #include "ui/Controls.h"
 #include "ui/ProjectTabs.h"
 #include "ui/ToolHeaderBar.h"
@@ -948,6 +950,90 @@ private slots:
         QVERIFY(!strip->tabs()[0].closable);
         QVERIFY(!strip->closeRect(strip->tabs()[0].id));
         session().newDocument(400, 300, 72, QColor(Qt::white)); // As init() left it, for cleanup().
+    }
+
+    void adjustmentPanelsPreviewAndApply() {
+        const QUuid id = addPixels(session(), "Photo", QRectF(40, 30, 320, 240), QColor(90, 140, 200));
+        window_->canvas()->fit(true);
+        // Ctrl+L opens Levels beside the canvas, not blocking it.
+        QTest::keyClick(window_.get(), Qt::Key_L, Qt::ControlModifier);
+        AdjustmentPanel* panel = window_->adjustmentPanel();
+        QVERIFY(panel);
+        QCOMPARE(panel->kind(), AdjustmentKind::Levels);
+        QVERIFY(!panel->isModal());
+        auto* white = panel->findChild<QLineEdit*>(QStringLiteral("levelsInputwhite"));
+        QVERIFY(white);
+        white->setText(QStringLiteral("200"));
+        emit white->editingFinished();
+        QCOMPARE(session().adjustmentEdit()->settings.levels.ranges[0].white, 200.0);
+        QTest::qWait(30);
+        shoot(window_.get(), "levels-window");
+        shoot(panel, "levels-panel");
+        // The Black eyedropper samples the layer under a click on the canvas.
+        QPushButton* black = nullptr;
+        for (auto* button : panel->findChildren<QPushButton*>(QStringLiteral("LevelsSample")))
+            if (button->text() == QStringLiteral("Black")) black = button;
+        QVERIFY(black);
+        black->click();
+        QVERIFY(session().adjustmentEdit()->levelsSample.has_value());
+        const QPoint onLayer = window_->canvas()->viewPoint(QPointF(100, 100)).toPoint();
+        QTest::mouseClick(window_->canvas(), Qt::LeftButton, {}, onLayer);
+        QCOMPARE(qRound(session().adjustmentEdit()->settings.levels.ranges[3].black), 200);
+        panel->findChild<QPushButton*>(QStringLiteral("PrimaryButton"))->click();
+        QTest::qWait(10);
+        QVERIFY(!window_->adjustmentPanel());
+        QCOMPARE(session().history().undoLabel(), QString("Levels"));
+        session().undo();
+
+        // Each of the others opens its panel; Cancel leaves the layer as it was.
+        const QImage before = session().document()->layer(id)->image;
+        for (AdjustmentKind kind : {AdjustmentKind::Curves, AdjustmentKind::HueSaturation, AdjustmentKind::BlackWhite, AdjustmentKind::ColorBalance,
+                                    AdjustmentKind::Exposure, AdjustmentKind::GradientMap, AdjustmentKind::Grain}) {
+            window_->beginAdjustment(kind);
+            AdjustmentPanel* open = window_->adjustmentPanel();
+            QVERIFY(open);
+            QCOMPARE(open->kind(), kind);
+            const QString name = adjustmentName(kind).toLower().remove(QLatin1Char(' ')).remove(QLatin1Char('&')).remove(QLatin1Char('/'));
+            QTest::qWait(10);
+            shoot(open, name + "-panel");
+            open->reject();
+            QTest::qWait(10);
+            QVERIFY(!window_->adjustmentPanel());
+        }
+        QCOMPARE(session().document()->layer(id)->image, before);
+
+        // Hue/Saturation: a slider drives the preview, Colorize switches the ranges off.
+        window_->beginAdjustment(AdjustmentKind::HueSaturation);
+        panel = window_->adjustmentPanel();
+        AdjustmentSlider* hue = nullptr;
+        for (auto* slider : panel->findChildren<AdjustmentSlider*>())
+            if (slider->accessibleName() == QStringLiteral("Hue")) hue = slider;
+        QVERIFY(hue);
+        hue->field()->setText(QStringLiteral("90"));
+        emit hue->field()->editingFinished();
+        QCOMPARE(session().adjustmentEdit()->settings.hueSaturation.current().hue, 90.0);
+        QVERIFY(!session().adjustmentEdit()->shown.isNull());
+        auto* range = panel->findChild<QComboBox*>(QStringLiteral("HueRange"));
+        range->setCurrentIndex(int(ColorRange::Blues));
+        QTest::qWait(10);
+        QVERIFY(panel->findChild<SpectrumEditor*>()->isVisible());
+        shoot(panel, "huesaturation-blues-panel");
+        panel->findChild<QCheckBox*>(QStringLiteral("HueColorize"))->setChecked(true);
+        QVERIFY(session().adjustmentEdit()->settings.hueSaturation.colorize);
+        QVERIFY(!range->isEnabled());
+        panel->accept();
+        QCOMPARE(session().history().undoLabel(), QString("Hue/Saturation"));
+
+        // Curves: a click on the graph adds a point and bends the curve.
+        window_->beginAdjustment(AdjustmentKind::Curves);
+        panel = window_->adjustmentPanel();
+        auto* graph = panel->findChild<CurvesGraph*>();
+        QTest::mouseClick(graph, Qt::LeftButton, {}, QPoint(graph->width() / 4, graph->height() / 4));
+        QCOMPARE(session().adjustmentEdit()->settings.curves.channels[0].size(), 3);
+        QTest::qWait(10);
+        shoot(panel, "curves-point-panel");
+        panel->accept();
+        QCOMPARE(session().history().undoLabel(), QString("Curves"));
     }
 
     void exportAsPreviewsAndWrites() {

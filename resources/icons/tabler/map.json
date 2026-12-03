@@ -61,6 +61,7 @@
     "distribute.horizontalSpacing": "spacing-horizontal.svg",
     "distribute.verticalSpacing": "spacing-vertical.svg",
     "flip.horizontal": "flip-horizontal.svg",
-    "flip.vertical": "flip-vertical.svg"
+    "flip.vertical": "flip-vertical.svg",
+    "adjust.targeted": "hand-finger.svg"
   }
 }

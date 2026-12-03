@@ -71,7 +71,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 ### Adjustments and filters
 
 - [ ] Camera Raw filter: light, color, curves, color mixer, color grading, detail, optics and geometry, in a panel beside the canvas; each section resets to its defaults from its header
-- [ ] Levels (with Auto), Curves, Hue/Saturation, Exposure, Gradient Map, Grain, Black & White, Color Balance and Invert
+- [x] Levels (histogram, handles, Auto, eyedroppers; Ctrl+L), Curves (Ctrl+M), Hue/Saturation (ranges, spectrum bands, eyedroppers, targeted drag, Colorize; Ctrl+U), Exposure, Gradient Map, Grain, Black & White, Color Balance and Invert, as panels beside the canvas with a live preview, inside the selection, 8- and 16-bit. Still to do: HDR layers
 - [ ] Gaussian Blur and Motion Blur that spread past a layer's edges
 - [ ] Sharpen, Reduce Noise, Add Noise, Vignette, Bloom / Glow, Dither, Scanlines, RGB Split, Lens Effects (anamorphic flare, starburst, mist, prism and bokeh in round, hexagon, oval or cat's-eye shapes), Tonal Contrast, Volumetric Light (fog that thickens with distance around the subject, lit by a light you place, with the photo's own lights glowing into it and optional beams), Rim Light (up to three colored lights behind the subject, with glow that wraps it into the light), Lens Correction and Remove Background
 - [ ] Live previews, limited to the selection when there is one

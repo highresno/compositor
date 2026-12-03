@@ -398,3 +398,31 @@ QPushButton#ExportMoreFormats::menu-indicator, QPushButton#ExportScale::menu-ind
     subcontrol-position: center right;
     right: {{size.exportAs.menuIndicatorInset}}px;
 }
+
+/* Image › Adjustments panels (LevelsSheet, HueSaturationSheet, FilterSheet). */
+#AdjustmentCaption {
+    color: {{color.ink.muted}};
+    font-size: {{font.size.caption}}px;
+}
+
+#AdjustmentHeading {
+    font-weight: {{font.weight.title}};
+}
+
+QToolButton#AdjustmentSampler {
+    border: none;
+    border-radius: {{size.radius.control}}px;
+}
+
+QToolButton#AdjustmentSampler:checked {
+    background: {{color.commandPalette.chosen}};
+}
+
+QPushButton#LevelsSample:checked {
+    background: {{color.commandPalette.chosen}};
+}
+
+QToolButton#AdjustmentSwatch {
+    border: 1px solid {{color.divider}};
+    border-radius: {{size.radius.control}}px;
+}

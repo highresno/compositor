@@ -12,6 +12,7 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QTabletEvent>
+#include <QApplication>
 #include <QPainter>
 #include <QPainterPath>
 #include <QWheelEvent>
@@ -564,6 +565,24 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         updateCursor();
         return;
     }
+    // An adjustment's eyedropper or targeted drag takes the click, whatever the tool.
+    if (event->button() == Qt::LeftButton && session_ && session_->adjustmentSamplerArmed()) {
+        const auto* edit = session_->adjustmentEdit();
+        const QPointF at = documentPoint(event->position());
+        if (edit->levelsSample) {
+            if (!session_->sampleLevelsAdjustment(at, *edit->levelsSample)) QApplication::beep();
+        } else if (const auto color = shownColor(event->position())) {
+            if (edit->hueSample) {
+                if (!session_->sampleHueRange(*color, *edit->hueSample)) QApplication::beep();
+            } else if (edit->hueTargeting) {
+                if (session_->beginHueTargeting(*color)) hueTargetStart_ = event->position();
+                else QApplication::beep();
+            }
+        } else {
+            QApplication::beep();
+        }
+        return;
+    }
     // With the Color Picker open, the canvas is a palette to sample from, whatever the tool.
     if (event->button() == Qt::LeftButton && session_ && session_->colorPicker()) {
         sampling_ = true;
@@ -609,6 +628,11 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         lastPointer_ = event->position();
         refreshView();
         emit viewportChanged();
+        return;
+    }
+    if (hueTargetStart_ && session_) {
+        // Right raises, left lowers; Ctrl drags the hue instead of the saturation.
+        session_->dragHueTargeting(event->position().x() - hueTargetStart_->x(), event->modifiers() & Qt::ControlModifier);
         return;
     }
     if (guideDragging_ && session_ && session_->guideDrag()) {
@@ -676,6 +700,11 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    if (hueTargetStart_ && event->button() == Qt::LeftButton) {
+        hueTargetStart_.reset();
+        if (session_) session_->endHueTargeting();
+        return;
+    }
     if (distortDrag_ && event->button() == Qt::LeftButton) {
         distortDrag_.reset(); // The distortion waits for Apply.
         updateCursor();
@@ -1243,6 +1272,16 @@ bool CanvasView::handleSelectionKey(int key, Qt::KeyboardModifiers modifiers) {
 }
 
 // MARK: - Brush
+
+std::optional<QColor> CanvasView::shownColor(QPointF point) const {
+    if (flattened_.isNull()) return std::nullopt;
+    const QPointF at = documentPoint(point);
+    const QPoint pixel(int(std::floor(at.x())), int(std::floor(at.y())));
+    if (!flattened_.rect().contains(pixel)) return std::nullopt;
+    const QColor color = QColor::fromRgba(qUnpremultiply(flattened_.pixel(pixel)));
+    if (color.alpha() == 0) return std::nullopt;
+    return QColor(color.red(), color.green(), color.blue());
+}
 
 // The color shown on the canvas under the pointer; nothing over a fully transparent pixel or off the canvas.
 void CanvasView::sampleColor(QPointF point) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document/Adjustments.h"
 #include "document/BrushStroke.h"
 #include "document/ColorPicker.h"
 #include "document/Distort.h"
@@ -220,6 +221,45 @@ public:
     // Image › Adjustments › Invert (Ctrl+I): the layer's pixels, or its mask when that's the target.
     bool canInvert() const;
     void invertPixels();
+    // MARK: Image › Adjustments (Levels.swift, HueSaturation.swift, Filters.swift): one dialog at a time on the active
+    // layer, previewed on the canvas from the untouched pixels and applied by OK as one undo step, inside the selection.
+    enum class HueSample { Replace, Add, Remove };
+    struct AdjustmentEdit {
+        QUuid layerID;
+        QImage original;
+        QTransform pixelToDocument;
+        std::optional<SelectionClip> clip;
+        AdjustmentSettings settings;
+        bool preview = true;
+        QImage shown; // The previewed pixels; null shows the layer's own.
+        LevelsHistogram histogram{};
+        // What a click on the canvas does while the dialog is open: one of Levels' or Hue/Saturation's eyedroppers,
+        // or Hue/Saturation's targeted drag.
+        std::optional<LevelsSample> levelsSample;
+        std::optional<HueSample> hueSample;
+        bool hueTargeting = false;
+    };
+    // A visible pixel layer, alone in the panel, not its mask, and a selection that holds something.
+    bool canAdjustColors() const;
+    bool beginAdjustment(AdjustmentKind kind);
+    const AdjustmentEdit* adjustmentEdit() const { return adjustment_ ? &*adjustment_ : nullptr; }
+    void updateAdjustment(const AdjustmentSettings& settings, bool preview);
+    // OK: the adjustment at full size into the layer, "Levels", "Curves" and so on. Settings that change nothing record nothing.
+    void commitAdjustment();
+    void cancelAdjustment();
+    // Levels' Auto buttons and eyedroppers (on the layer's own pixel under a document point).
+    void autoLevelsAdjustment(LevelsAuto mode);
+    bool sampleLevelsAdjustment(QPointF documentPoint, LevelsSample mode);
+    // Hue/Saturation's eyedroppers and targeted drag, with the color the canvas shows there.
+    bool sampleHueRange(const QColor& color, HueSample mode);
+    // Picks the range that owns the color and returns it; saturation (or hue) is then dragged by `targetHueDrag`.
+    std::optional<ColorRange> beginHueTargeting(const QColor& color);
+    void dragHueTargeting(double viewDelta, bool adjustsHue);
+    void endHueTargeting() { hueTarget_.reset(); }
+    void setAdjustmentSampler(std::optional<LevelsSample> levels, std::optional<HueSample> hue, bool targeting);
+    // A click on the canvas armed by the dialog.
+    bool adjustmentSamplerArmed() const;
+
     // Painting a mask, the palette is black (hide) and white (reveal); the foreground is white when this is set.
     bool maskPaintsWhite() const { return maskPaintWhite_; }
     // What the swatches show: the palette, or black and white while a mask is the target.
@@ -428,6 +468,7 @@ signals:
     void selectionDraftChanged(); // The outline being drawn changed.
     void cropChanged();           // The crop frame or its ratio changed.
     void viewOptionsChanged();    // Grid, guides, rulers or snapping switched, or the grid's settings.
+    void adjustmentChanged();     // An adjustment dialog opened, closed, or its settings changed.
 
 private:
     std::optional<Document> document_;
@@ -442,6 +483,10 @@ private:
     QSet<QUuid> collapsed_;
     QSet<QUuid> selected_; // Meaningful only while it holds the active layer.
     std::optional<TransformEdit> transform_;
+    std::optional<AdjustmentEdit> adjustment_;
+    struct HueTarget { ColorRange range; RangeAdjustment start; };
+    std::optional<HueTarget> hueTarget_;
+    void renderAdjustmentPreview();
     bool transformDuplicate_ = false;
     QList<double> snapX_, snapY_;
     std::optional<std::pair<int, qint64>> pendingOpacityDigit_;

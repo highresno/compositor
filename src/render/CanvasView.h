@@ -162,6 +162,8 @@ private:
     QPointF hoverPoint_;
     bool painting_ = false;
     bool sampling_ = false; // Dragging on the canvas with the Color Picker open.
+    std::optional<QColor> shownColor(QPointF point) const; // What the canvas shows there, opaque.
+    std::optional<QPointF> hueTargetStart_;
     void sampleColor(QPointF point);
     bool penSeen_ = false;
     struct TipDrag {

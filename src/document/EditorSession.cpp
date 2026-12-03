@@ -177,6 +177,11 @@ void EditorSession::changed() {
 }
 
 void EditorSession::resetEditing() {
+    if (adjustment_) {
+        adjustment_.reset();
+        emit adjustmentChanged();
+    }
+    hueTarget_.reset();
     transform_.reset();
     transformDuplicate_ = false;
     snapX_.clear();
@@ -197,6 +202,7 @@ void EditorSession::resetEditing() {
 }
 
 void EditorSession::undo() {
+    cancelAdjustment();
     endBrushStroke();
     endSelectionMove();
     cancelLasso();
@@ -209,6 +215,7 @@ void EditorSession::undo() {
 }
 
 void EditorSession::redo() {
+    cancelAdjustment();
     endBrushStroke();
     endSelectionMove();
     cancelLasso();
@@ -246,6 +253,9 @@ Document EditorSession::displayDocument() const {
                 layer->transform = brush_->transform();
             }
         }
+    if (adjustment_ && !adjustment_->shown.isNull())
+        if (Layer* layer = shown.layer(adjustment_->layerID); layer && layer->image.cacheKey() == adjustment_->original.cacheKey())
+            layer->image = adjustment_->shown;
     if (transform_ && transform_->corners) {
         applyDistortPreview(shown);
     } else if (transform_) {

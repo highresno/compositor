@@ -13,6 +13,7 @@
 #include "ui/LayersPanel.h"
 #include "ui/NewCanvasPanel.h"
 #include "ui/ProjectTabs.h"
+#include "ui/AdjustmentPanel.h"
 #include "ui/ExportDialog.h"
 #include "ui/StatusBar.h"
 #include "ui/ToolHeaderBar.h"
@@ -202,7 +203,8 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
         page->rail->setToolIcon(Tool::Marquee, page->session->marqueeKind == OutlineKind::Ellipse ? Icon::ToolMarqueeEllipse : Icon::ToolMarquee);
         page->rail->setToolIcon(Tool::Lasso, page->session->lassoKind == OutlineKind::Polygonal ? Icon::ToolLassoPolygon : Icon::ToolLasso);
     });
-    for (auto signal : {&EditorSession::documentChanged, &EditorSession::fileChanged, &EditorSession::activeLayerChanged})
+    for (auto signal : {&EditorSession::documentChanged, &EditorSession::fileChanged, &EditorSession::activeLayerChanged,
+                        &EditorSession::adjustmentChanged})
         connect(session, signal, this, [this, showing] {
             if (showing()) refresh();
             else refreshTabs();
@@ -219,6 +221,7 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
 void MainWindow::showPage(Page* page) {
     if (!page || page == current_) return;
     if (canvasOnly_) toggleCanvasOnly();
+    if (adjustmentPanel_ && adjustmentPanel_->isVisible()) adjustmentPanel_->reject();
     if (current_) {
         // What's being dragged or typed on the page left is finished first, as switching tools does.
         if (current_->session->transformEdit()) current_->session->commitTransform();
@@ -443,6 +446,19 @@ void MainWindow::selectTool(Tool tool) {
     canvas_->setTool(tool);
     status_->setHint(toolInfo(tool).hint);
     refreshViewOptions();
+}
+
+void MainWindow::beginAdjustment(AdjustmentKind kind) {
+    // One at a time; one that just closed is only waiting to be deleted.
+    if (adjustmentPanel_ && adjustmentPanel_->isVisible()) return;
+    if (!session_->beginAdjustment(kind)) return;
+    auto* panel = new AdjustmentPanel(session_, this);
+    adjustmentPanel_ = panel;
+    panel->show();
+    // Over the canvas's right edge, where the layers panel begins, centered top to bottom (FloatingPanelPlacement).
+    const QRect area(canvas_->mapToGlobal(QPoint(0, 0)), canvas_->size());
+    panel->adjustSize();
+    panel->move(area.right() - panel->width() / 2, area.center().y() - panel->height() / 2);
 }
 
 void MainWindow::refresh() {
@@ -708,7 +724,6 @@ void MainWindow::buildMenus() {
     redo_ = add(edit, tr("&Redo"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), QKeySequence(Qt::CTRL | Qt::Key_Y)},
                 [this] { session_->redo(); }, false);
 
-    EditorSession* session = session_;
     {
         const auto addEditAction = [&](const QString& text, const QList<QKeySequence>& keys, auto slot, std::function<bool()> enabled) {
             QAction* action = add(edit, text, keys, slot, false);
@@ -717,20 +732,20 @@ void MainWindow::buildMenus() {
         };
         edit->addSeparator();
         addEditAction(tr("Cu&t"), {QKeySequence::Cut}, [this] { putOnClipboard(session_->cutSelection()); },
-                      [session] { return session->selection() && session->canCopyPixels(); });
+                      [this] { return session_->selection() && session_->canCopyPixels(); });
         addEditAction(tr("&Copy"), {QKeySequence::Copy}, [this] { putOnClipboard(session_->copySelection()); },
-                      [session] { return session->canCopyPixels() || session->canCopyLayer(); });
+                      [this] { return session_->canCopyPixels() || session_->canCopyLayer(); });
         addEditAction(tr("Copy &Merged"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C)},
-                      [this] { putOnClipboard(session_->copyMergedSelection()); }, [session] { return session->canCopyMerged(); });
+                      [this] { putOnClipboard(session_->copyMergedSelection()); }, [this] { return session_->canCopyMerged(); });
         addEditAction(tr("&Paste"), {QKeySequence::Paste}, &MainWindow::pasteFromClipboard,
-                      [session] { return session->canEditLayers(); });
+                      [this] { return session_->canEditLayers(); });
         edit->addSeparator();
         addEditAction(tr("Fill with &Foreground Color"), {QKeySequence(Qt::ALT | Qt::Key_Backspace)},
-                      [session] { session->fillSelection(false); }, [session] { return session->canEditPixels(); });
+                      [this] { session_->fillSelection(false); }, [this] { return session_->canEditPixels(); });
         addEditAction(tr("Fill with &Background Color"), {QKeySequence(Qt::CTRL | Qt::Key_Backspace)},
-                      [session] { session->fillSelection(true); }, [session] { return session->canEditPixels(); });
-        addEditAction(tr("C&lear Selection Pixels"), {}, [session] { session->clearSelectedPixels(); },
-                      [session] { return session->selection() && session->canEditPixels(); });
+                      [this] { session_->fillSelection(true); }, [this] { return session_->canEditPixels(); });
+        addEditAction(tr("C&lear Selection Pixels"), {}, [this] { session_->clearSelectedPixels(); },
+                      [this] { return session_->selection() && session_->canEditPixels(); });
         // Whatever another app copies since replaces what Copy kept here.
         connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
             const QMimeData* data = QGuiApplication::clipboard()->mimeData();
@@ -739,27 +754,44 @@ void MainWindow::buildMenus() {
     }
     QMenu* image = menuBar()->addMenu(tr("&Image"));
     {
-        QAction* invert = add(image, tr("&Invert"), {QKeySequence(Qt::CTRL | Qt::Key_I)}, [session] { session->invertPixels(); }, false);
-        layerActions_.append({invert, [session] { return session->canInvert(); }});
+        const struct {
+            AdjustmentKind kind;
+            QList<QKeySequence> keys;
+        } adjustments[] = {{AdjustmentKind::Curves, {QKeySequence(Qt::CTRL | Qt::Key_M)}},
+                           {AdjustmentKind::Levels, {QKeySequence(Qt::CTRL | Qt::Key_L)}},
+                           {AdjustmentKind::HueSaturation, {QKeySequence(Qt::CTRL | Qt::Key_U)}},
+                           {AdjustmentKind::BlackWhite, {}},
+                           {AdjustmentKind::ColorBalance, {}},
+                           {AdjustmentKind::Exposure, {}},
+                           {AdjustmentKind::GradientMap, {}},
+                           {AdjustmentKind::Grain, {}}};
+        for (const auto& adjustment : adjustments) {
+            const AdjustmentKind kind = adjustment.kind;
+            QAction* action = add(image, adjustmentName(kind) + QStringLiteral("…"), adjustment.keys, [this, kind] { beginAdjustment(kind); }, false);
+            action->setObjectName(QStringLiteral("adjustment.") + adjustmentName(kind));
+            layerActions_.append({action, [this] { return session_->canAdjustColors(); }});
+        }
+        QAction* invert = add(image, tr("&Invert"), {QKeySequence(Qt::CTRL | Qt::Key_I)}, [this] { session_->invertPixels(); }, false);
+        layerActions_.append({invert, [this] { return session_->canInvert(); }});
         titledActions_.append({invert, [this] { return session_->isMaskSelected() ? tr("&Invert Mask") : tr("&Invert"); }});
         image->addSeparator();
         QAction* canvasSize = add(image, tr("Can&vas Size…"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C)},
                                   [this] { showCanvasSizeDialog(this, session_); }, false);
-        layerActions_.append({canvasSize, [session] { return session->canEditLayers(); }});
+        layerActions_.append({canvasSize, [this] { return session_->canEditLayers(); }});
         QAction* imageSize = add(image, tr("Image &Size…"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_I)},
                                  [this] { showImageSizeDialog(this, session_); }, false);
-        layerActions_.append({imageSize, [session] { return session->canEditLayers(); }});
+        layerActions_.append({imageSize, [this] { return session_->canEditLayers(); }});
         QAction* trim = add(image, tr("&Trim…"), {}, [this] { showTrimDialog(this, session_); }, false);
-        layerActions_.append({trim, [session] { return session->canEditLayers(); }});
+        layerActions_.append({trim, [this] { return session_->canEditLayers(); }});
         image->addSeparator();
         const auto canvasAction = [&](const QString& text, auto slot) {
             QAction* action = add(image, text, {}, slot, false);
-            layerActions_.append({action, [session] { return session->canEditLayers(); }});
+            layerActions_.append({action, [this] { return session_->canEditLayers(); }});
         };
-        canvasAction(tr("Rotate Canvas 90° &Clockwise"), [session] { session->rotateCanvas(true); });
-        canvasAction(tr("Rotate Canvas 90° C&ounterclockwise"), [session] { session->rotateCanvas(false); });
-        canvasAction(tr("Flip Canvas &Horizontal"), [session] { session->flipCanvas(true); });
-        canvasAction(tr("Flip Canvas &Vertical"), [session] { session->flipCanvas(false); });
+        canvasAction(tr("Rotate Canvas 90° &Clockwise"), [this] { session_->rotateCanvas(true); });
+        canvasAction(tr("Rotate Canvas 90° C&ounterclockwise"), [this] { session_->rotateCanvas(false); });
+        canvasAction(tr("Flip Canvas &Horizontal"), [this] { session_->flipCanvas(true); });
+        canvasAction(tr("Flip Canvas &Vertical"), [this] { session_->flipCanvas(false); });
     }
     QMenu* layer = menuBar()->addMenu(tr("&Layer"));
     const auto addLayerAction = [&](const QString& text, const QList<QKeySequence>& keys, auto slot, std::function<bool()> enabled) {
@@ -767,66 +799,66 @@ void MainWindow::buildMenus() {
         layerActions_.append({action, std::move(enabled)});
         return action;
     };
-    QAction* duplicate = addLayerAction(tr("D&uplicate Layer"), {QKeySequence(Qt::CTRL | Qt::Key_J)}, [session] { session->layerViaCopy(); },
-                                        [session] {
-                                            return session->selection() ? session->canCopyPixels()
-                                                                        : session->canEditLayers() && session->activeLayer();
+    QAction* duplicate = addLayerAction(tr("D&uplicate Layer"), {QKeySequence(Qt::CTRL | Qt::Key_J)}, [this] { session_->layerViaCopy(); },
+                                        [this] {
+                                            return session_->selection() ? session_->canCopyPixels()
+                                                                        : session_->canEditLayers() && session_->activeLayer();
                                         });
     titledActions_.append({duplicate, [this] { return session_->selection() ? tr("Layer via &Copy") : tr("D&uplicate Layer"); }});
     layer->addSeparator();
     QAction* clipping = addLayerAction(tr("Create &Clipping Mask"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G)},
-                                       [session] { session->toggleSelectedClipping(); },
-                                       [session] { return session->canToggleSelectedClipping(); });
+                                       [this] { session_->toggleSelectedClipping(); },
+                                       [this] { return session_->canToggleSelectedClipping(); });
     titledActions_.append({clipping, [this] {
                                return session_->releasesSelectedClipping() ? tr("Release &Clipping Mask") : tr("Create &Clipping Mask");
                            }});
     layer->addSeparator();
-    addLayerAction(tr("New Blank &Layer"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N)}, [session] { session->addBlankLayer(); },
-                   [session] { return session->canEditLayers(); });
-    addLayerAction(tr("&Group Selected Layers"), {QKeySequence(Qt::CTRL | Qt::Key_G)}, [session] { session->groupSelectedLayers(); },
-                   [session] { return session->canEditLayers(); });
-    addLayerAction(tr("&Ungroup Layers"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G)}, [session] { session->ungroupLayers(); },
-                   [session] { return session->canUngroupLayers(); });
-    addLayerAction(tr("Move &Out of Folder"), {}, [session] { session->moveActiveLayerOutOfGroup(); },
-                   [session] { return session->activeLayer() && !session->activeLayer()->parentID.isNull(); });
+    addLayerAction(tr("New Blank &Layer"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N)}, [this] { session_->addBlankLayer(); },
+                   [this] { return session_->canEditLayers(); });
+    addLayerAction(tr("&Group Selected Layers"), {QKeySequence(Qt::CTRL | Qt::Key_G)}, [this] { session_->groupSelectedLayers(); },
+                   [this] { return session_->canEditLayers(); });
+    addLayerAction(tr("&Ungroup Layers"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G)}, [this] { session_->ungroupLayers(); },
+                   [this] { return session_->canUngroupLayers(); });
+    addLayerAction(tr("Move &Out of Folder"), {}, [this] { session_->moveActiveLayerOutOfGroup(); },
+                   [this] { return session_->activeLayer() && !session_->activeLayer()->parentID.isNull(); });
     addLayerAction(tr("&Rename Layer…"), {}, [this] { layers_->renameActiveLayer(); },
-                   [session] { return session->activeLayer() != nullptr; });
+                   [this] { return session_->activeLayer() != nullptr; });
     visibilityAction_ = addLayerAction(tr("&Hide Layer"), {QKeySequence(Qt::CTRL | Qt::Key_Comma)},
-                                       [session] { session->toggleSelectedLayersVisibility(); },
-                                       [session] { return session->activeLayer() != nullptr; });
+                                       [this] { session_->toggleSelectedLayersVisibility(); },
+                                       [this] { return session_->activeLayer() != nullptr; });
     layer->addSeparator();
-    addLayerAction(tr("Move Layer &Up"), {QKeySequence(Qt::CTRL | Qt::Key_BracketRight)}, [session] { session->moveActiveLayer(1); },
-                   [session] { return session->canMoveActiveLayer(1); });
-    addLayerAction(tr("Move Layer &Down"), {QKeySequence(Qt::CTRL | Qt::Key_BracketLeft)}, [session] { session->moveActiveLayer(-1); },
-                   [session] { return session->canMoveActiveLayer(-1); });
-    QAction* merge = addLayerAction(tr("&Merge Down"), {QKeySequence(Qt::CTRL | Qt::Key_E)}, [session] { session->mergeLayers(); },
-                                    [session] { return session->canMergeLayers(); });
+    addLayerAction(tr("Move Layer &Up"), {QKeySequence(Qt::CTRL | Qt::Key_BracketRight)}, [this] { session_->moveActiveLayer(1); },
+                   [this] { return session_->canMoveActiveLayer(1); });
+    addLayerAction(tr("Move Layer &Down"), {QKeySequence(Qt::CTRL | Qt::Key_BracketLeft)}, [this] { session_->moveActiveLayer(-1); },
+                   [this] { return session_->canMoveActiveLayer(-1); });
+    QAction* merge = addLayerAction(tr("&Merge Down"), {QKeySequence(Qt::CTRL | Qt::Key_E)}, [this] { session_->mergeLayers(); },
+                                    [this] { return session_->canMergeLayers(); });
     titledActions_.append({merge, [this] { return session_->mergeTitle(); }});
     layer->addSeparator();
-    addLayerAction(tr("Flip Layer &Horizontal"), {}, [session] { session->flipLayers(true); }, [session] { return session->canTransform(); });
-    addLayerAction(tr("Flip Layer &Vertical"), {}, [session] { session->flipLayers(false); }, [session] { return session->canTransform(); });
+    addLayerAction(tr("Flip Layer &Horizontal"), {}, [this] { session_->flipLayers(true); }, [this] { return session_->canTransform(); });
+    addLayerAction(tr("Flip Layer &Vertical"), {}, [this] { session_->flipLayers(false); }, [this] { return session_->canTransform(); });
     {
         QMenu* alignMenu = layer->addMenu(tr("&Align"));
-        layerActions_.append({alignMenu->menuAction(), [session] { return session->canAlignLayers(); }});
+        layerActions_.append({alignMenu->menuAction(), [this] { return session_->canAlignLayers(); }});
         for (LayerAlignment alignment : {LayerAlignment::Left, LayerAlignment::HorizontalCenter, LayerAlignment::Right, LayerAlignment::Top,
                                          LayerAlignment::VerticalCenter, LayerAlignment::Bottom}) {
-            QAction* action = add(alignMenu, alignmentName(alignment), {}, [session, alignment] { session->alignLayers(alignment); }, false);
-            layerActions_.append({action, [session] { return session->canAlignLayers(); }});
+            QAction* action = add(alignMenu, alignmentName(alignment), {}, [this, alignment] { session_->alignLayers(alignment); }, false);
+            layerActions_.append({action, [this] { return session_->canAlignLayers(); }});
         }
         QMenu* distributeMenu = layer->addMenu(tr("D&istribute"));
-        layerActions_.append({distributeMenu->menuAction(), [session] { return session->canDistributeLayers(); }});
+        layerActions_.append({distributeMenu->menuAction(), [this] { return session_->canDistributeLayers(); }});
         for (LayerDistribution distribution : {LayerDistribution::HorizontalCenters, LayerDistribution::VerticalCenters,
                                                LayerDistribution::HorizontalSpacing, LayerDistribution::VerticalSpacing}) {
             QAction* action = add(distributeMenu, distributionName(distribution), {},
-                                  [session, distribution] { session->distributeLayers(distribution); }, false);
-            layerActions_.append({action, [session] { return session->canDistributeLayers(); }});
+                                  [this, distribution] { session_->distributeLayers(distribution); }, false);
+            layerActions_.append({action, [this] { return session_->canDistributeLayers(); }});
         }
     }
     layer->addSeparator();
-    QAction* deleteAction = addLayerAction(tr("&Delete Layer"), {}, [session] {
-        if (session->isMaskSelected()) session->deleteLayerMask();
-        else session->deleteSelectedLayers();
-    }, [session] { return session->activeLayer() != nullptr; });
+    QAction* deleteAction = addLayerAction(tr("&Delete Layer"), {}, [this] {
+        if (session_->isMaskSelected()) session_->deleteLayerMask();
+        else session_->deleteSelectedLayers();
+    }, [this] { return session_->activeLayer() != nullptr; });
     titledActions_.append({deleteAction, [this] {
                                return session_->isMaskSelected()                    ? tr("&Delete Layer Mask")
                                       : session_->selectedLayerIDs().size() > 1 ? tr("&Delete Layers")
@@ -839,23 +871,23 @@ void MainWindow::buildMenus() {
             layerActions_.append({action, std::move(enabled)});
             return action;
         };
-        addSelectAction(tr("&All"), {QKeySequence(Qt::CTRL | Qt::Key_A)}, [session] { session->selectAll(); },
-                        [session] { return session->canEditSelection(); });
-        addSelectAction(tr("&Deselect"), {QKeySequence(Qt::CTRL | Qt::Key_D)}, [session] { session->deselect(); },
-                        [session] { return session->canEditSelection() && session->selection(); });
-        addSelectAction(tr("&Inverse"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I)}, [session] { session->invertSelection(); },
-                        [session] { return session->canEditSelection() && session->selection(); });
-        addSelectAction(tr("&Layer's Pixels"), {}, [session] { session->loadLayerSelection(session->activeLayer()->id); },
-                        [session] { return session->canLoadLayerSelection(); });
-        addSelectAction(tr("&Mask's Black Areas"), {}, [session] { session->loadMaskSelection(session->activeLayer()->id); },
-                        [session] { return session->canLoadMaskSelection(); });
+        addSelectAction(tr("&All"), {QKeySequence(Qt::CTRL | Qt::Key_A)}, [this] { session_->selectAll(); },
+                        [this] { return session_->canEditSelection(); });
+        addSelectAction(tr("&Deselect"), {QKeySequence(Qt::CTRL | Qt::Key_D)}, [this] { session_->deselect(); },
+                        [this] { return session_->canEditSelection() && session_->selection(); });
+        addSelectAction(tr("&Inverse"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I)}, [this] { session_->invertSelection(); },
+                        [this] { return session_->canEditSelection() && session_->selection(); });
+        addSelectAction(tr("&Layer's Pixels"), {}, [this] { session_->loadLayerSelection(session_->activeLayer()->id); },
+                        [this] { return session_->canLoadLayerSelection(); });
+        addSelectAction(tr("&Mask's Black Areas"), {}, [this] { session_->loadMaskSelection(session_->activeLayer()->id); },
+                        [this] { return session_->canLoadMaskSelection(); });
         select->addSeparator();
         addSelectAction(tr("&Expand…"), {}, [this] { askSelectionAmount(SelectionAmount::Expand); },
-                        [session] { return session->canModifySelection(); });
+                        [this] { return session_->canModifySelection(); });
         addSelectAction(tr("&Contract…"), {}, [this] { askSelectionAmount(SelectionAmount::Contract); },
-                        [session] { return session->canModifySelection(); });
+                        [this] { return session_->canModifySelection(); });
         addSelectAction(tr("&Feather…"), {}, [this] { askSelectionAmount(SelectionAmount::Feather); },
-                        [session] { return session->canModifySelection(); });
+                        [this] { return session_->canModifySelection(); });
     }
     menuBar()->addMenu(tr("Fil&ter"));
 

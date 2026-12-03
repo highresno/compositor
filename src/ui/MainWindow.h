@@ -3,11 +3,14 @@
 #include <functional>
 #include <optional>
 
+#include "document/Adjustments.h"
 #include "document/ImageExport.h"
+#include "ui/AdjustmentPanel.h"
 #include "ui/Tools.h"
 
 #include <QImage>
 #include <QMainWindow>
+#include <QPointer>
 #include <QUuid>
 
 class QAction;
@@ -83,8 +86,12 @@ public:
     // For tests: Export As's dialog while it's open, and where its file goes instead of asking.
     class ExportDialog* exportDialog() const { return exportDialog_; }
     std::function<QString(ExportFormat)> exportPathChooser_;
+    // Image › Adjustments: opens the adjustment's panel beside the canvas (Ctrl+M Curves, Ctrl+L Levels, Ctrl+U Hue/Saturation).
+    void beginAdjustment(AdjustmentKind kind);
+    AdjustmentPanel* adjustmentPanel() const { return adjustmentPanel_; }
 private:
     class ExportDialog* exportDialog_ = nullptr;
+    QPointer<AdjustmentPanel> adjustmentPanel_;
     void closeProject();
 
     struct Page {

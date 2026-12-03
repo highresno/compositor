@@ -64,6 +64,7 @@ QString iconName(Icon icon) {
     case Icon::DistributeVerticalSpacing: return QStringLiteral("distribute.verticalSpacing");
     case Icon::FlipHorizontal: return QStringLiteral("flip.horizontal");
     case Icon::FlipVertical: return QStringLiteral("flip.vertical");
+    case Icon::TargetedAdjustment: return QStringLiteral("adjust.targeted");
     }
     return {};
 }

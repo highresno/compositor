@@ -36,10 +36,13 @@ add_library(pe_core STATIC
     src/document/Distort.cpp
     src/document/LayerDistances.cpp
     src/document/ImageExport.cpp
+    src/document/Adjustments.cpp
+    src/document/AdjustmentActions.cpp
     src/document/Viewport.cpp
 )
 target_include_directories(pe_core PUBLIC src)
-target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui)
+find_package(Threads REQUIRED)
+target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui Threads::Threads)
 
 # Generic internal name: nothing in the code depends on the product name.
 set(APP_TARGET PhotoEditor)
@@ -65,6 +68,8 @@ set(UI_SOURCES
     src/ui/NewCanvasPanel.cpp
     src/ui/ProjectTabs.cpp
     src/ui/ExportDialog.cpp
+    src/ui/AdjustmentControls.cpp
+    src/ui/AdjustmentPanel.cpp
     src/render/CanvasView.cpp
     src/render/CanvasRulers.cpp
     src/render/Navigator.cpp
@@ -108,7 +113,7 @@ foreach(target IN ITEMS pe_core pe_ui ${APP_TARGET})
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests)
+foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
     if(MSVC)
