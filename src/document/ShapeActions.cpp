@@ -3,6 +3,7 @@
 #include "document/EditorSession.h"
 
 #include <cmath>
+#include <numbers>
 
 namespace pe {
 
