@@ -4,6 +4,7 @@
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
 #include "icons/SvgIconProvider.h"
+#include "ml/Models.h"
 #include "render/CanvasView.h"
 #include "render/Navigator.h"
 #include "theme/Theme.h"
@@ -74,6 +75,10 @@ private slots:
         // Settings of their own, cleared before each test, so View options don't carry over.
         QCoreApplication::setOrganizationName(QStringLiteral("PhotoEditorTests"));
         QCoreApplication::setApplicationName(QStringLiteral("InterfaceTests"));
+        // No models: an empty folder, and downloads that fail at once rather than fetching the real ones.
+        ml::setModelDirectory(models_.path());
+        for (ml::Model model : {ml::Model::Subject, ml::Model::Depth})
+            ml::setDownloadUrl(model, QUrl::fromLocalFile(models_.filePath(QStringLiteral("missing.onnx"))));
     }
 
     void init() {
@@ -1254,6 +1259,28 @@ private slots:
         QVERIFY(session().isMaskSelected());
     }
 
+    void selectSubjectOutlinesTheCutOut() {
+        // A cut-out figure on a transparent canvas: its transparency is the subject without a model.
+        session().edit("Hide", [&](Document& doc) {
+            for (Layer& layer : doc.layers) layer.visible = false;
+        });
+        const QUuid id = addPixels(session(), "Figure", QRectF(0, 0, 400, 300), QColor(0, 0, 0, 0));
+        session().edit("Figure", [&](Document& doc) {
+            QImage& image = doc.layer(id)->image;
+            image.fill(Qt::transparent);
+            QPainter(&image).fillRect(QRect(100, 50, 120, 150), QColor(200, 90, 60));
+        });
+        auto* action = window_->findChild<QAction*>(QStringLiteral("select.subject"));
+        QVERIFY(action);
+        QCOMPARE(action->shortcut(), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_A));
+        QSignalSpy done(&session(), &EditorSession::subjectSelected);
+        action->trigger();
+        QTRY_COMPARE(done.count(), 1);
+        QVERIFY(session().selection());
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(100, 50, 120, 150));
+        QCOMPARE(session().history().undoLabel(), QString("Select Subject"));
+    }
+
     void contentAwareFillFromTheEditMenu() {
         const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(90, 140, 200));
         session().edit("Spot", [&](Document& doc) {
@@ -1375,6 +1402,7 @@ private slots:
 private:
     EditorSession& session() { return *window_->session(); }
     std::unique_ptr<MainWindow> window_;
+    QTemporaryDir models_;
 
 };
 

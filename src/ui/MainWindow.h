@@ -90,6 +90,7 @@ public:
     std::function<QString(ExportFormat)> exportPathChooser_;
     // Image › Adjustments: opens the adjustment's panel beside the canvas (Ctrl+M Curves, Ctrl+L Levels, Ctrl+U Hue/Saturation).
     void beginAdjustment(AdjustmentKind kind);
+    void selectSubject(); // Select › Subject, once the subject model is here.
     AdjustmentPanel* adjustmentPanel() const { return adjustmentPanel_; }
     // Layer › New Adjustment Layer, then its panel (Invert has none); Edit Adjustment… and a thumbnail's double-click.
     void addAdjustmentLayer(AdjustmentKind kind);
@@ -142,6 +143,7 @@ private:
     LayersPanel* layers_ = nullptr;
     StatusBar* status_ = nullptr;
     ModelDownloads* models_ = nullptr; // The subject and depth models, fetched the first time a filter wants them.
+    bool selectSubjectWhenReady_ = false;
     QSplitter* splitter_ = nullptr;
     QList<QWidget*> rulers_; // Both rulers and their corner.
     QList<std::pair<QAction*, int>> viewToggles_; // Checkable View items and the EditorSession::ViewOption each shows.

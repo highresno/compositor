@@ -380,6 +380,11 @@ public:
     bool canLoadMaskSelection() const;
     void loadLayerSelection(const QUuid& id, SelectionMode mode = SelectionMode::Replace);
     void loadMaskSelection(const QUuid& id, SelectionMode mode = SelectionMode::Replace);
+    // Select › Subject: the subject in the canvas as it's shown, outlined as a selection: the same shape Remove
+    // Background masks out. Found off the main thread; `subjectSelected` says when it's done.
+    bool canSelectSubject() const;
+    void selectSubject(SelectionMode mode = SelectionMode::Replace);
+    bool isSelectingSubject() const { return selectingSubject_ != nullptr; }
     // Image › Rotate Canvas and Flip Canvas: every layer, the selection and the guides turn with it, nothing resampled.
     void rotateCanvas(bool clockwise);
     void flipCanvas(bool horizontally);
@@ -505,6 +510,7 @@ signals:
     void overlayChanged();       // Transform box, snap lines.
     void brushPainted(const QRectF& documentRect); // A stroke in progress changed this part of the canvas.
     void paintRefused(const QString& message);
+    void subjectSelected();
     void brushSettingsChanged();
     void paletteChanged();
     void colorPickerChanged(); // Opened, closed, or its color moved.
@@ -533,6 +539,7 @@ private:
         QImage subject, depth;
     };
     QFutureWatcher<Found>* finding_ = nullptr;
+    QFutureWatcher<QImage>* selectingSubject_ = nullptr;
     void findSubject();
     void takeFound(const Found& found);
     void commitBackgroundMask(const AdjustmentEdit& job);

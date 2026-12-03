@@ -118,6 +118,18 @@ private slots:
         QVERIFY(qGray(layer->mask->pixels.pixel(110, 40)) > qGray(layer->mask->pixels.pixel(10, 40)));
     }
 
+    void selectSubjectOutlinesWhatTheModelFinds() {
+        EditorSession session;
+        session.newDocument(120, 80, 72, QColor(Qt::white));
+        session.edit("Photo", [&](Document& doc) { doc.layers.front().image = halves(); });
+        QSignalSpy done(&session, &EditorSession::subjectSelected);
+        session.selectSubject();
+        QVERIFY(!session.canSelectSubject()); // Once at a time.
+        QTRY_COMPARE(done.count(), 1);
+        QVERIFY(session.selection());
+        QCOMPARE(session.selection()->path.boundingRect(), QRectF(60, 0, 60, 80)); // The bright half, the stand-in's subject.
+    }
+
     void cleanupTestCase() {
         SubjectFinder::setSubjectFinder({});
         SubjectFinder::setDepthFinder({});

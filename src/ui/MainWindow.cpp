@@ -90,6 +90,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             status_->setHint(error.isEmpty() ? tr("The %1 model is ready").arg(ml::modelName(model).toLower())
                                              : tr("Couldn’t download the %1 model: %2").arg(ml::modelName(model).toLower(), error));
         if (error.isEmpty() && session_) session_->refindSubject();
+        // Select › Subject chosen while the model was on its way.
+        if (model == ml::Model::Subject && selectSubjectWhenReady_) {
+            selectSubjectWhenReady_ = false;
+            // Without it, a cut-out's own transparency can still show the subject.
+            if (session_) session_->selectSubject();
+        }
     });
 
     QSettings settings;
@@ -473,6 +479,16 @@ void MainWindow::beginAdjustment(AdjustmentKind kind) {
     if (needsSubject(kind)) models_->ensure(ml::Model::Subject);
     if (kind == AdjustmentKind::VolumetricLight) models_->ensure(ml::Model::Depth);
     showAdjustmentPanel();
+}
+
+void MainWindow::selectSubject() {
+    // The subject model is fetched the first time; the selection follows once it's here.
+    if (ml::isAvailable() && !ml::isInstalled(ml::Model::Subject)) {
+        selectSubjectWhenReady_ = true;
+        models_->ensure(ml::Model::Subject);
+        return;
+    }
+    session_->selectSubject();
 }
 
 void MainWindow::addAdjustmentLayer(AdjustmentKind kind) {
@@ -931,6 +947,9 @@ void MainWindow::buildMenus() {
                         [this] { return session_->canEditSelection() && session_->selection(); });
         addSelectAction(tr("&Layer's Pixels"), {}, [this] { session_->loadLayerSelection(session_->activeLayer()->id); },
                         [this] { return session_->canLoadLayerSelection(); });
+        addSelectAction(tr("&Subject"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_A)}, [this] { selectSubject(); },
+                        [this] { return session_->canSelectSubject(); })
+            ->setObjectName(QStringLiteral("select.subject"));
         addSelectAction(tr("&Mask's Black Areas"), {}, [this] { session_->loadMaskSelection(session_->activeLayer()->id); },
                         [this] { return session_->canLoadMaskSelection(); });
         select->addSeparator();

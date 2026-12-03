@@ -4,8 +4,11 @@
 
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
+#include "document/LightEffects.h"
+#include "document/SubjectRemoval.h"
 
 #include <QPainter>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
 
@@ -72,6 +75,29 @@ void EditorSession::loadMaskSelection(const QUuid& id, SelectionMode mode) {
     const QPainterPath traced = tracePixels(pixels, false, [](int v) { return v < 128; });
     if (traced.isEmpty()) return;
     applySelection(layerToDocument(layer->transform, pixels.size()).map(traced), mode, QStringLiteral("Load Mask Selection"));
+}
+
+bool EditorSession::canSelectSubject() const { return canEditSelection() && document_ && !selectingSubject_; }
+
+void EditorSession::selectSubject(SelectionMode mode) {
+    if (!canSelectSubject()) return;
+    const QImage shown = flattenDocument(*document_);
+    const QUuid documentID = document_->id;
+    auto* watcher = new QFutureWatcher<QImage>(this);
+    selectingSubject_ = watcher;
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, documentID, mode] {
+        watcher->deleteLater();
+        selectingSubject_ = nullptr;
+        const QImage subject = watcher->result();
+        if (document_ && document_->id == documentID && canEditSelection()) {
+            // White where the subject is, so its outline is the selection.
+            const QPainterPath traced = subject.isNull() ? QPainterPath() : tracePixels(subject, false, [](int v) { return v >= 128; });
+            if (traced.isEmpty()) emit paintRefused(SubjectRemoval::noSubjectMessage());
+            else applySelection(traced, mode, QStringLiteral("Select Subject"));
+        }
+        emit subjectSelected();
+    });
+    watcher->setFuture(QtConcurrent::run([shown] { return SubjectFinder::subject(shown); }));
 }
 
 // MARK: - Rotating and flipping
