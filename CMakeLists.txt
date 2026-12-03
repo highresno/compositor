@@ -41,6 +41,7 @@ add_library(pe_core STATIC
     src/document/ColorPicker.cpp
     src/document/MaskActions.cpp
     src/document/Selection.cpp
+    src/document/MagicWand.cpp
     src/document/SelectionActions.cpp
     src/document/EditActions.cpp
     src/document/CanvasActions.cpp

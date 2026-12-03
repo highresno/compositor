@@ -52,7 +52,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 
 ### Selections
 
-- [ ] Rectangle and Ellipse Marquee, Freehand and Polygonal Lasso, and the Magic tool — Wand selects by color, Object traces whatever you click (Tab switches)
+- [x] Rectangle and Ellipse Marquee, Freehand and Polygonal Lasso, and the Magic tool — Wand selects by color, Object traces whatever you click (Tab switches)
 - [x] Select Subject (from the subject model, off the main thread), and Expand, Contract and Feather on any selection
 - [ ] Add to and subtract from selections, move the outline, or move and duplicate the pixels inside
 - [x] Load a layer's pixels or a mask as a selection

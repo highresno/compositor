@@ -926,6 +926,14 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
     updateCursor();
 }
 
+bool CanvasView::focusNextPrevChild(bool next) {
+    if (tool_ == Tool::Wand && session_) {
+        session_->setWandMode(session_->wandMode() == WandMode::Wand ? WandMode::Object : WandMode::Wand);
+        return true;
+    }
+    return QWidget::focusNextPrevChild(next);
+}
+
 void CanvasView::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_Control) updateHoverDistances(event->modifiers() | Qt::ControlModifier);
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
@@ -1407,6 +1415,12 @@ void CanvasView::selectionMouseDown(QPointF point, Qt::KeyboardModifiers modifie
         updateCursor();
         return;
     }
+    // The Magic tool selects at the click, with no outline to draw.
+    if (tool_ == Tool::Wand) {
+        if (session_->wandMode() == WandMode::Object) session_->selectObject(pixel, mode);
+        else session_->magicWand(pixel, mode);
+        return;
+    }
     const OutlineKind kind = tool_ == Tool::Marquee ? session_->marqueeKind : session_->lassoKind;
     session_->beginLasso(pixel, mode, kind);
     selectionDragging_ = kind != OutlineKind::Polygonal;
@@ -1452,11 +1466,15 @@ void CanvasView::dragSelection(QPointF point, Qt::KeyboardModifiers modifiers) {
 
 void CanvasView::finishSelectionDrag() {
     if (!selectionDragStart_ || !session_) return;
+    const QPointF start = *selectionDragStart_;
     selectionDragStart_.reset();
     const bool moved = session_->selection() != session_->selectionMoveOrigin();
     session_->endSelectionMove();
-    // A click without a drag deselects, as anywhere else with the selection tools.
-    if (!moved) session_->deselect();
+    // A click without a drag deselects, as anywhere else with the selection tools; the Magic tool's click inside the
+    // selection selects afresh from that pixel.
+    if (!moved && tool_ == Tool::Wand && session_->wandMode() == WandMode::Object) session_->selectObject(start, SelectionMode::Replace);
+    else if (!moved && tool_ == Tool::Wand) session_->magicWand(start, SelectionMode::Replace);
+    else if (!moved) session_->deselect();
     updateCursor();
 }
 

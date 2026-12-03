@@ -113,7 +113,7 @@ void ToolHeaderBar::setSession(EditorSession* session) {
 
 void ToolHeaderBar::setTool(Tool tool) {
     tool_ = tool;
-    const bool selecting = tool == Tool::Marquee || tool == Tool::Lasso;
+    const bool selecting = tool == Tool::Marquee || tool == Tool::Lasso || tool == Tool::Wand;
     pages_->setCurrentWidget(tool == Tool::Brush ? brush_ : selecting ? selection_ : tool == Tool::Crop ? crop_
                                                                               : tool == Tool::Move ? move_
                                                                               : tool == Tool::Eyedropper ? eyedropper_ : empty_);
@@ -237,6 +237,17 @@ QWidget* ToolHeaderBar::makeSelectionControls() {
     });
     row->addWidget(lassoShape_, 0, Qt::AlignVCenter);
 
+    wandMode_ = new SegmentedControl({wandModeName(WandMode::Wand), wandModeName(WandMode::Object)}, page);
+    wandMode_->setObjectName(QStringLiteral("WandMode"));
+    wandMode_->setToolTip(tr("Press Tab to switch between Wand and Object"));
+    connect(wandMode_, &SegmentedControl::picked, this, [this](int index) {
+        if (!session_) return;
+        session_->setWandMode(index == 1 ? WandMode::Object : WandMode::Wand);
+        syncSelection();
+        emit selectionShapesChanged();
+    });
+    row->addWidget(wandMode_, 0, Qt::AlignVCenter);
+
     selectionMode_ = new SegmentedControl({tr("New"), tr("Add"), tr("Subtract")}, page);
     selectionMode_->setToolTip(tr("Hold Shift to add or Alt to subtract for one outline"));
     connect(selectionMode_, &SegmentedControl::picked, this, [this](int index) {
@@ -245,6 +256,69 @@ QWidget* ToolHeaderBar::makeSelectionControls() {
         syncSelection();
     });
     row->addWidget(selectionMode_, 0, Qt::AlignVCenter);
+
+    // Wand: Tolerance, Sample Size, which pixels to read, and whether matches must connect.
+    wandGroup_ = new QWidget(page);
+    {
+        auto* wand = new QHBoxLayout(wandGroup_);
+        wand->setContentsMargins(0, 0, 0, 0);
+        wand->setSpacing(token("size.toolHeader.groupSpacing"));
+        wandTolerance_ = new NumberControl(tr("Tolerance"), 0, 255, false, QString(), wandGroup_);
+        wandTolerance_->setObjectName(QStringLiteral("WandTolerance"));
+        wandTolerance_->setToolTip(tr("How far each color channel (0–255) can differ from the clicked color and still be selected"));
+        connect(wandTolerance_, &NumberControl::valueEdited, this, [this](int value) {
+            if (session_) session_->wandSettings.tolerance = value;
+        });
+        wand->addWidget(wandTolerance_);
+        wandSampleSize_ = new QComboBox(wandGroup_);
+        wandSampleSize_->setObjectName(QStringLiteral("WandSampleSize"));
+        for (WandSampleSize size : {WandSampleSize::Point, WandSampleSize::ThreeByThree, WandSampleSize::FiveByFive})
+            wandSampleSize_->addItem(wandSampleSizeName(size));
+        wandSampleSize_->setToolTip(tr("Match the clicked pixel, or the average of the pixels around it"));
+        wandSampleSize_->setFocusPolicy(Qt::NoFocus);
+        connect(wandSampleSize_, &QComboBox::activated, this, [this](int index) {
+            if (session_) session_->wandSettings.sampleSize = WandSampleSize(index);
+        });
+        wand->addWidget(wandSampleSize_, 0, Qt::AlignVCenter);
+        wandSample_ = new SegmentedControl({tr("This Layer"), tr("All Layers")}, wandGroup_);
+        wandSample_->setObjectName(QStringLiteral("WandSample"));
+        wandSample_->setToolTip(tr("Read colors from the active layer only, or from every visible layer as shown"));
+        connect(wandSample_, &SegmentedControl::picked, this, [this](int index) {
+            if (session_) session_->wandSettings.sampleAllLayers = index == 1;
+        });
+        wand->addWidget(wandSample_, 0, Qt::AlignVCenter);
+        wandContiguous_ = new QCheckBox(tr("Contiguous"), wandGroup_);
+        wandContiguous_->setObjectName(QStringLiteral("WandContiguous"));
+        wandContiguous_->setToolTip(tr("Select only similar pixels connected to the one you click; off selects them everywhere"));
+        wandContiguous_->setFocusPolicy(Qt::NoFocus);
+        connect(wandContiguous_, &QCheckBox::toggled, this, [this](bool on) {
+            if (session_) session_->wandSettings.contiguous = on;
+        });
+        wand->addWidget(wandContiguous_);
+    }
+    row->addWidget(wandGroup_);
+    // Object: which pixels to analyze, and how far to move the found edge.
+    objectGroup_ = new QWidget(page);
+    {
+        auto* object = new QHBoxLayout(objectGroup_);
+        object->setContentsMargins(0, 0, 0, 0);
+        object->setSpacing(token("size.toolHeader.groupSpacing"));
+        objectSample_ = new SegmentedControl({tr("This Layer"), tr("All Layers")}, objectGroup_);
+        objectSample_->setObjectName(QStringLiteral("ObjectSample"));
+        objectSample_->setToolTip(tr("Analyze the active layer only, or every visible layer as shown"));
+        connect(objectSample_, &SegmentedControl::picked, this, [this](int index) {
+            if (session_) session_->objectSelectionSettings.sampleAllLayers = index == 1;
+        });
+        object->addWidget(objectSample_, 0, Qt::AlignVCenter);
+        objectEdge_ = new NumberControl(tr("Edge"), -10, 10, false, QString(), objectGroup_);
+        objectEdge_->setObjectName(QStringLiteral("ObjectEdge"));
+        objectEdge_->setToolTip(tr("Positive values tighten the detected mask inward; negative values expand it outward"));
+        connect(objectEdge_, &NumberControl::valueEdited, this, [this](int value) {
+            if (session_) session_->objectSelectionSettings.edgeOffset = value;
+        });
+        object->addWidget(objectEdge_);
+    }
+    row->addWidget(objectGroup_);
 
     selectionAntialias_ = new QCheckBox(tr("Anti-alias"), page);
     selectionAntialias_->setToolTip(tr("Smooth selection edges; turn off for hard pixel edges"));
@@ -316,7 +390,28 @@ void ToolHeaderBar::syncSelection() {
     const bool marquee = tool_ == Tool::Marquee;
     marqueeShape_->setVisible(marquee);
     lassoShape_->setVisible(tool_ == Tool::Lasso);
-    if (!session_) return;
+    const bool magic = tool_ == Tool::Wand;
+    wandMode_->setVisible(magic);
+    if (!session_) {
+        wandGroup_->setVisible(false);
+        objectGroup_->setVisible(false);
+        return;
+    }
+    const bool object = session_->wandMode() == WandMode::Object;
+    wandMode_->setCurrent(object ? 1 : 0);
+    wandGroup_->setVisible(magic && !object);
+    objectGroup_->setVisible(magic && object);
+    wandTolerance_->setValue(session_->wandSettings.tolerance);
+    wandSampleSize_->setCurrentIndex(int(session_->wandSettings.sampleSize));
+    wandSample_->setCurrent(session_->wandSettings.sampleAllLayers ? 1 : 0);
+    {
+        const QSignalBlocker block(wandContiguous_);
+        wandContiguous_->setChecked(session_->wandSettings.contiguous);
+    }
+    objectSample_->setCurrent(session_->objectSelectionSettings.sampleAllLayers ? 1 : 0);
+    objectEdge_->setValue(session_->objectSelectionSettings.edgeOffset);
+    selectionAntialias_->setToolTip(magic && object ? tr("Smooth the detected object outline; turn off for the raw pixel mask")
+                                                    : tr("Smooth selection edges; turn off for hard pixel edges"));
     marqueeShape_->setCurrent(session_->marqueeKind == OutlineKind::Ellipse ? 1 : 0);
     lassoShape_->setCurrent(session_->lassoKind == OutlineKind::Polygonal ? 1 : 0);
     // Held Shift or Alt, or an outline's own mode, shows live; a click sets the choice.

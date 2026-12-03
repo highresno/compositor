@@ -100,6 +100,85 @@ void EditorSession::selectSubject(SelectionMode mode) {
     watcher->setFuture(QtConcurrent::run([shown] { return SubjectFinder::subject(shown); }));
 }
 
+// MARK: - The Magic tool
+
+QImage EditorSession::selectionSample(bool allLayers) const {
+    if (!document_) return {};
+    if (allLayers) return flattenDocument(*document_);
+    QImage sample(document_->size(), QImage::Format_ARGB32_Premultiplied);
+    sample.fill(Qt::transparent);
+    const Layer* layer = activeLayer();
+    if (layer && !layer->isGroup && !layer->image.isNull()) {
+        QPainter painter(&sample);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.setTransform(layerToDocument(layer->transform, layer->image.size()));
+        painter.drawImage(QPointF(0, 0), layer->image);
+    }
+    return sample;
+}
+
+namespace {
+// A click's pixel, when it's on the canvas.
+std::optional<QPoint> canvasPixel(const Document& document, QPointF point) {
+    if (!std::isfinite(point.x()) || !std::isfinite(point.y()) || point.x() < 0 || point.y() < 0 || point.x() >= document.width ||
+        point.y() >= document.height)
+        return std::nullopt;
+    return QPoint(int(std::floor(point.x())), int(std::floor(point.y())));
+}
+} // namespace
+
+void EditorSession::setWandMode(WandMode mode) {
+    if (wandMode_ == mode) return;
+    cancelLasso();
+    wandMode_ = mode;
+    emit wandModeChanged();
+    emit selectionDraftChanged();
+}
+
+void EditorSession::magicWand(QPointF point, SelectionMode mode) {
+    if (!document_ || !canEditSelection() || selectingObject_ || selectionMoveOrigin_) return;
+    const auto pixel = canvasPixel(*document_, point);
+    if (!pixel) return;
+    const TracedOutline traced = MagicWand::select(selectionSample(wandSettings.sampleAllLayers), *pixel, wandSettings);
+    if (!traced.error.isEmpty()) {
+        emit paintRefused(traced.error);
+        return;
+    }
+    if (traced.path.isEmpty()) {
+        // Nothing matched: New clears the selection, as a lasso click enclosing nothing does.
+        if (mode == SelectionMode::Replace) deselect();
+        return;
+    }
+    applySelection(traced.path, mode, QStringLiteral("Magic Wand"));
+}
+
+void EditorSession::selectObject(QPointF point, SelectionMode mode) {
+    if (!document_ || !canEditSelection() || selectingObject_ || selectionMoveOrigin_) return;
+    const auto pixel = canvasPixel(*document_, point);
+    if (!pixel) return;
+    const QImage sample = selectionSample(objectSelectionSettings.sampleAllLayers);
+    const QUuid documentID = document_->id;
+    const int offset = std::clamp(objectSelectionSettings.edgeOffset, -10, 10);
+    const bool smooth = selectionAntialiased;
+    auto* watcher = new QFutureWatcher<TracedOutline>(this);
+    selectingObject_ = watcher;
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, documentID, mode] {
+        watcher->deleteLater();
+        selectingObject_ = nullptr;
+        const TracedOutline traced = watcher->result();
+        if (document_ && document_->id == documentID && canEditSelection()) {
+            if (!traced.error.isEmpty()) emit paintRefused(traced.error);
+            else if (!traced.path.isEmpty()) applySelection(traced.path, mode, QStringLiteral("Object Selection"));
+            else if (mode == SelectionMode::Replace) deselect();
+        }
+        emit objectSelected();
+    });
+    const QPoint seed = *pixel;
+    watcher->setFuture(QtConcurrent::run([sample, seed, offset, smooth] {
+        return ObjectSelection::select(sample, SubjectFinder::subject(sample), seed, offset, smooth);
+    }));
+}
+
 // MARK: - Rotating and flipping
 
 namespace {

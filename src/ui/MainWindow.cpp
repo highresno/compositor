@@ -221,6 +221,9 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
         box->open();
     });
     connect(page->rail, &ToolRail::toolSelected, this, &MainWindow::selectTool);
+    connect(session, &EditorSession::wandModeChanged, this, [this, session] {
+        if (session == session_ && tool_ == Tool::Wand && session->wandMode() == WandMode::Object) models_->ensure(ml::Model::Subject);
+    });
     connect(page->header, &ToolHeaderBar::selectionShapesChanged, this, [page] {
         page->rail->setToolIcon(Tool::Marquee, page->session->marqueeKind == OutlineKind::Ellipse ? Icon::ToolMarqueeEllipse : Icon::ToolMarquee);
         page->rail->setToolIcon(Tool::Lasso, page->session->lassoKind == OutlineKind::Polygonal ? Icon::ToolLassoPolygon : Icon::ToolLasso);
@@ -468,6 +471,8 @@ void MainWindow::selectTool(Tool tool) {
     canvas_->setTool(tool);
     status_->setHint(toolInfo(tool).hint);
     refreshViewOptions();
+    // The Magic tool's Object mode finds objects with the subject model, fetched the first time it's chosen.
+    if (tool == Tool::Wand && session_ && session_->wandMode() == WandMode::Object) models_->ensure(ml::Model::Subject);
 }
 
 void MainWindow::beginAdjustment(AdjustmentKind kind) {
@@ -1143,7 +1148,8 @@ void MainWindow::searchCommands() {
         {tr("Elliptical Marquee"), Tool::Marquee, [this] { session_->marqueeKind = OutlineKind::Ellipse; }},
         {tr("Lasso"), Tool::Lasso, [this] { session_->lassoKind = OutlineKind::Freehand; }},
         {tr("Polygonal Lasso"), Tool::Lasso, [this] { session_->lassoKind = OutlineKind::Polygonal; }},
-        {tr("Magic Wand"), Tool::Wand, {}},
+        {tr("Magic Wand"), Tool::Wand, [this] { session_->setWandMode(WandMode::Wand); }},
+        {tr("Object Selection"), Tool::Wand, [this] { session_->setWandMode(WandMode::Object); }},
         {tr("Crop"), Tool::Crop, {}},
         {tr("Brush"), Tool::Brush, [this] { session_->setBrushErasing(false); }},
         {tr("Eraser"), Tool::Brush, [this] { session_->setBrushErasing(true); }},

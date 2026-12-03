@@ -1286,6 +1286,50 @@ private slots:
         ring->setChecked(true);
     }
 
+    void magicToolSelectsOnTheCanvas() {
+        addPixels(session(), "Field", QRectF(0, 0, 400, 300), QColor(40, 90, 200));
+        const QUuid id = addPixels(session(), "Spot", QRectF(0, 0, 400, 300), QColor(0, 0, 0, 0));
+        session().edit("Spot", [&](Document& doc) {
+            QPainter painter(&doc.layer(id)->image);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(230, 180, 40));
+            painter.drawEllipse(QPointF(200, 150), 70, 50);
+        });
+        window_->selectTool(Tool::Wand);
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        auto* mode = window_->findChild<SegmentedControl*>(QStringLiteral("WandMode"));
+        auto* tolerance = window_->findChild<NumberControl*>(QStringLiteral("WandTolerance"));
+        QVERIFY(mode && mode->isVisible() && tolerance && tolerance->isVisible());
+        QCOMPARE(mode->current(), 0);
+        const QPoint center = canvas->viewPoint(QPointF(200, 150)).toPoint();
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, center);
+        QCOMPARE(session().history().undoLabel(), QString("Magic Wand"));
+        const QRectF box = session().selection()->path.boundingRect();
+        QVERIFY2(box.width() > 120 && box.width() <= 141 && box.height() > 80 && box.height() <= 101,
+                 qPrintable(QString("%1x%2").arg(box.width()).arg(box.height())));
+        QTest::qWait(30);
+        shoot(window_.get(), "magic-wand");
+        // Tab switches to Object, with its own options.
+        canvas->setFocus();
+        QTest::keyClick(canvas, Qt::Key_Tab);
+        QCOMPARE(session().wandMode(), WandMode::Object);
+        QCOMPARE(mode->current(), 1);
+        QVERIFY(!tolerance->isVisible());
+        auto* edge = window_->findChild<NumberControl*>(QStringLiteral("ObjectEdge"));
+        QVERIFY(edge && edge->isVisible());
+        session().objectSelectionSettings.sampleAllLayers = false;
+        QSignalSpy done(&session(), &EditorSession::objectSelected);
+        session().deselect();
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, center);
+        QVERIFY(done.wait(10000));
+        QCOMPARE(session().history().undoLabel(), QString("Object Selection"));
+        shoot(window_.get(), "object-selection");
+        QTest::keyClick(canvas, Qt::Key_Tab);
+        QCOMPARE(session().wandMode(), WandMode::Wand);
+    }
+
     void cameraRawPanelEditsTheGrade() {
         const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(0, 0, 0, 0));
         session().edit("Photo", [&](Document& doc) {

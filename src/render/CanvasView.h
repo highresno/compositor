@@ -90,6 +90,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    bool focusNextPrevChild(bool next) override; // Tab switches the Magic tool's mode instead of moving focus.
     void keyReleaseEvent(QKeyEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
     void leaveEvent(QEvent* event) override;
@@ -125,7 +126,7 @@ private:
     void dragTip(QPointF point, Qt::KeyboardModifiers modifiers);
     QCursor resizeCursor(int handle) const;
     // Marquee and Lasso.
-    bool isSelectionTool() const { return tool_ == Tool::Marquee || tool_ == Tool::Lasso; }
+    bool isSelectionTool() const { return tool_ == Tool::Marquee || tool_ == Tool::Lasso || tool_ == Tool::Wand; }
     void selectionMouseDown(QPointF point, Qt::KeyboardModifiers modifiers, int clickCount);
     void dragMarqueeDraft(QPointF pixel, Qt::KeyboardModifiers modifiers);
     void dragSelection(QPointF point, Qt::KeyboardModifiers modifiers);

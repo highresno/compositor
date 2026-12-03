@@ -2,7 +2,9 @@
 
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
+#include "document/MagicWand.h"
 
+#include <QPainter>
 #include <QtTest>
 
 using namespace pe;
@@ -206,6 +208,127 @@ private slots:
         session.invertPixels();
         QCOMPARE(shown(session, 25, 50), qRgb(0, 255, 255));
         QCOMPARE(shown(session, 75, 50), qRgb(255, 0, 0));
+    }
+
+    void magicWandMatchesTheClickedColor() {
+        // Two red squares on a blue field, and a dark red one: contiguous takes the clicked square only, Tolerance
+        // reaches the dark one, and Contiguous off takes both reds.
+        QImage image(60, 40, QImage::Format_ARGB32_Premultiplied);
+        image.fill(QColor(20, 40, 200));
+        QPainter painter(&image);
+        painter.fillRect(QRect(5, 5, 10, 10), QColor(220, 30, 30));
+        painter.fillRect(QRect(30, 5, 10, 10), QColor(220, 30, 30));
+        painter.fillRect(QRect(45, 25, 10, 10), QColor(180, 30, 30));
+        painter.end();
+        WandSettings settings;
+        TracedOutline traced = MagicWand::select(image, QPoint(8, 8), settings);
+        QVERIFY(traced.error.isEmpty());
+        QCOMPARE(traced.path.boundingRect(), QRectF(5, 5, 10, 10));
+        settings.contiguous = false;
+        traced = MagicWand::select(image, QPoint(8, 8), settings);
+        QCOMPARE(traced.path.boundingRect(), QRectF(5, 5, 35, 10));
+        settings.tolerance = 60;
+        traced = MagicWand::select(image, QPoint(8, 8), settings);
+        QCOMPARE(traced.path.boundingRect(), QRectF(5, 5, 50, 30));
+        QVERIFY(!traced.path.contains(QPointF(20, 20)));
+        // A ring: its hole stays out of the selection.
+        QImage ring(30, 30, QImage::Format_ARGB32_Premultiplied);
+        ring.fill(Qt::white);
+        QPainter rp(&ring);
+        rp.fillRect(QRect(5, 5, 20, 20), Qt::black);
+        rp.fillRect(QRect(10, 10, 10, 10), Qt::white);
+        rp.end();
+        traced = MagicWand::select(ring, QPoint(6, 6), WandSettings{});
+        QVERIFY(traced.path.contains(QPointF(7, 7)));
+        QVERIFY(!traced.path.contains(QPointF(15, 15)));
+        // Sample Size averages the pixels around the click.
+        QImage noisy(9, 9, QImage::Format_ARGB32_Premultiplied);
+        noisy.fill(QColor(100, 100, 100));
+        noisy.setPixelColor(4, 4, QColor(200, 200, 200));
+        WandSettings averaged;
+        averaged.tolerance = 10;
+        QCOMPARE(MagicWand::select(noisy, QPoint(3, 3), averaged).path.boundingRect(), QRectF(0, 0, 9, 9));
+        // Averaged with the bright pixel beside it, the color to match is too light for the click's own pixel.
+        averaged.sampleSize = WandSampleSize::ThreeByThree;
+        QVERIFY(MagicWand::select(noisy, QPoint(3, 3), averaged).path.isEmpty());
+    }
+
+    void magicWandOnTheSession() {
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        addPixels(session, QRectF(20, 20, 30, 20), Qt::red);
+        // This Layer reads the red layer alone: clicking its clear surroundings takes everything but the box.
+        session.magicWand(QPointF(25, 25), SelectionMode::Replace);
+        QCOMPARE(session.history().undoLabel(), QString("Magic Wand"));
+        QCOMPARE(selectedBox(session), QRectF(20, 20, 30, 20));
+        session.magicWand(QPointF(5, 5), SelectionMode::Add);
+        QCOMPARE(selectedBox(session), QRectF(0, 0, 100, 80));
+        // All Layers reads the white background too.
+        session.wandSettings.sampleAllLayers = true;
+        session.magicWand(QPointF(5, 5), SelectionMode::Replace);
+        QVERIFY(session.selection()->path.contains(QPointF(5, 5)));
+        QVERIFY(!session.selection()->path.contains(QPointF(30, 30)));
+        session.magicWand(QPointF(30, 30), SelectionMode::Subtract);
+        QVERIFY(!session.selection()->path.contains(QPointF(30, 30)));
+        // Off the canvas, nothing happens.
+        const auto before = session.selection();
+        session.magicWand(QPointF(-5, 5), SelectionMode::Replace);
+        QCOMPARE(session.selection(), before);
+    }
+
+    void objectSelectionTakesTheClickedObject() {
+        EditorSession session;
+        session.newDocument(120, 80, 72, QColor(Qt::white));
+        // Two cut-out figures on one clear layer: without a model, the layer's transparency is what's found, and the
+        // click picks the one under it.
+        const QUuid id = addPixels(session, QRectF(0, 0, 120, 80), Qt::transparent);
+        session.edit("Figures", [&](Document& doc) {
+            QPainter painter(&doc.layer(id)->image);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(200, 120, 60));
+            painter.drawEllipse(QPointF(30, 40), 18, 24);
+            painter.setBrush(QColor(60, 120, 200));
+            painter.drawRect(QRectF(75, 20, 30, 40));
+        });
+        session.setWandMode(WandMode::Object);
+        session.objectSelectionSettings.sampleAllLayers = false;
+        QSignalSpy done(&session, &EditorSession::objectSelected);
+        session.selectObject(QPointF(30, 40), SelectionMode::Replace);
+        QVERIFY(session.isSelectingObject());
+        QVERIFY(done.wait(10000));
+        QCOMPARE(session.history().undoLabel(), QString("Object Selection"));
+        const QRectF box = selectedBox(session);
+        QVERIFY2(std::abs(box.left() - 12) <= 2 && std::abs(box.right() - 48) <= 2 && std::abs(box.top() - 16) <= 2,
+                 qPrintable(QString("%1 %2 %3 %4").arg(box.left()).arg(box.top()).arg(box.right()).arg(box.bottom())));
+        QVERIFY(!session.selection()->path.contains(QPointF(90, 40)));
+        // Edge grows it outward; Add takes the other figure too.
+        session.objectSelectionSettings.edgeOffset = -4;
+        session.selectObject(QPointF(90, 40), SelectionMode::Add);
+        QVERIFY(done.wait(10000));
+        QVERIFY(session.selection()->path.contains(QPointF(90, 40)));
+        QVERIFY(session.selection()->path.contains(QPointF(73, 40)));
+        // On the background: nothing there, so New deselects.
+        session.selectObject(QPointF(60, 5), SelectionMode::Replace);
+        QVERIFY(done.wait(10000));
+        QVERIFY(!session.selection().has_value());
+    }
+
+    void objectOutlinesAreSmoothed() {
+        QImage mask(40, 40, QImage::Format_Grayscale8);
+        mask.fill(0);
+        QPainter painter(&mask);
+        painter.setBrush(Qt::white);
+        painter.setPen(Qt::NoPen);
+        painter.drawEllipse(QPointF(20, 20), 12, 12);
+        painter.end();
+        const QPainterPath traced = MagicWand::outline(mask).path;
+        const QPainterPath smooth = ObjectSelection::smoothed(traced);
+        QVERIFY(!smooth.isEmpty());
+        QVERIFY(smooth.contains(QPointF(20, 20)));
+        QVERIFY(std::abs(smooth.boundingRect().width() - traced.boundingRect().width()) < 3);
+        // No stair steps left: many more corners, none of them on whole pixels only.
+        QVERIFY(smooth.elementCount() > traced.elementCount());
     }
 
     void maskFromSelectionAndClearOnMask() {

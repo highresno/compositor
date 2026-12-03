@@ -8,6 +8,7 @@
 #include "document/Guides.h"
 #include "document/LayerAlign.h"
 #include "document/LayerDistances.h"
+#include "document/MagicWand.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
 
@@ -400,6 +401,19 @@ public:
     bool canSelectSubject() const;
     void selectSubject(SelectionMode mode = SelectionMode::Replace);
     bool isSelectingSubject() const { return selectingSubject_ != nullptr; }
+    // The Magic tool (MagicWand.swift, ObjectSelection.swift). Wand selects pixels like the clicked one, at once;
+    // Object selects the object under the click, found off the main thread (`objectSelected` says when it's done).
+    // Both combine with the selection by `mode`, one undo step, and a click that finds nothing deselects in New mode.
+    WandMode wandMode() const { return wandMode_; }
+    void setWandMode(WandMode mode); // Tab, or the options bar.
+    WandSettings wandSettings;
+    ObjectSelectionSettings objectSelectionSettings;
+    void magicWand(QPointF point, SelectionMode mode);
+    void selectObject(QPointF point, SelectionMode mode);
+    bool isSelectingObject() const { return selectingObject_ != nullptr; }
+    // What those read, at the document's size: every visible layer as the canvas shows them, or the active layer's
+    // own pixels (without its mask); a folder or blank layer reads as transparent.
+    QImage selectionSample(bool allLayers) const;
     // Image › Rotate Canvas and Flip Canvas: every layer, the selection and the guides turn with it, nothing resampled.
     void rotateCanvas(bool clockwise);
     void flipCanvas(bool horizontally);
@@ -531,6 +545,8 @@ signals:
     void brushPainted(const QRectF& documentRect); // A stroke in progress changed this part of the canvas.
     void paintRefused(const QString& message);
     void subjectSelected();
+    void objectSelected();
+    void wandModeChanged();
     void cameraRawReadoutChanged();
     void brushSettingsChanged();
     void paletteChanged();
@@ -561,6 +577,8 @@ private:
     };
     QFutureWatcher<Found>* finding_ = nullptr;
     QFutureWatcher<QImage>* selectingSubject_ = nullptr;
+    QFutureWatcher<TracedOutline>* selectingObject_ = nullptr;
+    WandMode wandMode_ = WandMode::Wand;
     void findSubject();
     void takeFound(const Found& found);
     void commitBackgroundMask(const AdjustmentEdit& job);

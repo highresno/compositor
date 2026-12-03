@@ -30,7 +30,7 @@ public:
     void setPenSeen(bool seen);
 
 signals:
-    void selectionShapesChanged(); // The Marquee's shape or the Lasso's kind was switched.
+    void selectionShapesChanged(); // The Marquee's shape, the Lasso's kind or the Magic tool's mode was switched.
 
 private:
     QWidget* makeBrushControls();
@@ -65,6 +65,16 @@ private:
     QWidget* selection_ = nullptr;
     SegmentedControl* marqueeShape_ = nullptr;
     SegmentedControl* lassoShape_ = nullptr;
+    // The Magic tool: Wand or Object, and each mode's own options.
+    SegmentedControl* wandMode_ = nullptr;
+    QWidget* wandGroup_ = nullptr;
+    class NumberControl* wandTolerance_ = nullptr;
+    class QComboBox* wandSampleSize_ = nullptr;
+    SegmentedControl* wandSample_ = nullptr;
+    class QCheckBox* wandContiguous_ = nullptr;
+    QWidget* objectGroup_ = nullptr;
+    SegmentedControl* objectSample_ = nullptr;
+    class NumberControl* objectEdge_ = nullptr;
     SegmentedControl* selectionMode_ = nullptr;
     QCheckBox* selectionAntialias_ = nullptr;
     QWidget* modifyGroup_ = nullptr;
