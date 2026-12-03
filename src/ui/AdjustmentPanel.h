@@ -46,6 +46,7 @@ private:
     void buildLensEffects();
     void buildRimLight();
     void buildVolumetricLight();
+    void buildRemoveBackground();
     QToolButton* addSwatch(QBoxLayout* row, const QString& name, const QString& tip, std::function<QColor(const AdjustmentSettings&)> get,
                            std::function<void(AdjustmentSettings&, QColor)> set);
     // A row of a title and a segmented choice, which the panel can show or hide whole.

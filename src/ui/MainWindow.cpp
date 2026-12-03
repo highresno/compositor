@@ -470,7 +470,7 @@ void MainWindow::beginAdjustment(AdjustmentKind kind) {
     if (!session_->beginAdjustment(kind)) return;
     // The models these find the subject and depth with, fetched the first time; the layer's transparency and a guess
     // at the depth stand in until they're here.
-    if (kind == AdjustmentKind::RimLight || kind == AdjustmentKind::VolumetricLight) models_->ensure(ml::Model::Subject);
+    if (needsSubject(kind)) models_->ensure(ml::Model::Subject);
     if (kind == AdjustmentKind::VolumetricLight) models_->ensure(ml::Model::Depth);
     showAdjustmentPanel();
 }

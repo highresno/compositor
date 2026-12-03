@@ -144,9 +144,9 @@ bool EditorSession::beginAdjustment(AdjustmentKind kind) {
             f.rgbSplitReach = std::max(1.0, std::hypot(shown.width(), shown.height()) / 2);
         }
     }
-    // Rim Light and Volumetric Light: the subject (and the depth) found once, as the panel opens; the light starts on
-    // the layer's brightest area.
-    const bool lights = kind == AdjustmentKind::RimLight || kind == AdjustmentKind::VolumetricLight;
+    // Rim Light, Volumetric Light and Remove Background: the subject (and the depth) found once, as the panel opens;
+    // the light starts on the layer's brightest area.
+    const bool lights = needsSubject(kind);
     if (lights) edit.subject = SubjectFinder::fromTransparency(edit.original);
     if (kind == AdjustmentKind::VolumetricLight)
         edit.settings.filter.volumetric.center = edit.pixelToDocument.map(LightEffects::brightestPoint(edit.original));
@@ -198,7 +198,7 @@ void EditorSession::takeFound(const Found& found) {
 void EditorSession::refindSubject() {
     if (!adjustment_ || adjustment_->finding) return;
     const AdjustmentKind kind = adjustment_->settings.kind;
-    if (kind != AdjustmentKind::RimLight && kind != AdjustmentKind::VolumetricLight) return;
+    if (!needsSubject(kind)) return;
     findSubject();
     emit adjustmentChanged();
 }
@@ -355,6 +355,14 @@ void EditorSession::commitAdjustment() {
     const Layer* layer = document_ ? document_->layer(job.layerID) : nullptr;
     // Only onto the pixels the dialog opened on.
     if (layer && layer->image.cacheKey() == job.layerKey && !job.settings.isIdentity() && job.settings.isValid()) {
+        // Remove Background hides the background behind a layer mask rather than erasing it.
+        if (job.settings.kind == AdjustmentKind::RemoveBackground) {
+            if (job.subject.isNull()) emit paintRefused(SubjectRemoval::noSubjectMessage());
+            else commitBackgroundMask(job);
+            emit canvasPreviewChanged();
+            emit adjustmentChanged();
+            return;
+        }
         const bool fresh = !job.preview || job.shown.isNull() || job.previewScaled;
         if (fresh) growForFilter(job);
         QImage result = fresh ? Adjustments::apply(job.original, job.settings, {}, 1, filterJob(job)) : job.shown;
@@ -380,6 +388,40 @@ void EditorSession::commitAdjustment() {
     }
     emit canvasPreviewChanged();
     emit adjustmentChanged();
+}
+
+// Remove Background as a layer mask (Filters.swift commitBackgroundMask): the subject stays white, the background
+// black. A mask already on the layer is kept, hiding whatever either one hides; with a selection, only the selected
+// part of the mask changes. The pixels stay, so the background can be painted back at any time.
+void EditorSession::commitBackgroundMask(const AdjustmentEdit& job) {
+    const Layer* layer = document_ ? document_->layer(job.layerID) : nullptr;
+    if (!layer) return;
+    const QImage& source = job.layerImage;
+    QImage existing;
+    if (layer->mask) {
+        existing = layer->mask->pixels.convertToFormat(QImage::Format_Grayscale8);
+        if (existing.size() != source.size()) existing = existing.scaled(source.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    QImage made = SubjectRemoval::combined(SubjectRemoval::mask(source, job.subject, job.settings.filter.background), existing);
+    if (made.isNull()) return;
+    if (job.clip) {
+        QImage base = existing;
+        if (base.isNull()) {
+            base = QImage(source.size(), QImage::Format_Grayscale8);
+            base.fill(Qt::white);
+        }
+        made = Adjustments::blendThroughSelection(made, base, layerToDocument(job.layerTransform, source.size()), *job.clip);
+    }
+    const QUuid id = job.layerID;
+    const bool before = isMaskSelected();
+    maskTarget_ = id;
+    edit(adjustmentName(AdjustmentKind::RemoveBackground), [&](Document& doc) {
+        if (Layer* target = doc.layer(id)) target->mask = LayerMask{made, true};
+    });
+    lastFilter_ = job.settings;
+    filterSettings_ = job.settings.filter;
+    if (before != isMaskSelected()) emit activeLayerChanged();
+    emit paletteChanged();
 }
 
 void EditorSession::autoLevelsAdjustment(LevelsAuto mode) {

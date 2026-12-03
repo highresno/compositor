@@ -8,6 +8,7 @@
 #include <QTransform>
 #include "document/LensEffects.h"
 #include "document/LightEffects.h"
+#include "document/SubjectRemoval.h"
 #include <optional>
 #include <vector>
 
@@ -143,6 +144,7 @@ struct FilterSettings {
     LensEffectSettings lens;
     RimLightSettings rimLight;
     VolumetricLightSettings volumetric;
+    BackgroundSettings background; // Remove Background.
 
     // Every value within its range; non-finite ones back at their defaults.
     FilterSettings normalized() const;
@@ -170,7 +172,7 @@ struct FilterJob {
     // Lens Effects' sizes are proportions of this many of the image's pixels: the whole picture's longer side (0, the
     // image's own).
     double side = 0;
-    // Rim Light's and Volumetric Light's subject (white over it) and Volumetric Light's depth (white near), Grayscale8,
+    // Rim Light's, Volumetric Light's and Remove Background's subject (white over it) and Volumetric Light's depth (white near), Grayscale8,
     // enlarged or shrunk to the image as needed; null when there's none.
     QImage subject;
     QImage depth;
@@ -179,7 +181,7 @@ struct FilterJob {
 namespace Filters {
 
 enum class Kind { GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, RGBSplit, LensEffects, AddNoise, Vignette, BloomGlow, TonalContrast, Dither, Scanlines,
-                  VolumetricLight, RimLight, LensCorrection, ContentAwareFill };
+                  VolumetricLight, RimLight, LensCorrection, RemoveBackground, ContentAwareFill };
 
 // Slow enough at full size that its preview runs on a smaller copy.
 inline bool isSlow(Kind kind) { return kind == Kind::LensEffects || kind == Kind::RimLight || kind == Kind::VolumetricLight; }

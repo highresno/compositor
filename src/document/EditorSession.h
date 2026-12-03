@@ -535,6 +535,7 @@ private:
     QFutureWatcher<Found>* finding_ = nullptr;
     void findSubject();
     void takeFound(const Found& found);
+    void commitBackgroundMask(const AdjustmentEdit& job);
     FilterSettings filterSettings_; // The filters' settings as last applied, which each opens with.
     void growForFilter(AdjustmentEdit& edit);
     struct HueTarget { ColorRange range; RangeAdjustment start; };

@@ -241,6 +241,7 @@ FilterSettings FilterSettings::normalized() const {
     s.lens = lens.normalized();
     s.rimLight = rimLight.normalized();
     s.volumetric = volumetric.normalized();
+    s.background = background.normalized();
     return s;
 }
 
@@ -927,6 +928,7 @@ QImage contentAwareFill(const QImage& image, const FilterJob& job) {
 
 QString failureMessage(Kind kind) {
     if (kind == Kind::RimLight) return LightEffects::noSubjectMessage();
+    if (kind == Kind::RemoveBackground) return SubjectRemoval::noSubjectMessage();
     return QObject::tr("Not enough unselected, opaque image pixels to synthesize a fill. Use a smaller selection with some surrounding image.");
 }
 
@@ -963,7 +965,7 @@ double margin(Kind kind, const FilterSettings& settings) {
 QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const FilterJob& job) {
     if (image.isNull() || isIdentity(kind, settings)) return image;
     const FilterSettings s = settings.normalized();
-    const bool eightBit = kind == Kind::LensEffects || kind == Kind::RimLight || kind == Kind::VolumetricLight || kind == Kind::ContentAwareFill || kind == Kind::ReduceNoise || kind == Kind::LensCorrection || kind == Kind::Dither || kind == Kind::Scanlines;
+    const bool eightBit = kind == Kind::LensEffects || kind == Kind::RimLight || kind == Kind::VolumetricLight || kind == Kind::RemoveBackground || kind == Kind::ContentAwareFill || kind == Kind::ReduceNoise || kind == Kind::LensCorrection || kind == Kind::Dither || kind == Kind::Scanlines;
     Buffer buffer = eightBit ? Buffer{} : toBuffer(image);
     switch (kind) {
     case Kind::GaussianBlur: buffer = gaussian(buffer, s, job); break;
@@ -993,6 +995,9 @@ QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const
     case Kind::Scanlines: return scanlines(image, s.scanlines).convertToFormat(image.format());
     case Kind::ContentAwareFill: return contentAwareFill(image, job);
     case Kind::LensEffects: return LensEffects::apply(image, s.lens, job.side);
+    case Kind::RemoveBackground:
+        if (job.subject.isNull()) return {};
+        return SubjectRemoval::cutOut(image, job.subject, s.background);
     case Kind::RimLight:
         if (job.subject.isNull()) return {};
         return LightEffects::rimLight(image, job.subject, s.rimLight);

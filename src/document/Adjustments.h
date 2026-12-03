@@ -22,13 +22,17 @@ namespace pe {
 enum class AdjustmentKind {
     Curves, Levels, HueSaturation, BlackWhite, ColorBalance, Exposure, GradientMap, Grain, Invert,
     GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, AddNoise, Vignette, BloomGlow, RGBSplit, LensEffects, TonalContrast,
-    Dither, Scanlines, VolumetricLight, RimLight, LensCorrection,
+    Dither, Scanlines, VolumetricLight, RimLight, LensCorrection, RemoveBackground,
     ContentAwareFill // Edit › Content-Aware Fill…, which runs as a filter on the selection.
 };
 constexpr AdjustmentKind lastImageAdjustment = AdjustmentKind::Invert;
 constexpr AdjustmentKind lastLayerKind = AdjustmentKind::TonalContrast; // The last that can be an adjustment layer.
-constexpr AdjustmentKind lastFilterMenuKind = AdjustmentKind::LensCorrection; // The Filter menu's last.
+constexpr AdjustmentKind lastFilterMenuKind = AdjustmentKind::RemoveBackground; // The Filter menu's last.
 constexpr AdjustmentKind lastAdjustmentKind = AdjustmentKind::ContentAwareFill;
+// The filters that look for the subject as they open.
+inline bool needsSubject(AdjustmentKind kind) {
+    return kind == AdjustmentKind::RimLight || kind == AdjustmentKind::VolumetricLight || kind == AdjustmentKind::RemoveBackground;
+}
 inline bool isLayerable(AdjustmentKind kind) { return int(kind) <= int(lastLayerKind); }
 QString adjustmentName(AdjustmentKind kind); // "Curves", "Hue/Saturation", "Black & White" …
 // The filter a kind runs, for the Filter menu's kinds.

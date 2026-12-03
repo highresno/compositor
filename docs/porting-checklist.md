@@ -82,7 +82,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Lens Effects (anamorphic flare, starburst, mist, prism and bokeh in round, hexagon, oval or cat's-eye shapes)
 - [x] Volumetric Light (fog that thickens with distance, lit by a light you place, with the photo's own lights glowing into it and optional beams) and Rim Light (up to three colored lights behind the subject, with glow); the subject is the layer's transparency until the subject model is in
 - [x] Subject and depth models (ONNX Runtime, BiRefNet and Depth Anything V2 Small, downloaded on first use, found off the main thread) for Rim Light and Volumetric Light
-- [ ] Remove Background
+- [x] Remove Background (a layer mask from the subject model, Basic and Advanced with Refine, Contrast and Shift Edge)
 - [x] Live previews, limited to the selection when there is one
 - [x] Last Filter (Ctrl+Alt+F, as Photoshop on Windows) runs the last filter again with the same settings
 

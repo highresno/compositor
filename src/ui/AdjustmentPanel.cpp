@@ -758,6 +758,7 @@ void AdjustmentPanel::buildFilter() {
         body_->addWidget(caption(this, tr("Fill the selection using surrounding pixels from this layer.")));
         break;
     }
+    case AdjustmentKind::RemoveBackground: buildRemoveBackground(); break;
     case AdjustmentKind::LensCorrection:
         addSlider(body_, tr("Remove Distortion"), -100, 100, 0, {}, false, [](AdjustmentSettings& s) -> double& { return s.filter.distortion; });
         body_->addWidget(caption(this, tr("Positive straightens lines that bow outward (barrel); negative, lines that bow inward (pincushion).")));
@@ -1204,6 +1205,34 @@ void AdjustmentPanel::buildVolumetricLight() {
         // Depth Contrast works on the depth, which only the depth model gives.
         const auto* edit = session_->adjustmentEdit();
         contrast->setVisible(edit && !edit->depth.isNull());
+    });
+}
+
+// MARK: - Remove Background (FilterSheet.swift removeBackground)
+
+void AdjustmentPanel::buildRemoveBackground() {
+    body_->addWidget(caption(this, tr("Hide the background behind a layer mask, keeping the foreground subjects. The pixels stay, so the "
+                                      "background can be painted back at any time.")));
+    SegmentedControl* quality = nullptr;
+    addSegments(tr("Quality"), {tr("Basic"), tr("Advanced")}, tr("Basic is quick; Advanced refines the mask against the layer's own detail, for hair and fur"),
+                [](AdjustmentSettings& s, int index) { s.filter.background.quality = index == 1 ? BackgroundQuality::Advanced : BackgroundQuality::Basic; },
+                &quality);
+    quality->setObjectName(QStringLiteral("BackgroundQuality"));
+    AdjustmentSlider* refine = addSlider(body_, tr("Refine"), 0, 40, 0, tr("px"), false,
+                                         [](AdjustmentSettings& s) -> double& { return s.filter.background.refine; });
+    refine->setToolTip(tr("Pull the mask onto the image's own edges, which recovers hair and fur"));
+    AdjustmentSlider* contrast = addSlider(body_, tr("Contrast"), 0, 100, 0, QStringLiteral("%"), false,
+                                           [](AdjustmentSettings& s) -> double& { return s.filter.background.contrast; });
+    contrast->setToolTip(tr("Clear the haze that leaves background showing through thin areas"));
+    AdjustmentSlider* shift = addSlider(body_, tr("Shift Edge"), -10, 10, 0, tr("px"), false,
+                                        [](AdjustmentSettings& s) -> double& { return s.filter.background.shiftEdge; });
+    shift->setToolTip(tr("Shrink the mask to drop the rim of background color around the subject, or grow it"));
+    syncs_.append([this, quality, refine, contrast, shift](const AdjustmentSettings& s) {
+        const bool advanced = s.filter.background.quality == BackgroundQuality::Advanced;
+        quality->setCurrent(advanced ? 1 : 0);
+        const bool changed = refine->isVisible() != advanced;
+        for (AdjustmentSlider* slider : {refine, contrast, shift}) slider->setVisible(advanced);
+        if (changed) adjustSize();
     });
 }
 

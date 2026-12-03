@@ -1216,6 +1216,44 @@ private slots:
         QCOMPARE(session().history().undoLabel(), QString("Volumetric Light"));
     }
 
+    void removeBackgroundFromTheFilterMenu() {
+        addPixels(session(), "Backdrop", QRectF(0, 0, 400, 300), QColor(60, 120, 90));
+        const QUuid id = addPixels(session(), "Figure", QRectF(0, 0, 400, 300), QColor(0, 0, 0, 0));
+        session().edit("Figure", [&](Document& doc) {
+            QImage& image = doc.layer(id)->image;
+            image.fill(QColor(230, 225, 215, 40)); // A faint haze over the background.
+            QPainter painter(&image);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(150, 100, 80));
+            painter.drawEllipse(QPointF(200, 110), 50, 60);
+        });
+        window_->canvas()->fit(true);
+        auto* action = window_->findChild<QAction*>(QStringLiteral("filter.Remove Background"));
+        QVERIFY(action && action->isEnabled());
+        action->trigger();
+        AdjustmentPanel* panel = window_->adjustmentPanel();
+        QVERIFY(panel);
+        QCOMPARE(panel->kind(), AdjustmentKind::RemoveBackground);
+        auto* quality = panel->findChild<SegmentedControl*>(QStringLiteral("BackgroundQuality"));
+        QVERIFY(quality);
+        const auto sliders = [&] { return panel->findChildren<AdjustmentSlider*>(); };
+        for (AdjustmentSlider* slider : sliders()) QVERIFY(!slider->isVisible());
+        AdjustmentSettings advanced = session().adjustmentEdit()->settings;
+        advanced.filter.background.quality = BackgroundQuality::Advanced;
+        session().updateAdjustment(advanced, true);
+        QTest::qWait(20);
+        QCOMPARE(quality->current(), 1);
+        for (AdjustmentSlider* slider : sliders()) QVERIFY(slider->isVisible());
+        shoot(window_.get(), "remove-background-window");
+        shoot(panel, "removebackground-panel");
+        panel->accept();
+        QTest::qWait(10);
+        QCOMPARE(session().history().undoLabel(), QString("Remove Background"));
+        QVERIFY(session().document()->layer(id)->mask);
+        QVERIFY(session().isMaskSelected());
+    }
+
     void contentAwareFillFromTheEditMenu() {
         const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(90, 140, 200));
         session().edit("Spot", [&](Document& doc) {

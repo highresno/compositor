@@ -98,6 +98,26 @@ private slots:
         QCOMPARE(session.history().undoLabel(), QStringLiteral("Volumetric Light"));
     }
 
+    void removeBackgroundFindsTheSubjectOfAPhoto() {
+        EditorSession session;
+        session.newDocument(120, 80, 72, QColor(Qt::white));
+        session.addBlankLayer();
+        const QUuid id = session.activeLayer()->id;
+        session.edit("Photo", [&](Document& doc) {
+            Layer* layer = doc.layer(id);
+            layer->image = halves();
+            layer->transform.size = QSizeF(120, 80);
+        });
+        // An opaque photo: only the model can tell its subject.
+        QVERIFY(session.beginAdjustment(AdjustmentKind::RemoveBackground));
+        QVERIFY(session.adjustmentEdit()->finding);
+        session.commitAdjustment();
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Remove Background"));
+        const Layer* layer = session.document()->layer(id);
+        QVERIFY(layer->mask);
+        QVERIFY(qGray(layer->mask->pixels.pixel(110, 40)) > qGray(layer->mask->pixels.pixel(10, 40)));
+    }
+
     void cleanupTestCase() {
         SubjectFinder::setSubjectFinder({});
         SubjectFinder::setDepthFinder({});

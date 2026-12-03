@@ -515,6 +515,115 @@ private slots:
         QCOMPARE(settings.rimLight.nextLight().angle, 180.0);
     }
 
+    void removeBackgroundRefinesTheSubjectsMask() {
+        // A gray disc on a white ground, and a soft mask of it as a model might give.
+        QImage photo = solid(Qt::white, QSize(160, 120), QImage::Format_RGBA8888_Premultiplied);
+        QImage subject(160, 120, QImage::Format_Grayscale8);
+        subject.fill(Qt::black);
+        {
+            QPainter painter(&photo);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(60, 60, 60));
+            painter.drawEllipse(QPointF(80, 60), 40, 40);
+            QPainter mask(&subject);
+            mask.setRenderHint(QPainter::Antialiasing);
+            mask.setPen(Qt::NoPen);
+            mask.setBrush(QColor(200, 200, 200)); // Hazy: the model isn't sure.
+            mask.drawEllipse(QPointF(80, 60), 44, 44);
+        }
+        BackgroundSettings basic;
+        const QImage plain = SubjectRemoval::mask(photo, subject, basic);
+        QCOMPARE(plain.size(), photo.size());
+        QCOMPARE(qGray(plain.pixel(80, 60)), 200); // Basic is the mask as it comes.
+        BackgroundSettings advanced;
+        advanced.quality = BackgroundQuality::Advanced;
+        advanced.refine = 0;
+        advanced.contrast = 100;
+        const QImage hard = SubjectRemoval::mask(photo, subject, advanced);
+        QCOMPARE(qGray(hard.pixel(80, 60)), 255); // Contrast clears the haze.
+        QCOMPARE(qGray(hard.pixel(5, 5)), 0);
+        // Refine pulls the too-wide mask in onto the disc's own edge.
+        advanced.refine = 8;
+        advanced.contrast = 25;
+        const QImage refined = SubjectRemoval::mask(photo, subject, advanced);
+        QVERIFY(qGray(refined.pixel(80 + 42, 60)) < qGray(plain.pixel(80 + 42, 60)) - 60);
+        QVERIFY(qGray(refined.pixel(80, 60)) > 200);
+        // Shift Edge shrinks it.
+        advanced.refine = 0;
+        advanced.contrast = 0;
+        advanced.shiftEdge = -6;
+        const QImage shrunk = SubjectRemoval::mask(photo, subject, advanced);
+        QCOMPARE(qGray(shrunk.pixel(80 + 41, 60)), 0);
+        QVERIFY(qGray(shrunk.pixel(80 + 30, 60)) > 0);
+        // The preview: the background clear, the subject as it was.
+        FilterSettings settings;
+        settings.background.quality = BackgroundQuality::Advanced;
+        settings.background.contrast = 100;
+        settings.background.refine = 0;
+        FilterJob job;
+        job.subject = subject;
+        const QImage cut = Filters::run(Filters::Kind::RemoveBackground, photo, settings, job);
+        QCOMPARE(qAlpha(cut.pixel(5, 5)), 0);
+        QCOMPARE(cut.pixel(80, 60), photo.pixel(80, 60));
+        // Without a subject, nothing, and why.
+        QVERIFY(Filters::run(Filters::Kind::RemoveBackground, photo, settings, {}).isNull());
+        QVERIFY(!Filters::failureMessage(Filters::Kind::RemoveBackground).isEmpty());
+        // Two masks hide what either hides.
+        QImage half(160, 120, QImage::Format_Grayscale8);
+        half.fill(Qt::white);
+        QPainter(&half).fillRect(QRect(0, 0, 80, 120), Qt::black);
+        const QImage both = SubjectRemoval::combined(hard, half);
+        QCOMPARE(qGray(both.pixel(70, 60)), 0);
+        QCOMPARE(qGray(both.pixel(90, 60)), 255);
+    }
+
+    void removeBackgroundAddsALayerMask() {
+        EditorSession session;
+        session.newDocument(200, 150, 72, QColor(Qt::white));
+        session.addBlankLayer();
+        const QUuid id = session.activeLayer()->id;
+        // A cut-out subject: its transparency is the subject without a model.
+        QImage cutout(200, 150, QImage::Format_RGBA8888_Premultiplied);
+        cutout.fill(Qt::transparent);
+        QPainter(&cutout).fillRect(QRect(50, 40, 100, 70), QColor(200, 80, 40));
+        cutout.setPixelColor(5, 5, QColor(10, 10, 10, 120)); // Some stray haze in the background.
+        session.edit("Photo", [&](Document& doc) {
+            Layer* layer = doc.layer(id);
+            layer->image = cutout;
+            layer->transform.size = QSizeF(200, 150);
+        });
+        const qint64 pixels = session.activeLayer()->image.cacheKey();
+        QVERIFY(session.canFilter(AdjustmentKind::RemoveBackground));
+        QVERIFY(session.beginAdjustment(AdjustmentKind::RemoveBackground));
+        QVERIFY(!session.adjustmentEdit()->failed);
+        QVERIFY(!session.adjustmentEdit()->shown.isNull());
+        session.commitAdjustment();
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Remove Background"));
+        const Layer* layer = session.document()->layer(id);
+        QVERIFY(layer->mask);
+        QCOMPARE(layer->image.cacheKey(), pixels); // The pixels stay.
+        QCOMPARE(qGray(layer->mask->pixels.pixel(100, 75)), 255);
+        QVERIFY(qGray(layer->mask->pixels.pixel(150 + 20, 75)) == 0);
+        QVERIFY(session.isMaskSelected());
+        QCOMPARE(session.lastFilter(), std::optional(AdjustmentKind::RemoveBackground));
+        // Again with a selection over the left half and the mask already there: only the selected part changes, and
+        // what the old mask hid stays hidden.
+        session.edit("Unmask", [&](Document& doc) { doc.layer(id)->mask->pixels.fill(Qt::white); });
+        session.selectLayerTarget(id, false);
+        Selection selection;
+        selection.path.addRect(QRectF(0, 0, 100, 150));
+        session.setSelection(selection, QStringLiteral("Select"));
+        QVERIFY(session.beginAdjustment(AdjustmentKind::RemoveBackground));
+        session.commitAdjustment();
+        const QImage& mask = session.document()->layer(id)->mask->pixels;
+        QCOMPARE(qGray(mask.pixel(20, 20)), 0);    // Selected background: hidden.
+        QCOMPARE(qGray(mask.pixel(180, 20)), 255); // Unselected: as it was.
+        QCOMPARE(qGray(mask.pixel(60, 75)), 255);  // The subject: shown.
+        session.undo();
+        QCOMPARE(qGray(session.document()->layer(id)->mask->pixels.pixel(20, 20)), 255);
+    }
+
     void volumetricLightHazesAndBeams() {
         QImage night = solid(QColor(15, 15, 25), QSize(240, 160), QImage::Format_RGBA8888_Premultiplied);
         {
