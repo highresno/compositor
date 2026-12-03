@@ -4,6 +4,7 @@
 #include <QPainterPathStroker>
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <vector>
 
 namespace pe {
@@ -122,6 +123,82 @@ QPainterPath resizedSelectionPath(const QPainterPath& path, double delta, QSize 
     band.setFillRule(Qt::WindingFill);
     if (delta > 0) return path.united(band).intersected(canvasPath(canvas)).simplified();
     return path.subtracted(band).simplified();
+}
+
+QPainterPath tracePixels(const QImage& source, bool alpha, const std::function<bool(int)>& test) {
+    QPainterPath path;
+    if (source.isNull()) return path;
+    const QImage image = alpha ? source.convertToFormat(QImage::Format_ARGB32) : source.convertToFormat(QImage::Format_Grayscale8);
+    const int width = image.width(), height = image.height();
+    const auto selected = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= width || y >= height) return false;
+        const int value = alpha ? qAlpha(reinterpret_cast<const QRgb*>(image.constScanLine(y))[x]) : image.constScanLine(y)[x];
+        return test(value);
+    };
+    // Directed unit edges between selected and unselected pixels, keyed by start vertex.
+    const qint64 stride = width + 1;
+    std::unordered_map<qint64, std::vector<qint64>> outgoing;
+    const auto edge = [&](int x0, int y0, int x1, int y1) { outgoing[y0 * stride + x0].push_back(y1 * stride + x1); };
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            if (!selected(x, y)) continue;
+            if (!selected(x, y - 1)) edge(x, y, x + 1, y);
+            if (!selected(x + 1, y)) edge(x + 1, y, x + 1, y + 1);
+            if (!selected(x, y + 1)) edge(x + 1, y + 1, x, y + 1);
+            if (!selected(x - 1, y)) edge(x, y + 1, x, y);
+        }
+    path.setFillRule(Qt::WindingFill);
+    while (!outgoing.empty()) {
+        const qint64 start = outgoing.begin()->first;
+        std::vector<qint64> loop;
+        qint64 current = start;
+        do {
+            auto found = outgoing.find(current);
+            if (found == outgoing.end() || found->second.empty()) break;
+            const qint64 end = found->second.back();
+            found->second.pop_back();
+            if (found->second.empty()) outgoing.erase(found);
+            loop.push_back(current);
+            current = end;
+        } while (current != start);
+        // Keep only corners: drop vertices that continue in a straight line.
+        QPolygonF corners;
+        const size_t count = loop.size();
+        for (size_t i = 0; i < count; ++i) {
+            const qint64 previous = loop[(i + count - 1) % count], vertex = loop[i], following = loop[(i + 1) % count];
+            const qint64 inX = vertex % stride - previous % stride, inY = vertex / stride - previous / stride;
+            const qint64 outX = following % stride - vertex % stride, outY = following / stride - vertex / stride;
+            if (inX != outX || inY != outY) corners.append(QPointF(double(vertex % stride), double(vertex / stride)));
+        }
+        if (corners.size() < 3) continue;
+        path.addPolygon(corners);
+        path.closeSubpath();
+    }
+    return path;
+}
+
+QRect opaqueBounds(const QImage& source) {
+    if (source.isNull()) return {};
+    const bool deep = source.depth() > 32;
+    const QImage image = deep ? source.convertToFormat(QImage::Format_RGBA64_Premultiplied)
+                              : source.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    int minX = image.width(), minY = image.height(), maxX = -1, maxY = -1;
+    for (int y = 0; y < image.height(); ++y) {
+        int first = -1, last = -1;
+        for (int x = 0; x < image.width(); ++x) {
+            const bool any = deep ? reinterpret_cast<const QRgba64*>(image.constScanLine(y))[x].alpha() != 0
+                                  : qAlpha(reinterpret_cast<const QRgb*>(image.constScanLine(y))[x]) != 0;
+            if (!any) continue;
+            if (first < 0) first = x;
+            last = x;
+        }
+        if (first < 0) continue;
+        minX = std::min(minX, first);
+        maxX = std::max(maxX, last);
+        minY = std::min(minY, y);
+        maxY = std::max(maxY, y);
+    }
+    return maxX < 0 ? QRect() : QRect(QPoint(minX, minY), QPoint(maxX, maxY));
 }
 
 } // namespace pe

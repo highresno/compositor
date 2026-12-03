@@ -148,6 +148,18 @@ void BrushStroke::append(QPointF point, double pressure) {
     publish();
 }
 
+void BrushStroke::fillCanvas() {
+    if (!valid_) return;
+    const QRect area = gridRect(canvas_);
+    for (int y = area.top(); y <= area.bottom(); ++y) {
+        quint16* row = coverage_.data() + size_t(y) * size_t(gridSize_.width());
+        for (int x = area.left(); x <= area.right(); ++x)
+            if (canvas_.contains(pixelToDocument_.map(QPointF(x + 0.5, y + 0.5)))) row[x] = 65535;
+    }
+    dirtyGrid_ = dirtyGrid_.united(area);
+    publish();
+}
+
 void BrushStroke::flush() {
     if (!valid_) return;
     removeTail();

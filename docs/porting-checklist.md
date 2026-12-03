@@ -18,7 +18,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Brush and eraser with pressure (ported from `BrushStroke.swift`/`BrushPixels.c`): stroke-wide coverage (hard tips lighten, soft tips screen), the original's Gaussian falloff and dab spacing, Catmull-Rom smoothing of pointer samples, Smoothing (string), opacity cap, Anti-alias off as a pencil, painting past the layer's edges grows it (its mask too), 16-bit layers stay 16-bit, Shift-click straight lines, [ ] size, { } hardness, right-drag size/hardness, the circle cursor, tablet pressure for size and opacity, the option bar, refusal messages; only the touched part of the canvas is redrawn while painting. Foreground and background swatches with the original's Color Picker (saturation/brightness field, hue strip, new over current, RGB and hex, sampling from the canvas), D and X. Still to do: GPU coverage for very large brushes
 - [x] Layer masks and clipping masks: add (footer button, Alt for black; Reveal All / Hide All in the menu), mask or pixels as the target from the thumbnails, Shift-click to turn a mask off, painting masks black or white (with the palette switching to black/white), Invert / Invert Mask (Ctrl+I), Delete Mask, folder masks, Create/Release Clipping Mask (Ctrl+Alt+G), the Layers panel's right-click menu. Still to do: unlinked masks moved apart from their layer (placement), Alt-click to view a mask alone, Alt-drag to copy a mask, Alt-click between rows to clip
 - [x] Selections (ported from `Selection.swift`): Rectangle and Ellipse Marquee (whole pixels, Shift squares once pressed again mid-drag, Space moves the box), Freehand and Polygonal Lasso (double-click, a click on the first corner or Enter closes; Backspace takes back a corner), New/Add/Subtract with Shift and Alt, dragging inside the selection moves its outline, arrow keys nudge it, marching ants, Select › All, Deselect, Inverse, Expand…, Contract…, Feather…, the option bar with Size and the Expand/Contract/Feather buttons, Delete clears the selected pixels (fills a mask with the background color), the Brush, Invert and new masks (Reveal/Hide Selection) limited to the selection, and the refusal for an empty selection. Still to do: the Magic tool (Wand and Object), Select Subject, Color Range, Layer's Pixels, Mask's Black Areas, moving and duplicating the selected pixels (Ctrl-drag), snapping and autoscroll while drawing, the selection's size in the status bar
-- [ ] Menus and keyboard shortcuts as in the original (Ctrl for Cmd, Alt for Option)
+- [ ] Menus and keyboard shortcuts as in the original (Ctrl for Cmd, Alt for Option). Done: Edit › Cut, Copy (the layer whole without a selection), Copy Merged, Paste (back in place, or centered from other apps), Fill with Foreground/Background Color (Alt/Ctrl+Backspace), Clear Selection Pixels; Select › Layer's Pixels and Mask's Black Areas (and Ctrl-click on thumbnails, Shift adds, Alt subtracts); Image › Rotate Canvas 90° and Flip Canvas; Layer › Layer via Copy (Ctrl+J), Merge Down / Merge Layers / Merge Group (Ctrl+E), Flip Layer. Still to do: Search Commands (Ctrl+F), View › Show/Snap To/guides, Image Size, Canvas Size, Trim, Align and Distribute, 16-bit merges and 8/16-bit conversion, remappable shortcuts
 
 ## All features of the original
 
@@ -43,7 +43,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [ ] Snapping to canvas and layer edges and centers, with guides
 - [ ] Distances (View › Show › Distances): pixel gaps to the canvas edges and nearby layers while moving a layer, and to the layer under the pointer with Ctrl+ held
 - [ ] Exact values for position, size, scale and angle, stepped with the arrow keys
-- [ ] Flip Layer and Flip Canvas, horizontal and vertical
+- [x] Flip Layer and Flip Canvas, horizontal and vertical
 - [ ] Align and Distribute layers to each other, the selection or the canvas, from the Move tool's bar or the Layer menu
 
 
@@ -52,7 +52,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [ ] Rectangle and Ellipse Marquee, Freehand and Polygonal Lasso, and the Magic tool — Wand selects by color, Object traces whatever you click (Tab switches)
 - [ ] Select Subject, and Expand, Contract and Feather on any selection
 - [ ] Add to and subtract from selections, move the outline, or move and duplicate the pixels inside
-- [ ] Load a layer's pixels or a mask as a selection
+- [x] Load a layer's pixels or a mask as a selection
 - [ ] Content-Aware Fill, which can also extend an image past its edges
 
 

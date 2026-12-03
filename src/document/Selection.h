@@ -4,6 +4,7 @@
 #include <QPainterPath>
 #include <QRect>
 #include <QTransform>
+#include <functional>
 #include <optional>
 
 namespace pe {
@@ -53,6 +54,13 @@ QRectF dragBox(QPointF anchor, QPointF point, bool square, bool fromCenter);
 QPainterPath combinedSelectionPath(const std::optional<Selection>& current, const QPainterPath& shape, SelectionMode mode, QSize canvas);
 // The outline grown (positive) or shrunk (negative) by `delta` pixels, corners kept sharp.
 QPainterPath resizedSelectionPath(const QPainterPath& path, double delta, QSize canvas);
+
+// The outline, along pixel edges in the image's own pixel coordinates, of the pixels whose alpha (`alpha`) or gray
+// passes `test` (MaskTracing.swift). Outer edges run clockwise and holes the other way, so the winding rule fills
+// exactly those pixels. Empty when none pass.
+QPainterPath tracePixels(const QImage& image, bool alpha, const std::function<bool(int)>& test);
+// The bounds of an image's pixels with any alpha; empty when it's all transparent.
+QRect opaqueBounds(const QImage& image);
 
 // A Gaussian blur of an 8-bit coverage image, in place (separable, edges clamped).
 void blurCoverage(QImage& coverage, double sigma);

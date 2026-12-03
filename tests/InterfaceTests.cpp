@@ -419,6 +419,34 @@ private slots:
         QVERIFY(!session().selection());
     }
 
+    void copyPasteFillAndMergeFromTheMenus() {
+        addPixels(session(), "Red", QRectF(0, 0, 200, 150), Qt::red);
+        const auto action = [&](const QString& text) -> QAction* {
+            for (QAction* a : window_->findChildren<QAction*>())
+                if (a->text().remove(QLatin1Char('&')) == text) return a;
+            return nullptr;
+        };
+        QPainterPath box;
+        box.addRect(QRectF(10, 10, 40, 30));
+        session().applySelection(box, SelectionMode::Replace, "Rectangular Marquee");
+        QVERIFY(action("Layer via Copy"));
+        QVERIFY(action("Copy") && action("Copy")->isEnabled());
+        action("Copy")->trigger();
+        action("Paste")->trigger();
+        QCOMPARE(session().history().undoLabel(), QString("Paste"));
+        QCOMPARE(session().activeLayer()->transform.origin, QPointF(10, 10));
+        QCOMPARE(action("Merge Down")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_E));
+        action("Merge Down")->trigger();
+        QCOMPARE(session().history().undoLabel(), QString("Merge Down"));
+        session().setPaletteColor(Qt::blue, false);
+        QTest::keyClick(window_->canvas(), Qt::Key_Backspace, Qt::AltModifier);
+        QCOMPARE(session().history().undoLabel(), QString("Fill"));
+        QCOMPARE(flattenDocument(*session().document()).pixel(20, 20), qRgb(0, 0, 255));
+        action("Rotate Canvas 90° Clockwise")->trigger();
+        QCOMPARE(session().document()->width, 300);
+        shoot(window_.get(), "rotated");
+    }
+
 private:
     EditorSession& session() { return *window_->session(); }
     std::unique_ptr<MainWindow> window_;

@@ -439,6 +439,21 @@ void LayerListView::mousePressEvent(QMouseEvent* event) {
         if (!model_->isFiltering()) session_->toggleGroupExpansion(layer->id);
         return;
     }
+    // Ctrl-click on a thumbnail loads a selection: the layer's pixels, or the mask's black areas. Shift adds to the
+    // selection, Alt subtracts from it.
+    if (event->modifiers() & Qt::ControlModifier) {
+        const pe::SelectionMode mode = (event->modifiers() & Qt::AltModifier)     ? pe::SelectionMode::Subtract
+                                   : (event->modifiers() & Qt::ShiftModifier) ? pe::SelectionMode::Add
+                                                                               : pe::SelectionMode::Replace;
+        if (!g.mask.isNull() && g.mask.adjusted(-2, -2, 2, 2).contains(point)) {
+            session_->loadMaskSelection(layer->id, mode);
+            return;
+        }
+        if (g.thumbnail.contains(point) && !layer->isGroup) {
+            session_->loadLayerSelection(layer->id, mode);
+            return;
+        }
+    }
     // The mask thumbnail makes the mask the target; Shift-click turns it off or on.
     if (!g.mask.isNull() && g.mask.adjusted(-2, -2, 2, 2).contains(point) && !(event->modifiers() & Qt::ControlModifier)) {
         session_->selectLayerTarget(layer->id, true);

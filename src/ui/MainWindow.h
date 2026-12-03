@@ -1,9 +1,11 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 
 #include "ui/Tools.h"
 
+#include <QImage>
 #include <QMainWindow>
 
 class QAction;
@@ -71,6 +73,9 @@ private:
     QList<QAction*> documentActions_;
     enum class SelectionAmount { Expand, Contract, Feather };
     void askSelectionAmount(SelectionAmount operation);
+    static constexpr const char* copyMarker = "application/x-photoeditor-copy";
+    void putOnClipboard(const std::optional<QImage>& copied);
+    void pasteFromClipboard();
     QList<QPushButton*> zoomButtons_;
     QList<std::pair<QAction*, std::function<bool()>>> layerActions_;
     QAction* visibilityAction_ = nullptr;

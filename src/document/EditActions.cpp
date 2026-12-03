@@ -1,0 +1,488 @@
+// Edit, Image and Layer menu commands: Fill, Copy and Paste, Layer via Copy, loading selections from pixels and masks,
+// rotating and flipping the canvas and layers, and merging (SelectionEdits.swift, SelectionClipboard.swift,
+// MaskTracing.swift, CanvasRotation.swift, LayerFlip.swift, LayerMerge.swift).
+
+#include "document/EditorSession.h"
+#include "document/Flatten.h"
+
+#include <QPainter>
+#include <algorithm>
+#include <cmath>
+
+namespace pe {
+
+// MARK: - Fill
+
+void EditorSession::fillSelection(bool background) {
+    if (!canEditPixels()) {
+        if (const QString refusal = paintRefusal(); !refusal.isEmpty()) emit paintRefused(refusal);
+        return;
+    }
+    commitTransform();
+    finishOpacityEdit();
+    const bool mask = isMaskSelected();
+    BrushSettings settings;
+    settings.color = paletteColor(background);
+    if (mask) settings.color = qGray(settings.color.rgb()) >= 128 ? QColor(Qt::white) : QColor(Qt::black);
+    const Layer& layer = *activeLayer();
+    BrushStroke fill = mask ? BrushStroke::onMask(layer, document_->size(), settings) : BrushStroke(layer, document_->size(), settings);
+    if (!fill.isValid()) return;
+    if (auto clip = currentSelectionClip()) fill.setSelectionClip(std::move(*clip));
+    fill.fillCanvas();
+    const QUuid id = layer.id;
+    const BrushStroke::Result result = fill.result(layer.mask);
+    edit(mask ? QStringLiteral("Fill Mask") : QStringLiteral("Fill"), [&](Document& doc) {
+        Layer* target = doc.layer(id);
+        if (!target) return;
+        if (mask) {
+            if (target->mask) target->mask->pixels = result.image;
+            return;
+        }
+        target->image = result.image;
+        target->transform = result.transform;
+        if (result.grownMask && target->mask) target->mask->pixels = *result.grownMask;
+    });
+}
+
+// MARK: - Selections from pixels and masks
+
+bool EditorSession::canLoadLayerSelection() const {
+    const Layer* layer = activeLayer();
+    return canEditSelection() && layer && !layer->isGroup && !layer->image.isNull();
+}
+
+bool EditorSession::canLoadMaskSelection() const {
+    const Layer* layer = activeLayer();
+    return canEditSelection() && layer && layer->mask;
+}
+
+void EditorSession::loadLayerSelection(const QUuid& id, SelectionMode mode) {
+    const Layer* layer = document_ ? document_->layer(id) : nullptr;
+    if (!canEditSelection() || !layer || layer->isGroup || layer->image.isNull()) return;
+    // Pixels at least half opaque, ignoring the mask, as in Photoshop.
+    const QPainterPath traced = tracePixels(layer->image, true, [](int a) { return a >= 128; });
+    if (traced.isEmpty()) return;
+    applySelection(layerToDocument(layer->transform, layer->image.size()).map(traced), mode, QStringLiteral("Load Layer Selection"));
+}
+
+void EditorSession::loadMaskSelection(const QUuid& id, SelectionMode mode) {
+    const Layer* layer = document_ ? document_->layer(id) : nullptr;
+    if (!canEditSelection() || !layer || !layer->mask) return;
+    const QImage pixels = expandedMaskPixels(*layer);
+    const QPainterPath traced = tracePixels(pixels, false, [](int v) { return v < 128; });
+    if (traced.isEmpty()) return;
+    applySelection(layerToDocument(layer->transform, pixels.size()).map(traced), mode, QStringLiteral("Load Mask Selection"));
+}
+
+// MARK: - Rotating and flipping
+
+namespace {
+
+LayerTransform quarterTurned(LayerTransform t, bool clockwise, QSizeF canvas) {
+    const QPointF center = t.center();
+    const QPointF middle = clockwise ? QPointF(canvas.height() - center.y(), center.x()) : QPointF(center.y(), canvas.width() - center.x());
+    t.origin = middle - QPointF(t.size.width() / 2, t.size.height() / 2);
+    t.rotation = std::fmod(t.rotation + (clockwise ? 90 : -90), 360.0);
+    return t;
+}
+
+LayerTransform mirrored(LayerTransform t, bool horizontally, double axis) {
+    const QPointF center = t.center();
+    if (horizontally) {
+        t.flipX = !t.flipX;
+        t.origin.setX(2 * axis - center.x() - t.size.width() / 2);
+    } else {
+        t.flipY = !t.flipY;
+        t.origin.setY(2 * axis - center.y() - t.size.height() / 2);
+    }
+    t.rotation = t.rotation == 0 ? 0 : -t.rotation;
+    return t;
+}
+
+} // namespace
+
+void EditorSession::rotateCanvas(bool clockwise) {
+    commitTransform();
+    if (!document_ || !canEditLayers()) return;
+    finishOpacityEdit();
+    const QSizeF canvas(document_->width, document_->height);
+    edit(clockwise ? QStringLiteral("Rotate Canvas 90° Clockwise") : QStringLiteral("Rotate Canvas 90° Counterclockwise"), [&](Document& doc) {
+        for (Layer& layer : doc.layers) layer.transform = quarterTurned(layer.transform, clockwise, canvas);
+        for (Guide& guide : doc.guides) {
+            // A vertical guide becomes horizontal and the other way round, on the same content.
+            const bool vertical = guide.axis == Qt::Vertical;
+            if (vertical && !clockwise) guide.position = canvas.width() - guide.position;
+            if (!vertical && clockwise) guide.position = canvas.height() - guide.position;
+            guide.axis = vertical ? Qt::Horizontal : Qt::Vertical;
+        }
+        if (doc.selection) {
+            const QTransform turn = clockwise ? QTransform(0, 1, -1, 0, canvas.height(), 0) : QTransform(0, -1, 1, 0, 0, canvas.width());
+            doc.selection->path = turn.map(doc.selection->path);
+        }
+        std::swap(doc.width, doc.height);
+    });
+}
+
+void EditorSession::flipCanvas(bool horizontally) {
+    commitTransform();
+    if (!document_ || !canEditLayers()) return;
+    finishOpacityEdit();
+    const double axis = horizontally ? document_->width / 2.0 : document_->height / 2.0;
+    edit(horizontally ? QStringLiteral("Flip Canvas Horizontal") : QStringLiteral("Flip Canvas Vertical"), [&](Document& doc) {
+        for (Layer& layer : doc.layers) layer.transform = mirrored(layer.transform, horizontally, axis);
+        for (Guide& guide : doc.guides)
+            if ((guide.axis == Qt::Vertical) == horizontally) guide.position = 2 * axis - guide.position;
+        if (doc.selection) {
+            const QTransform mirror = horizontally ? QTransform(-1, 0, 0, 1, doc.width, 0) : QTransform(1, 0, 0, -1, 0, doc.height);
+            doc.selection->path = mirror.map(doc.selection->path);
+        }
+    });
+}
+
+void EditorSession::flipLayers(bool horizontally) {
+    commitTransform();
+    if (!document_ || !canTransform()) return;
+    QList<QUuid> members;
+    double axis = 0;
+    if (transformsAsGroup()) {
+        const auto box = groupTransformBox();
+        if (!box) return;
+        members = groupTransformMembers();
+        axis = horizontally ? box->center().x() : box->center().y();
+    } else {
+        const Layer* layer = activeLayer();
+        if (!layer) return;
+        members = {layer->id};
+        axis = horizontally ? layer->transform.center().x() : layer->transform.center().y();
+    }
+    if (members.isEmpty()) return;
+    finishOpacityEdit();
+    edit(horizontally ? QStringLiteral("Flip Horizontal") : QStringLiteral("Flip Vertical"), [&](Document& doc) {
+        for (Layer& layer : doc.layers)
+            if (members.contains(layer.id)) layer.transform = mirrored(layer.transform, horizontally, axis);
+    });
+}
+
+// MARK: - Merge
+
+namespace {
+
+struct MergePlan {
+    QList<QUuid> ids; // In stacking order.
+    QSet<QUuid> removed;
+    QString name;
+    QUuid parent;
+    QUuid anchor;
+    QString action;
+};
+
+std::optional<MergePlan> planMerge(const Document& doc, const Layer* active, const QSet<QUuid>& selected) {
+    if (!active) return std::nullopt;
+    const QList<Layer>& layers = doc.layers;
+    if (selected.size() > 1) {
+        QSet<QUuid> picked = selected;
+        for (const QUuid& id : selected) picked.unite(doc.descendantIDs(id));
+        MergePlan plan;
+        const Layer* top = nullptr;
+        bool pixels = false;
+        for (const Layer& layer : layers) {
+            if (!picked.contains(layer.id)) continue;
+            plan.ids.append(layer.id);
+            pixels = pixels || !layer.isGroup;
+            if (selected.contains(layer.id)) top = &layer;
+        }
+        if (!pixels || !top) return std::nullopt;
+        plan.removed = picked;
+        plan.name = top->name;
+        plan.parent = top->parentID;
+        plan.anchor = top->id;
+        plan.action = QStringLiteral("Merge Layers");
+        return plan;
+    }
+    if (active->isGroup) {
+        const QSet<QUuid> inside = doc.descendantIDs(active->id);
+        MergePlan plan;
+        bool pixels = false;
+        for (const Layer& layer : layers) {
+            if (!inside.contains(layer.id) && layer.id != active->id) continue;
+            plan.ids.append(layer.id);
+            pixels = pixels || (!layer.isGroup && inside.contains(layer.id));
+        }
+        if (!pixels) return std::nullopt;
+        plan.removed = QSet<QUuid>(plan.ids.begin(), plan.ids.end());
+        plan.name = active->name;
+        plan.parent = active->parentID;
+        plan.anchor = active->id;
+        plan.action = QStringLiteral("Merge Group");
+        return plan;
+    }
+    const int index = doc.indexOf(active->id);
+    for (int i = index - 1; i >= 0; --i) {
+        if (layers[i].parentID != active->parentID) continue;
+        if (layers[i].isGroup) return std::nullopt;
+        MergePlan plan;
+        plan.ids = {layers[i].id, active->id};
+        plan.removed = {layers[i].id, active->id};
+        plan.name = layers[i].name;
+        plan.parent = active->parentID;
+        plan.anchor = active->id;
+        plan.action = QStringLiteral("Merge Down");
+        return plan;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+bool EditorSession::canMergeLayers() const {
+    return document_ && canEditLayers() && planMerge(*document_, activeLayer(), selectedLayerIDs()).has_value();
+}
+
+QString EditorSession::mergeTitle() const {
+    const auto plan = document_ ? planMerge(*document_, activeLayer(), selectedLayerIDs()) : std::nullopt;
+    return plan ? plan->action : QStringLiteral("Merge Down");
+}
+
+void EditorSession::mergeLayers() {
+    commitTransform();
+    if (!document_ || !canEditLayers()) return;
+    const auto plan = planMerge(*document_, activeLayer(), selectedLayerIDs());
+    if (!plan) return;
+    // Only the merged layers, cut loose from anything outside the merge, composited as the canvas shows them.
+    Document subset = *document_;
+    subset.selection.reset();
+    subset.layers.clear();
+    const QSet<QUuid> kept(plan->ids.begin(), plan->ids.end());
+    for (const Layer& layer : document_->layers) {
+        if (!kept.contains(layer.id)) continue;
+        Layer copy = layer;
+        if (!copy.parentID.isNull() && !kept.contains(copy.parentID)) copy.parentID = QUuid();
+        if (!copy.maskSourceID.isNull() && !kept.contains(copy.maskSourceID)) copy.maskSourceID = QUuid();
+        subset.layers.append(copy);
+    }
+    const QImage full = flattenDocument(subset);
+    const QRect bounds = opaqueBounds(full);
+    Layer merged;
+    merged.id = QUuid::createUuid();
+    merged.name = plan->name;
+    merged.parentID = plan->parent;
+    if (bounds.isEmpty()) {
+        merged.transform.size = QSizeF(document_->width, document_->height);
+    } else {
+        merged.image = full.copy(bounds);
+        merged.transform.origin = bounds.topLeft();
+        merged.transform.size = bounds.size();
+    }
+    finishOpacityEdit();
+    edit(plan->action, [&](Document& doc) {
+        const int slot = doc.indexOf(plan->anchor);
+        int removedBelow = 0;
+        for (int i = 0; i < slot; ++i)
+            if (plan->removed.contains(doc.layers[i].id)) ++removedBelow;
+        QList<Layer> next;
+        for (const Layer& layer : doc.layers)
+            if (!plan->removed.contains(layer.id)) next.append(layer);
+        // Layers clipped to anything that was merged now clip to the result.
+        for (Layer& layer : next)
+            if (plan->removed.contains(layer.maskSourceID)) layer.maskSourceID = merged.id;
+        next.insert(std::clamp(slot - removedBelow, 0, int(next.size())), merged);
+        doc.layers = next;
+        doc.activeLayerID = merged.id;
+    });
+    selectLayers({merged.id}, merged.id);
+}
+
+// MARK: - Copy and Paste
+
+bool EditorSession::canCopyPixels() const {
+    const Layer* layer = activeLayer();
+    if (!canEditLayers() || !layer || (layer->isGroup && !isMaskSelected())) return false;
+    if (document_->selection && document_->selection->isEmpty()) return false;
+    return isMaskSelected() ? layer->mask.has_value() : !layer->image.isNull();
+}
+
+bool EditorSession::canCopyMerged() const {
+    if (!canEditLayers() || (document_->selection && document_->selection->isEmpty())) return false;
+    return std::any_of(document_->layers.begin(), document_->layers.end(), [](const Layer& l) { return !l.image.isNull(); });
+}
+
+bool EditorSession::canCopyLayer() const {
+    return canEditLayers() && activeLayer() && !document_->selection && !isMaskSelected();
+}
+
+namespace {
+
+// Whole-pixel bounds of what Copy takes: the selection, or the whole canvas without one. Path operations leave float
+// noise (59.9999999), so the rounding allows for it.
+QRect copyRegion(const Document& doc) {
+    const QRectF canvas(0, 0, doc.width, doc.height);
+    const QRectF bounds = doc.selection ? doc.selection->coverageBounds() : canvas;
+    const double tolerance = 0.001;
+    const double minX = std::floor(bounds.left() + tolerance), minY = std::floor(bounds.top() + tolerance);
+    const QRectF region = QRectF(minX, minY, std::ceil(bounds.right() - tolerance) - minX, std::ceil(bounds.bottom() - tolerance) - minY)
+                              .intersected(canvas);
+    if (region.width() < 1 || region.height() < 1) return {};
+    return region.toRect();
+}
+
+// `image` (region-sized) with everything outside the selection taken away, its soft edge kept.
+void clipToSelection(QImage& image, QPoint origin, const std::optional<SelectionClip>& clip) {
+    if (!clip) return;
+    for (int y = 0; y < image.height(); ++y) {
+        QRgb* row = reinterpret_cast<QRgb*>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const double c = clip->at(origin.x() + x, origin.y() + y);
+            if (c >= 1) continue;
+            const QRgb p = row[x];
+            row[x] = qRgba(int(std::lround(qRed(p) * c)), int(std::lround(qGreen(p) * c)), int(std::lround(qBlue(p) * c)),
+                           int(std::lround(qAlpha(p) * c)));
+        }
+    }
+}
+
+} // namespace
+
+std::optional<EditorSession::PixelClipboard> EditorSession::renderSelectedPixels() const {
+    if (!canCopyPixels()) return std::nullopt;
+    const QRect region = copyRegion(*document_);
+    if (region.isEmpty()) return std::nullopt;
+    const Layer& layer = *activeLayer();
+    QImage image(region.size(), QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull()) return std::nullopt;
+    image.fill(Qt::transparent);
+    {
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.translate(-region.topLeft());
+        if (isMaskSelected()) {
+            // The mask as opaque gray; around it, the color its edge carries on with.
+            const QImage pixels = layer.mask->pixels.convertToFormat(QImage::Format_Grayscale8);
+            const int edge = pixels.size() == QSize(1, 1) ? qGray(pixels.pixel(0, 0)) : 0;
+            painter.fillRect(region, QColor(edge, edge, edge));
+            painter.setTransform(layerToDocument(layer.transform, pixels.size()), true);
+            painter.drawImage(QPointF(0, 0), pixels.convertToFormat(QImage::Format_RGB32));
+        } else {
+            painter.setTransform(layerToDocument(layer.transform, layer.image.size()), true);
+            painter.drawImage(QPointF(0, 0), layer.image);
+        }
+    }
+    clipToSelection(image, region.topLeft(), currentSelectionClip());
+    return PixelClipboard{image, region.topLeft()};
+}
+
+std::optional<EditorSession::PixelClipboard> EditorSession::renderMergedPixels() const {
+    if (!canCopyMerged()) return std::nullopt;
+    const QRect region = copyRegion(*document_);
+    if (region.isEmpty()) return std::nullopt;
+    QImage image = flattenDocument(*document_, region).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (image.size() != region.size()) return std::nullopt;
+    clipToSelection(image, region.topLeft(), currentSelectionClip());
+    return PixelClipboard{image, region.topLeft()};
+}
+
+QList<QUuid> EditorSession::wholeLayerIDs() const {
+    QList<QUuid> ids;
+    if (!document_) return ids;
+    const QSet<QUuid> selected = selectedLayerIDs();
+    QSet<QUuid> nested;
+    for (const QUuid& id : selected) nested.unite(document_->descendantIDs(id));
+    for (const Layer& layer : document_->layers)
+        if (selected.contains(layer.id) && !nested.contains(layer.id)) ids.append(layer.id);
+    return ids;
+}
+
+std::optional<QImage> EditorSession::copySelection() {
+    if (canCopyPixels()) {
+        auto copied = renderSelectedPixels();
+        if (!copied) return std::nullopt;
+        pixelClipboard_ = copied;
+        copiedLayers_ = canCopyLayer() ? wholeLayerIDs() : QList<QUuid>();
+        // Without a selection the layer is copied whole as well: Paste brings back the layer, other apps get pixels.
+        return copied->image;
+    }
+    if (!canCopyLayer()) return std::nullopt;
+    pixelClipboard_.reset();
+    copiedLayers_ = wholeLayerIDs();
+    return QImage();
+}
+
+std::optional<QImage> EditorSession::copyMergedSelection() {
+    auto copied = renderMergedPixels();
+    if (!copied) return std::nullopt;
+    pixelClipboard_ = copied;
+    copiedLayers_.clear();
+    return copied->image;
+}
+
+std::optional<QImage> EditorSession::cutSelection() {
+    if (!selection() || !canCopyPixels()) return std::nullopt;
+    auto copied = copySelection();
+    clearSelectedPixels();
+    return copied;
+}
+
+void EditorSession::forgetCopy() {
+    pixelClipboard_.reset();
+    copiedLayers_.clear();
+}
+
+void EditorSession::addPixelLayer(const QImage& image, QPoint origin, const QString& label, bool besideFolder) {
+    if (!document_ || image.isNull() || document_->layers.size() >= DocumentLimits::maxLayers) return;
+    commitTransform();
+    finishOpacityEdit();
+    Layer layer;
+    layer.id = QUuid::createUuid();
+    layer.name = nextLayerName();
+    layer.image = image.convertToFormat(image.depth() > 32 ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+    layer.transform.origin = origin;
+    layer.transform.size = QSizeF(image.size());
+    edit(label, [&](Document& doc) {
+        const Layer* active = doc.layer(doc.activeLayerID);
+        int index = newLayerIndex(doc);
+        if (active && active->isGroup && besideFolder) {
+            // With a folder selected, just above the folder rather than inside it.
+            layer.parentID = active->parentID;
+            index = doc.indexOf(active->id) + 1;
+        } else if (active) {
+            layer.parentID = active->isGroup ? active->id : active->parentID;
+        }
+        doc.layers.insert(std::clamp(index, 0, int(doc.layers.size())), layer);
+        adoptClipping(layer.id, doc.layers);
+        doc.activeLayerID = layer.id;
+    });
+    selectLayers({layer.id}, layer.id);
+}
+
+void EditorSession::paste() {
+    if (!document_ || !canEditLayers()) return;
+    if (!copiedLayers_.isEmpty()) {
+        QList<QUuid> present;
+        for (const QUuid& id : copiedLayers_)
+            if (document_->layer(id)) present.append(id);
+        if (!present.isEmpty()) {
+            duplicateLayers(present, QStringLiteral("Paste"));
+            return;
+        }
+    }
+    if (pixelClipboard_) addPixelLayer(pixelClipboard_->image, pixelClipboard_->origin, QStringLiteral("Paste"), true);
+}
+
+void EditorSession::pasteImage(const QImage& image) {
+    if (!document_ || image.isNull() || image.width() > DocumentLimits::maxSide || image.height() > DocumentLimits::maxSide) return;
+    const QPoint origin(int(std::floor((document_->width - image.width()) / 2.0)), int(std::floor((document_->height - image.height()) / 2.0)));
+    addPixelLayer(image, origin, QStringLiteral("Paste"), true);
+}
+
+void EditorSession::layerViaCopy() {
+    const Layer* layer = activeLayer();
+    if (!canEditLayers() || !layer || (document_->selection && document_->selection->isEmpty())) return;
+    // Without a selection it duplicates, folders included; with one it copies pixels, which a folder has none of.
+    if (!document_->selection) {
+        duplicateLayers(wholeLayerIDs());
+        return;
+    }
+    if (layer->isGroup && !isMaskSelected()) return;
+    if (const auto copied = renderSelectedPixels()) addPixelLayer(copied->image, copied->origin, QStringLiteral("Layer via Copy"), false);
+}
+
+} // namespace pe

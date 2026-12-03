@@ -245,6 +245,49 @@ public:
     // The selection's coverage for an edit; nullopt with no selection.
     std::optional<SelectionClip> currentSelectionClip() const;
 
+    // MARK: Edit, Image and Layer menu commands (SelectionEdits.swift, SelectionClipboard.swift, MaskTracing.swift,
+    // LayerMerge.swift, LayerFlip.swift, CanvasRotation.swift)
+    bool canEditPixels() const { return canPaint(); }
+    // Fills the selection (the whole canvas without one) with the foreground or background color: "Fill", or on a
+    // mask "Fill Mask". Alt+Backspace and Ctrl+Backspace.
+    void fillSelection(bool background);
+    // Ctrl-click a thumbnail: the layer's pixels at least half opaque, or its mask's black areas, become the selection.
+    bool canLoadLayerSelection() const;
+    bool canLoadMaskSelection() const;
+    void loadLayerSelection(const QUuid& id, SelectionMode mode = SelectionMode::Replace);
+    void loadMaskSelection(const QUuid& id, SelectionMode mode = SelectionMode::Replace);
+    // Image › Rotate Canvas and Flip Canvas: every layer, the selection and the guides turn with it, nothing resampled.
+    void rotateCanvas(bool clockwise);
+    void flipCanvas(bool horizontally);
+    // Layer › Flip: the selected layer about its middle, or several (a folder's contents) about their box's.
+    void flipLayers(bool horizontally);
+    // Ctrl+E: one layer with the one beneath it, several selected layers together, or a folder's contents.
+    bool canMergeLayers() const;
+    QString mergeTitle() const; // "Merge Down", "Merge Layers" or "Merge Group"
+    void mergeLayers();
+    // Copy and Paste. Pixels copied here go back where they came from; Copy with no selection copies the layers.
+    struct PixelClipboard {
+        QImage image;
+        QPoint origin;
+    };
+    bool canCopyPixels() const;
+    bool canCopyMerged() const;
+    bool canCopyLayer() const;
+    // The active layer's pixels (or its mask as gray) as they sit on the canvas, inside the selection.
+    std::optional<PixelClipboard> renderSelectedPixels() const;
+    // Every visible layer as the canvas shows them, inside the selection.
+    std::optional<PixelClipboard> renderMergedPixels() const;
+    // Each returns the pixels copied (for the system clipboard), or a null image when layers were copied.
+    std::optional<QImage> copySelection();
+    std::optional<QImage> copyMergedSelection();
+    std::optional<QImage> cutSelection();
+    bool hasCopy() const { return pixelClipboard_.has_value() || !copiedLayers_.isEmpty(); }
+    void forgetCopy(); // Something else was copied since.
+    void paste();      // What Copy kept here.
+    void pasteImage(const QImage& image); // From another app: centered.
+    // Ctrl+J: the selection's pixels as a new layer in place; with no selection, Duplicate Layer.
+    void layerViaCopy();
+
     // MARK: Colors (ColorPalette.swift). The foreground color is the Brush's.
     QColor foregroundColor() const { return brushSettings_.color; }
     QColor backgroundColor() const { return backgroundColor_; }
@@ -306,6 +349,10 @@ private:
     double brushPressure_ = 1;
     std::optional<std::pair<QPointF, QUuid>> lastBrushPoint_;
     std::optional<LassoDraft> lassoDraft_;
+    std::optional<PixelClipboard> pixelClipboard_;
+    QList<QUuid> copiedLayers_;
+    QList<QUuid> wholeLayerIDs() const; // Selected layers, leaving out any inside a selected folder.
+    void addPixelLayer(const QImage& image, QPoint origin, const QString& label, bool besideFolder);
     std::optional<Selection> selectionMoveOrigin_;
     void resizeSelection(double delta, const QString& name);
     void appendToBrush(QPointF point, double pressure);

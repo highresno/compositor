@@ -14,6 +14,7 @@
 
 #include <QActionGroup>
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QDialog>
 #include <QDragEnterEvent>
@@ -369,11 +370,48 @@ void MainWindow::buildMenus() {
                 [this] { session_->redo(); }, false);
 
     EditorSession* session = session_;
+    {
+        const auto addEditAction = [&](const QString& text, const QList<QKeySequence>& keys, auto slot, std::function<bool()> enabled) {
+            QAction* action = add(edit, text, keys, slot, false);
+            layerActions_.append({action, std::move(enabled)});
+            return action;
+        };
+        edit->addSeparator();
+        addEditAction(tr("Cu&t"), {QKeySequence::Cut}, [this] { putOnClipboard(session_->cutSelection()); },
+                      [session] { return session->selection() && session->canCopyPixels(); });
+        addEditAction(tr("&Copy"), {QKeySequence::Copy}, [this] { putOnClipboard(session_->copySelection()); },
+                      [session] { return session->canCopyPixels() || session->canCopyLayer(); });
+        addEditAction(tr("Copy &Merged"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C)},
+                      [this] { putOnClipboard(session_->copyMergedSelection()); }, [session] { return session->canCopyMerged(); });
+        addEditAction(tr("&Paste"), {QKeySequence::Paste}, &MainWindow::pasteFromClipboard,
+                      [session] { return session->canEditLayers(); });
+        edit->addSeparator();
+        addEditAction(tr("Fill with &Foreground Color"), {QKeySequence(Qt::ALT | Qt::Key_Backspace)},
+                      [session] { session->fillSelection(false); }, [session] { return session->canEditPixels(); });
+        addEditAction(tr("Fill with &Background Color"), {QKeySequence(Qt::CTRL | Qt::Key_Backspace)},
+                      [session] { session->fillSelection(true); }, [session] { return session->canEditPixels(); });
+        addEditAction(tr("C&lear Selection Pixels"), {}, [session] { session->clearSelectedPixels(); },
+                      [session] { return session->selection() && session->canEditPixels(); });
+        // Whatever another app copies since replaces what Copy kept here.
+        connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
+            const QMimeData* data = QGuiApplication::clipboard()->mimeData();
+            if (!data || !data->hasFormat(QString::fromLatin1(copyMarker))) session_->forgetCopy();
+        });
+    }
     QMenu* image = menuBar()->addMenu(tr("&Image"));
     {
         QAction* invert = add(image, tr("&Invert"), {QKeySequence(Qt::CTRL | Qt::Key_I)}, [session] { session->invertPixels(); }, false);
         layerActions_.append({invert, [session] { return session->canInvert(); }});
         titledActions_.append({invert, [this] { return session_->isMaskSelected() ? tr("&Invert Mask") : tr("&Invert"); }});
+        image->addSeparator();
+        const auto canvasAction = [&](const QString& text, auto slot) {
+            QAction* action = add(image, text, {}, slot, false);
+            layerActions_.append({action, [session] { return session->canEditLayers(); }});
+        };
+        canvasAction(tr("Rotate Canvas 90° &Clockwise"), [session] { session->rotateCanvas(true); });
+        canvasAction(tr("Rotate Canvas 90° C&ounterclockwise"), [session] { session->rotateCanvas(false); });
+        canvasAction(tr("Flip Canvas &Horizontal"), [session] { session->flipCanvas(true); });
+        canvasAction(tr("Flip Canvas &Vertical"), [session] { session->flipCanvas(false); });
     }
     QMenu* layer = menuBar()->addMenu(tr("&Layer"));
     const auto addLayerAction = [&](const QString& text, const QList<QKeySequence>& keys, auto slot, std::function<bool()> enabled) {
@@ -381,9 +419,12 @@ void MainWindow::buildMenus() {
         layerActions_.append({action, std::move(enabled)});
         return action;
     };
-    addLayerAction(tr("D&uplicate Layer"), {QKeySequence(Qt::CTRL | Qt::Key_J)},
-                   [session] { session->duplicateLayers(session->selectedLayerIDs().values()); },
-                   [session] { return session->canEditLayers() && session->activeLayer(); });
+    QAction* duplicate = addLayerAction(tr("D&uplicate Layer"), {QKeySequence(Qt::CTRL | Qt::Key_J)}, [session] { session->layerViaCopy(); },
+                                        [session] {
+                                            return session->selection() ? session->canCopyPixels()
+                                                                        : session->canEditLayers() && session->activeLayer();
+                                        });
+    titledActions_.append({duplicate, [this] { return session_->selection() ? tr("Layer via &Copy") : tr("D&uplicate Layer"); }});
     layer->addSeparator();
     QAction* clipping = addLayerAction(tr("Create &Clipping Mask"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G)},
                                        [session] { session->toggleSelectedClipping(); },
@@ -410,6 +451,12 @@ void MainWindow::buildMenus() {
                    [session] { return session->canMoveActiveLayer(1); });
     addLayerAction(tr("Move Layer &Down"), {QKeySequence(Qt::CTRL | Qt::Key_BracketLeft)}, [session] { session->moveActiveLayer(-1); },
                    [session] { return session->canMoveActiveLayer(-1); });
+    QAction* merge = addLayerAction(tr("&Merge Down"), {QKeySequence(Qt::CTRL | Qt::Key_E)}, [session] { session->mergeLayers(); },
+                                    [session] { return session->canMergeLayers(); });
+    titledActions_.append({merge, [this] { return session_->mergeTitle(); }});
+    layer->addSeparator();
+    addLayerAction(tr("Flip Layer &Horizontal"), {}, [session] { session->flipLayers(true); }, [session] { return session->canTransform(); });
+    addLayerAction(tr("Flip Layer &Vertical"), {}, [session] { session->flipLayers(false); }, [session] { return session->canTransform(); });
     layer->addSeparator();
     QAction* deleteAction = addLayerAction(tr("&Delete Layer"), {}, [session] {
         if (session->isMaskSelected()) session->deleteLayerMask();
@@ -433,6 +480,10 @@ void MainWindow::buildMenus() {
                         [session] { return session->canEditSelection() && session->selection(); });
         addSelectAction(tr("&Inverse"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I)}, [session] { session->invertSelection(); },
                         [session] { return session->canEditSelection() && session->selection(); });
+        addSelectAction(tr("&Layer's Pixels"), {}, [session] { session->loadLayerSelection(session->activeLayer()->id); },
+                        [session] { return session->canLoadLayerSelection(); });
+        addSelectAction(tr("&Mask's Black Areas"), {}, [session] { session->loadMaskSelection(session->activeLayer()->id); },
+                        [session] { return session->canLoadMaskSelection(); });
         select->addSeparator();
         addSelectAction(tr("&Expand…"), {}, [this] { askSelectionAmount(SelectionAmount::Expand); },
                         [session] { return session->canModifySelection(); });
@@ -505,6 +556,32 @@ void MainWindow::buildMenus() {
     none->setShortcut(QKeySequence(Qt::Key_A));
     connect(none, &QAction::triggered, this, [this] { selectTool(Tool::Idle); });
     addAction(none);
+}
+
+// Copied pixels go on the system clipboard as an image for other apps, marked so Paste here knows they're its own and
+// puts them back where they came from. Layers copied whole carry only the mark.
+void MainWindow::putOnClipboard(const std::optional<QImage>& copied) {
+    if (!copied) return;
+    auto* data = new QMimeData;
+    data->setData(QString::fromLatin1(copyMarker), QByteArray("1"));
+    if (!copied->isNull()) data->setImageData(*copied);
+    QGuiApplication::clipboard()->setMimeData(data);
+}
+
+void MainWindow::pasteFromClipboard() {
+    const QMimeData* data = QGuiApplication::clipboard()->mimeData();
+    if (data && data->hasFormat(QString::fromLatin1(copyMarker)) && session_->hasCopy()) {
+        session_->paste();
+        return;
+    }
+    if (data && data->hasImage()) {
+        const QImage image = qvariant_cast<QImage>(data->imageData());
+        if (!image.isNull()) {
+            session_->pasteImage(image.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+            return;
+        }
+    }
+    if (session_->hasCopy()) session_->paste();
 }
 
 // Select › Expand, Contract and Feather ask for an amount in pixels (SelectionAmountSheet).

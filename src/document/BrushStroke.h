@@ -61,6 +61,9 @@ public:
     // Limits the stroke to the document selection's coverage.
     void setSelectionClip(SelectionClip clip) { selection_ = std::move(clip); }
 
+    // Covers the whole canvas (within the selection, when there is one) at once: Fill and Clear.
+    void fillCanvas();
+
     void append(QPointF documentPoint, double pressure = 1);
     // Replaces the provisional straight end with the stroke's final curve piece.
     void flush();

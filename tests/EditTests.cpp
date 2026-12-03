@@ -1,0 +1,191 @@
+// Edit, Image and Layer menu commands: Fill, Copy and Paste, Layer via Copy, selections from pixels and masks,
+// rotating and flipping, merging.
+
+#include "document/EditorSession.h"
+#include "document/Flatten.h"
+
+#include <QtTest>
+
+using namespace pe;
+
+namespace {
+
+QUuid addPixels(EditorSession& session, const QRectF& rect, QColor color, const QString& name = {}) {
+    session.addBlankLayer();
+    const QUuid id = session.activeLayer()->id;
+    session.edit("Paint", [&](Document& doc) {
+        Layer* layer = doc.layer(id);
+        if (!name.isEmpty()) layer->name = name;
+        layer->image = QImage(int(rect.width()), int(rect.height()), QImage::Format_ARGB32_Premultiplied);
+        layer->image.fill(color);
+        layer->transform.origin = rect.topLeft();
+        layer->transform.size = rect.size();
+    });
+    return id;
+}
+
+QRgb shown(const EditorSession& session, int x, int y) { return flattenDocument(session.displayDocument()).pixel(x, y); }
+
+void selectRect(EditorSession& session, QRectF rect) {
+    QPainterPath path;
+    path.addRect(rect);
+    session.applySelection(path, SelectionMode::Replace, "Rectangular Marquee");
+}
+
+} // namespace
+
+class EditTests : public QObject {
+    Q_OBJECT
+private slots:
+    void tracingFollowsPixelEdges() {
+        QImage image(6, 6, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        for (int y = 1; y < 5; ++y)
+            for (int x = 1; x < 5; ++x) image.setPixel(x, y, qRgba(255, 0, 0, 255));
+        image.setPixel(2, 2, qRgba(0, 0, 0, 0)); // A hole.
+        const QPainterPath path = tracePixels(image, true, [](int a) { return a >= 128; });
+        QCOMPARE(path.boundingRect(), QRectF(1, 1, 4, 4));
+        QVERIFY(path.contains(QPointF(1.5, 1.5)));
+        QVERIFY(!path.contains(QPointF(2.5, 2.5)));
+        QCOMPARE(opaqueBounds(image), QRect(1, 1, 4, 4));
+    }
+
+    void fillAndFillMask() {
+        EditorSession session;
+        session.newDocument(100, 100, 72, QColor(Qt::white));
+        addPixels(session, QRectF(0, 0, 50, 50), Qt::blue);
+        selectRect(session, QRectF(40, 40, 40, 40));
+        session.setPaletteColor(Qt::red, false);
+        session.fillSelection(false);
+        QCOMPARE(session.history().undoLabel(), QString("Fill"));
+        // Past the layer's own pixels: the layer grows.
+        QCOMPARE(shown(session, 70, 70), qRgb(255, 0, 0));
+        QCOMPARE(shown(session, 45, 45), qRgb(255, 0, 0));
+        QCOMPARE(shown(session, 10, 10), qRgb(0, 0, 255));
+        QCOMPARE(shown(session, 90, 90), qRgb(255, 255, 255));
+        session.deselect();
+        session.addLayerMask(true);
+        selectRect(session, QRectF(0, 0, 20, 20));
+        session.fillSelection(false); // The foreground on a mask is black: it hides.
+        QCOMPARE(session.history().undoLabel(), QString("Fill Mask"));
+        QCOMPARE(shown(session, 10, 10), qRgb(255, 255, 255));
+        QCOMPARE(shown(session, 30, 30), qRgb(0, 0, 255));
+    }
+
+    void loadSelectionsFromPixelsAndMasks() {
+        EditorSession session;
+        session.newDocument(100, 100, 72, QColor(Qt::white));
+        const QUuid id = addPixels(session, QRectF(10, 20, 30, 40), Qt::red);
+        session.loadLayerSelection(id);
+        QCOMPARE(session.history().undoLabel(), QString("Load Layer Selection"));
+        QCOMPARE(session.selection()->path.boundingRect(), QRectF(10, 20, 30, 40));
+        session.deselect();
+        session.addLayerMask(false); // Hide all: the whole mask is black.
+        session.loadMaskSelection(id);
+        QCOMPARE(session.history().undoLabel(), QString("Load Mask Selection"));
+        QCOMPARE(session.selection()->path.boundingRect(), QRectF(10, 20, 30, 40));
+    }
+
+    void rotateAndFlipTheCanvas() {
+        EditorSession session;
+        session.newDocument(100, 60, 72, QColor(Qt::white));
+        addPixels(session, QRectF(0, 0, 10, 10), Qt::red);
+        selectRect(session, QRectF(0, 0, 10, 10));
+        session.rotateCanvas(true);
+        QCOMPARE(session.document()->width, 60);
+        QCOMPARE(session.document()->height, 100);
+        // The top-left corner goes to the top right.
+        QCOMPARE(shown(session, 55, 5), qRgb(255, 0, 0));
+        QCOMPARE(shown(session, 5, 5), qRgb(255, 255, 255));
+        QCOMPARE(session.selection()->path.boundingRect(), QRectF(50, 0, 10, 10));
+        session.flipCanvas(false);
+        QCOMPARE(shown(session, 55, 95), qRgb(255, 0, 0));
+        QCOMPARE(session.selection()->path.boundingRect(), QRectF(50, 90, 10, 10));
+        session.undo();
+        session.undo();
+        QCOMPARE(session.document()->width, 100);
+    }
+
+    void flipLayer() {
+        EditorSession session;
+        session.newDocument(100, 100, 72, QColor(Qt::white));
+        const QUuid id = addPixels(session, QRectF(10, 10, 20, 10), Qt::red);
+        session.edit("Half", [&](Document& doc) {
+            QImage& image = doc.layer(id)->image;
+            for (int y = 0; y < 10; ++y)
+                for (int x = 10; x < 20; ++x) image.setPixel(x, y, qRgba(0, 0, 255, 255));
+        });
+        session.flipLayers(true);
+        QCOMPARE(session.history().undoLabel(), QString("Flip Horizontal"));
+        QCOMPARE(shown(session, 12, 15), qRgb(0, 0, 255));
+        QCOMPARE(shown(session, 28, 15), qRgb(255, 0, 0));
+    }
+
+    void mergeDownLayersAndGroup() {
+        EditorSession session;
+        session.newDocument(100, 100, 72, QColor(Qt::white));
+        const QUuid bottom = addPixels(session, QRectF(0, 0, 50, 50), Qt::red, "Bottom");
+        addPixels(session, QRectF(25, 25, 50, 50), Qt::blue, "Top");
+        QCOMPARE(session.mergeTitle(), QString("Merge Down"));
+        const QRgb before = shown(session, 30, 30);
+        session.mergeLayers();
+        QCOMPARE(session.history().undoLabel(), QString("Merge Down"));
+        QCOMPARE(session.document()->layers.size(), 2);
+        QCOMPARE(session.activeLayer()->name, QString("Bottom"));
+        QVERIFY(session.activeLayer()->id != bottom);
+        QCOMPARE(session.activeLayer()->transform.size, QSizeF(75, 75));
+        QCOMPARE(shown(session, 30, 30), before);
+        // Merge Down on the bottom layer has nothing below it.
+        session.setActiveLayer(session.document()->layers.first().id);
+        QVERIFY(!session.canMergeLayers());
+        session.undo();
+        // Several selected layers.
+        session.selectLayers({session.document()->layers[0].id, session.document()->layers[2].id}, session.document()->layers[2].id);
+        QCOMPARE(session.mergeTitle(), QString("Merge Layers"));
+        session.mergeLayers();
+        QCOMPARE(session.history().undoLabel(), QString("Merge Layers"));
+        QCOMPARE(session.document()->layers.size(), 2);
+        QCOMPARE(shown(session, 30, 30), before);
+    }
+
+    void copyPasteAndLayerViaCopy() {
+        EditorSession session;
+        session.newDocument(100, 100, 72, QColor(Qt::white));
+        const QUuid id = addPixels(session, QRectF(0, 0, 100, 100), Qt::red);
+        selectRect(session, QRectF(10, 20, 30, 40));
+        const auto copied = session.copySelection();
+        QVERIFY(copied && !copied->isNull());
+        QCOMPARE(copied->size(), QSize(30, 40));
+        session.paste();
+        QCOMPARE(session.history().undoLabel(), QString("Paste"));
+        QCOMPARE(session.activeLayer()->transform.origin, QPointF(10, 20));
+        QVERIFY(session.activeLayer()->id != id);
+        session.setActiveLayer(id);
+        session.layerViaCopy();
+        QCOMPARE(session.history().undoLabel(), QString("Layer via Copy"));
+        QCOMPARE(session.activeLayer()->transform.size, QSizeF(30, 40));
+        // Cut leaves a hole.
+        session.setActiveLayer(id);
+        session.cutSelection();
+        QCOMPARE(session.history().undoLabel(), QString("Clear"));
+        // Without a selection Copy takes the layer whole, and Paste duplicates it.
+        session.deselect();
+        const int count = session.document()->layers.size();
+        session.copySelection();
+        session.paste();
+        QCOMPARE(session.document()->layers.size(), count + 1);
+        // An image from elsewhere is centered.
+        QImage outside(20, 10, QImage::Format_ARGB32_Premultiplied);
+        outside.fill(Qt::green);
+        session.pasteImage(outside);
+        QCOMPARE(session.activeLayer()->transform.origin, QPointF(40, 45));
+        // Copy Merged takes what the canvas shows.
+        selectRect(session, QRectF(0, 0, 10, 10));
+        const auto merged = session.copyMergedSelection();
+        QVERIFY(merged);
+        QCOMPARE(merged->pixel(5, 5), qRgb(255, 0, 0));
+    }
+};
+
+QTEST_GUILESS_MAIN(EditTests)
+#include "EditTests.moc"
