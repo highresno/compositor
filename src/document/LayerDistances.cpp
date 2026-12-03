@@ -3,6 +3,7 @@
 #include "document/EditorSession.h"
 #include "document/TransformMath.h"
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -31,8 +32,8 @@ QList<DistanceLine> LayerDistances::moving(const QRectF& box, const QList<QRectF
             const bool level = horizontal ? overlap(rect.top(), rect.bottom(), box.top(), box.bottom())
                                           : overlap(rect.left(), rect.right(), box.left(), box.right());
             if (!level) continue;
-            for (const double edge : horizontal ? std::initializer_list<double>{rect.left(), rect.right()}
-                                                : std::initializer_list<double>{rect.top(), rect.bottom()}) {
+            const std::array<double, 2> edges = horizontal ? std::array{rect.left(), rect.right()} : std::array{rect.top(), rect.bottom()};
+            for (const double edge : edges) {
                 if (edge <= low && edge > (before ? before->first : -std::numeric_limits<double>::infinity())) before = std::pair{edge, rect};
                 if (edge >= high && edge < (after ? after->first : std::numeric_limits<double>::infinity())) after = std::pair{edge, rect};
             }
