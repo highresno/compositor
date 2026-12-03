@@ -620,7 +620,10 @@ void LayerListView::mouseDoubleClickEvent(QMouseEvent* event) {
     const LayerRowGeometry g = LayerRowGeometry::of(visualRect(index), *layer, model_->entryAt(index.row()).depth, session_->document()->size());
     const QPoint point = event->position().toPoint();
     if (g.eye.contains(point) || g.disclosure.contains(point)) return;
-    if (g.name.united(g.details).contains(point)) {
+    if (layer->hasAdjustment() && (g.thumbnail.contains(point) || g.details.contains(point))) {
+        session_->selectLayers({layer->id}, layer->id);
+        emit editAdjustmentRequested(layer->id);
+    } else if (g.name.united(g.details).contains(point)) {
         session_->selectLayers({layer->id}, layer->id);
         renameActiveLayer();
     } else if (layer->isGroup && g.thumbnail.contains(point) && !model_->isFiltering()) {

@@ -28,6 +28,8 @@ public:
 signals:
     // A footer button for a feature that arrives in a later part; the window tells the user.
     void unavailable(const QString& feature);
+    void adjustmentMenuRequested(const QPoint& globalPosition); // The footer's adjustment button.
+    void editAdjustmentRequested(const QUuid& id);
 
 private:
     QWidget* buildHeader();

@@ -143,6 +143,10 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
     stack->setColumnStretch(1, 1);
 
     page->layers = new LayersPanel(session, page->splitter);
+    connect(page->layers, &LayersPanel::adjustmentMenuRequested, this, [this](const QPoint& at) {
+        if (adjustmentMenu_ && adjustmentMenu_->menuAction()->isEnabled()) adjustmentMenu_->popup(at);
+    });
+    connect(page->layers, &LayersPanel::editAdjustmentRequested, this, &MainWindow::editLayerAdjustment);
     page->splitter->addWidget(canvasArea);
     page->splitter->addWidget(page->layers);
     page->splitter->setStretchFactor(0, 1);
@@ -452,6 +456,22 @@ void MainWindow::beginAdjustment(AdjustmentKind kind) {
     // One at a time; one that just closed is only waiting to be deleted.
     if (adjustmentPanel_ && adjustmentPanel_->isVisible()) return;
     if (!session_->beginAdjustment(kind)) return;
+    showAdjustmentPanel();
+}
+
+void MainWindow::addAdjustmentLayer(AdjustmentKind kind) {
+    if (adjustmentPanel_ && adjustmentPanel_->isVisible()) return;
+    const QUuid id = session_->addAdjustmentLayer(kind);
+    if (!id.isNull() && kind != AdjustmentKind::Invert) editLayerAdjustment(id);
+}
+
+void MainWindow::editLayerAdjustment(const QUuid& id) {
+    if (adjustmentPanel_ && adjustmentPanel_->isVisible()) return;
+    if (!session_->beginLayerAdjustmentEdit(id)) return;
+    showAdjustmentPanel();
+}
+
+void MainWindow::showAdjustmentPanel() {
     auto* panel = new AdjustmentPanel(session_, this);
     adjustmentPanel_ = panel;
     panel->show();
@@ -812,6 +832,17 @@ void MainWindow::buildMenus() {
     titledActions_.append({clipping, [this] {
                                return session_->releasesSelectedClipping() ? tr("Release &Clipping Mask") : tr("Create &Clipping Mask");
                            }});
+    layer->addSeparator();
+    // The Image menu's adjustments, in its order.
+    adjustmentMenu_ = layer->addMenu(tr("New &Adjustment Layer"));
+    for (int i = 0; i <= int(AdjustmentKind::Invert); ++i) {
+        const AdjustmentKind kind = AdjustmentKind(i);
+        QAction* action = adjustmentMenu_->addAction(adjustmentName(kind) + (kind == AdjustmentKind::Invert ? QString() : QStringLiteral("…")));
+        connect(action, &QAction::triggered, this, [this, kind] { addAdjustmentLayer(kind); });
+    }
+    layerActions_.append({adjustmentMenu_->menuAction(), [this] { return session_->canEditLayers() && !session_->adjustmentEdit(); }});
+    addLayerAction(tr("&Edit Adjustment…"), {}, [this] { if (session_->activeLayer()) editLayerAdjustment(session_->activeLayer()->id); },
+                   [this] { return session_->canEditLayerAdjustment(); });
     layer->addSeparator();
     addLayerAction(tr("New Blank &Layer"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N)}, [this] { session_->addBlankLayer(); },
                    [this] { return session_->canEditLayers(); });

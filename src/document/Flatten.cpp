@@ -1,5 +1,7 @@
 #include "document/Flatten.h"
 
+#include "document/AdjustmentJson.h"
+#include "document/Adjustments.h"
 #include "document/BlendMath.h"
 
 #include <QHash>
@@ -130,6 +132,10 @@ private:
                 drawChildren(layer.id, canvas, opacity * layer.opacity, inner);
                 continue;
             }
+            if (layer.hasAdjustment()) {
+                drawAdjustment(layer, canvas, opacity * layer.opacity, masks);
+                continue;
+            }
             Surface source = placedLayer(layer);
             if (source.isNull()) continue;
             source = source.copy();
@@ -140,6 +146,62 @@ private:
                 if (const Layer* base = byID_.value(layer.maskSourceID)) p.drawImage(0, 0, clipCoverage(*base, 0));
             p.end();
             composite(source, canvas, layer.blendMode, opacity * layer.opacity);
+        }
+    }
+
+    // An adjustment layer (EditorCanvas.swift adjusted, covered): everything under it so far, changed, shown through its
+    // mask, its folders' masks and its opacity. In a blend mode the changed colors blend with those under them at full
+    // coverage, and the coverage under them comes back after, so soft edges aren't thickened.
+    void drawAdjustment(const Layer& layer, Surface& canvas, double opacity, const QList<Surface>& masks) {
+        const auto settings = AdjustmentJson::decode(layer.extra.value(QStringLiteral("adjustment")).toObject());
+        if (!settings || settings->isIdentity() || !(opacity > 0)) return;
+        QImage changed = Adjustments::apply(canvas, *settings, QPointF(region_.topLeft()), 1).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if (layer.blendMode != BlendMode::Normal) {
+            for (int y = 0; y < canvas.height(); ++y) {
+                const QRgb* below = reinterpret_cast<const QRgb*>(canvas.constScanLine(y));
+                QRgb* out = reinterpret_cast<QRgb*>(changed.scanLine(y));
+                for (int x = 0; x < canvas.width(); ++x) {
+                    const int a = qAlpha(below[x]);
+                    if (a == 0) continue;
+                    const QRgb s = qUnpremultiply(out[x]), d = qUnpremultiply(below[x]);
+                    const float sp[4] = {qRed(s) / 255.0f, qGreen(s) / 255.0f, qBlue(s) / 255.0f, 1};
+                    float dp[4] = {qRed(d) / 255.0f, qGreen(d) / 255.0f, qBlue(d) / 255.0f, 1};
+                    blendPixel(layer.blendMode, sp, dp);
+                    const auto to8 = [a](float v) { return int(std::lround(std::clamp(v, 0.0f, 1.0f) * a)); };
+                    out[x] = qRgba(to8(dp[0]), to8(dp[1]), to8(dp[2]), a);
+                }
+            }
+        }
+        Surface coverage(region_.size(), QImage::Format_ARGB32_Premultiplied);
+        coverage.fill(Qt::white);
+        {
+            QPainter p(&coverage);
+            p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+            if (layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull()) {
+                LayerTransform placement = layer.transform;
+                if (!placement.isValid()) {
+                    placement = LayerTransform();
+                    placement.size = QSizeF(doc_.size());
+                }
+                const QImage alpha = maskAlpha(layer.mask->pixels).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                drawPlaced(p, alpha, layerToDocument(placement, alpha.size()), placement, region_.topLeft());
+            }
+            for (const Surface& mask : masks) p.drawImage(0, 0, mask);
+            if (!layer.maskSourceID.isNull())
+                if (const Layer* base = byID_.value(layer.maskSourceID)) p.drawImage(0, 0, clipCoverage(*base, 0));
+        }
+        const float strength = float(std::min(1.0, opacity));
+        for (int y = 0; y < canvas.height(); ++y) {
+            const QRgb* c = reinterpret_cast<const QRgb*>(coverage.constScanLine(y));
+            const QRgb* s = reinterpret_cast<const QRgb*>(changed.constScanLine(y));
+            QRgb* d = reinterpret_cast<QRgb*>(canvas.scanLine(y));
+            for (int x = 0; x < canvas.width(); ++x) {
+                const float t = qAlpha(c[x]) / 255.0f * strength;
+                if (t <= 0 || d[x] == s[x]) continue;
+                const auto mix = [t](int from, int to) { return int(std::lround(from + (to - from) * t)); };
+                d[x] = qRgba(mix(qRed(d[x]), qRed(s[x])), mix(qGreen(d[x]), qGreen(s[x])), mix(qBlue(d[x]), qBlue(s[x])),
+                             mix(qAlpha(d[x]), qAlpha(s[x])));
+            }
         }
     }
 

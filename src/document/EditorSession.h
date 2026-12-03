@@ -13,6 +13,7 @@
 
 #include <QColor>
 #include <QHash>
+#include <QJsonObject>
 #include <QObject>
 #include <QSet>
 #include <functional>
@@ -238,7 +239,19 @@ public:
         std::optional<LevelsSample> levelsSample;
         std::optional<HueSample> hueSample;
         bool hueTargeting = false;
+        // Editing an adjustment layer's settings rather than a layer's pixels: each change goes straight into the
+        // layer, as one undo step from opening to OK, and `original` is what's under it, for Levels' histogram.
+        bool layerEdit = false;
+        QJsonObject originalRecord;
     };
+    // Layer › New Adjustment Layer: above the active layer, named for its kind ("New Levels Adjustment"); Gradient Map
+    // runs from the foreground to the background color, Grain gets a pattern of its own. Returns the new layer.
+    QUuid addAdjustmentLayer(AdjustmentKind kind);
+    // The settings of an adjustment layer this port draws, or none.
+    std::optional<AdjustmentSettings> layerAdjustment(const QUuid& id) const;
+    // Layer › Edit Adjustment… or a double-click: the panel for the active adjustment layer (not Invert's, which has none).
+    bool canEditLayerAdjustment() const;
+    bool beginLayerAdjustmentEdit(const QUuid& id);
     // A visible pixel layer, alone in the panel, not its mask, and a selection that holds something.
     bool canAdjustColors() const;
     bool beginAdjustment(AdjustmentKind kind);

@@ -37,6 +37,7 @@ add_library(pe_core STATIC
     src/document/LayerDistances.cpp
     src/document/ImageExport.cpp
     src/document/Adjustments.cpp
+    src/document/AdjustmentJson.cpp
     src/document/AdjustmentActions.cpp
     src/document/Viewport.cpp
 )

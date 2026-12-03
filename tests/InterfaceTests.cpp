@@ -1036,6 +1036,39 @@ private slots:
         QCOMPARE(session().history().undoLabel(), QString("Curves"));
     }
 
+    void adjustmentLayersFromTheLayerMenu() {
+        addPixels(session(), "Photo", QRectF(40, 30, 320, 240), QColor(90, 140, 200));
+        QMenu* menu = window_->adjustmentMenu();
+        QVERIFY(menu && menu->menuAction()->isEnabled());
+        QAction* hue = nullptr;
+        for (QAction* action : menu->actions())
+            if (action->text().startsWith(QStringLiteral("Hue/Saturation"))) hue = action;
+        QVERIFY(hue);
+        hue->trigger();
+        AdjustmentPanel* panel = window_->adjustmentPanel();
+        QVERIFY(panel);
+        QVERIFY(session().adjustmentEdit()->layerEdit);
+        QVERIFY(!panel->findChild<QCheckBox*>(QStringLiteral("HueColorize"))->isChecked());
+        panel->findChild<QCheckBox*>(QStringLiteral("HueColorize"))->setChecked(true);
+        QTest::qWait(20);
+        shoot(window_.get(), "adjustment-layer-editing");
+        panel->accept();
+        QTest::qWait(10);
+        QCOMPARE(session().history().undoLabel(), QString("Edit Hue/Saturation Adjustment"));
+        QVERIFY(session().activeLayer()->hasAdjustment());
+        QVERIFY(session().layerAdjustment(session().activeLayer()->id)->hueSaturation.colorize);
+        // The canvas shows it: colorized, the blue is gone toward the warm default.
+        const QImage flat = flattenDocument(session().displayDocument());
+        const QColor shown = flat.pixelColor(200, 150);
+        QVERIFY(shown.red() >= shown.blue());
+        shoot(window_->layersPanel(), "adjustment-layer-row");
+        // Invert has nothing to set: it's added without a panel.
+        for (QAction* action : menu->actions())
+            if (action->text() == QStringLiteral("Invert")) action->trigger();
+        QVERIFY(!window_->adjustmentPanel() || !window_->adjustmentPanel()->isVisible());
+        QCOMPARE(session().history().undoLabel(), QString("New Invert Adjustment"));
+    }
+
     void exportAsPreviewsAndWrites() {
         addPixels(session(), "Red", QRectF(0, 0, 200, 300), Qt::red);
         QTemporaryDir folder;

@@ -1,4 +1,7 @@
+#include "document/AdjustmentJson.h"
 #include "document/Adjustments.h"
+#include "document/Flatten.h"
+#include "document/ProjectStore.h"
 #include "document/Document.h"
 #include "document/EditorSession.h"
 #include "document/Selection.h"
@@ -308,6 +311,114 @@ private slots:
         session.commitAdjustment();
         QCOMPARE(at(session.document()->layer(id)->image, 0, 0), QColor(255, 255, 255));
         QCOMPARE(at(session.document()->layer(id)->image, 6, 0), QColor(100, 100, 100));
+    }
+
+    void recordsRoundTripAsTheOriginalWritesThem() {
+        AdjustmentSettings settings = of(AdjustmentKind::HueSaturation);
+        settings.hueSaturation.range = ColorRange::Blues;
+        settings.hueSaturation.setCurrent(RangeAdjustment{30, -20, 10});
+        settings.hueSaturation.bands[size_t(ColorRange::Blues)].setHandle(1, 230);
+        const QJsonObject record = AdjustmentJson::encode(settings);
+        QCOMPARE(record.value("kind").toString(), QString("Hue/Saturation"));
+        // Fields every record carries for the original's reader.
+        for (const char* key : {"hue", "saturation", "lightness", "colorize", "levels", "curves"}) QVERIFY2(record.contains(key), key);
+        QVERIFY(record.value("hsvSettings").toObject().value("adjustments").isArray());
+        const auto decoded = AdjustmentJson::decode(record);
+        QVERIFY(decoded);
+        QCOMPARE(decoded->hueSaturation, settings.hueSaturation);
+        // A record from before range-aware Hue/Saturation: the plain master values.
+        const auto old = AdjustmentJson::decode(QJsonObject{{"kind", "Hue/Saturation"}, {"hue", 45}, {"saturation", 10}, {"lightness", 0},
+                                                            {"colorize", true}});
+        QVERIFY(old && old->hueSaturation.colorize);
+        QCOMPARE(old->hueSaturation.current().hue, 45.0);
+        for (AdjustmentKind kind : {AdjustmentKind::Levels, AdjustmentKind::Curves, AdjustmentKind::BlackWhite, AdjustmentKind::ColorBalance,
+                                    AdjustmentKind::Exposure, AdjustmentKind::GradientMap, AdjustmentKind::Grain, AdjustmentKind::Invert}) {
+            AdjustmentSettings value = of(kind);
+            value.levels.ranges[2].white = 180;
+            value.curves.channels[1] = {{0, 0}, {100, 140}, {255, 255}};
+            value.blackWhite.reds = 120;
+            value.colorBalance.highlights = {0, 10, -20};
+            value.exposure.gamma = 1.5;
+            value.gradientMap.shadows = QColor(10, 20, 200);
+            value.grain.seed = 4000000000u;
+            const auto back = AdjustmentJson::decode(AdjustmentJson::encode(value));
+            QVERIFY(back);
+            QCOMPARE(back->kind, kind);
+            QCOMPARE(Adjustments::apply(solid(QColor(90, 150, 210), QSize(8, 8)), *back),
+                     Adjustments::apply(solid(QColor(90, 150, 210), QSize(8, 8)), value));
+        }
+        QVERIFY(!AdjustmentJson::decode(QJsonObject{{"kind", "Gaussian Blur"}}));
+        QVERIFY(!AdjustmentJson::decode(QJsonObject{{"kind", "Exposure"}, {"exposureSettings", QJsonObject{{"exposure", 99}}}}));
+    }
+
+    void adjustmentLayersChangeWhatsUnder() {
+        EditorSession session;
+        session.newDocument(4, 2, 72, QColor(Qt::white));
+        const QUuid photo = addLayer(session, QRect(0, 0, 4, 2), QColor(10, 20, 30));
+        const QUuid id = session.addAdjustmentLayer(AdjustmentKind::Invert);
+        QVERIFY(!id.isNull());
+        QCOMPARE(session.document()->activeLayerID, id);
+        QCOMPARE(session.history().undoLabel(), QString("New Invert Adjustment"));
+        QCOMPARE(at(flattenDocument(*session.document())), QColor(245, 235, 225));
+        // Half opacity, and a mask hiding the right half.
+        session.edit("Look", [&](Document& doc) {
+            Layer* layer = doc.layer(id);
+            layer->opacity = 0.5;
+            LayerMask mask;
+            mask.pixels = QImage(4, 2, QImage::Format_Grayscale8);
+            mask.pixels.fill(255);
+            for (int y = 0; y < 2; ++y) mask.pixels.scanLine(y)[3] = 0;
+            layer->mask = mask;
+        });
+        const QImage flat = flattenDocument(*session.document());
+        QVERIFY(std::abs(at(flat, 0).red() - 128) <= 1);
+        QCOMPARE(at(flat, 3), QColor(10, 20, 30));
+        // Below the photo, it changes nothing that shows.
+        session.edit("Move", [&](Document& doc) { std::swap(doc.layers[doc.indexOf(photo)], doc.layers[doc.indexOf(id)]); });
+        QCOMPARE(at(flattenDocument(*session.document()), 0), QColor(10, 20, 30));
+        QVERIFY(!session.canAdjustColors());
+        QVERIFY(!session.canPaint());
+    }
+
+    void editingAnAdjustmentLayerIsOneStep() {
+        EditorSession session;
+        session.newDocument(4, 4, 72, QColor(Qt::white));
+        addLayer(session, QRect(0, 0, 4, 4), QColor(100, 100, 100));
+        session.setActiveLayer(session.document()->layers.last().id);
+        const QUuid id = session.addAdjustmentLayer(AdjustmentKind::Levels);
+        const int position = session.history().position();
+        QVERIFY(session.canEditLayerAdjustment());
+        QVERIFY(session.beginLayerAdjustmentEdit(id));
+        QVERIFY(session.adjustmentEdit()->layerEdit);
+        // The histogram is of what's under it.
+        QCOMPARE(session.adjustmentEdit()->histogram[1][100], 16.0);
+        AdjustmentSettings settings = session.adjustmentEdit()->settings;
+        LevelRange range;
+        range.white = 100;
+        settings.levels.setCurrent(range);
+        session.updateAdjustment(settings, true);
+        QCOMPARE(at(flattenDocument(*session.document())), QColor(255, 255, 255));
+        session.cancelAdjustment();
+        QCOMPARE(at(flattenDocument(*session.document())), QColor(100, 100, 100));
+        QCOMPARE(session.history().position(), position);
+        QVERIFY(session.beginLayerAdjustmentEdit(id));
+        session.updateAdjustment(settings, true);
+        session.commitAdjustment();
+        QCOMPARE(session.history().undoLabel(), QString("Edit Levels Adjustment"));
+        QCOMPARE(session.history().position(), position + 1);
+        QCOMPARE(session.layerAdjustment(id)->levels.ranges[0].white, 100.0);
+        session.undo();
+        QCOMPARE(session.layerAdjustment(id)->levels.ranges[0].white, 255.0);
+
+        // Saved and opened again, it's still there.
+        session.redo();
+        QTemporaryDir dir;
+        const QString path = dir.filePath("Adjusted.comp");
+        QCOMPARE(session.save(path), QString());
+        EditorSession reopened;
+        QCOMPARE(reopened.open(path), QString());
+        QCOMPARE(reopened.layerAdjustment(id)->levels.ranges[0].white, 100.0);
+        QCOMPARE(at(flattenDocument(*reopened.document())), QColor(255, 255, 255));
     }
 
     void hueSamplingAndTargeting() {

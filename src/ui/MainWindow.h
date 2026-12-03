@@ -14,6 +14,7 @@
 #include <QUuid>
 
 class QAction;
+class QMenu;
 class QPushButton;
 class QSplitter;
 class QStackedWidget;
@@ -89,9 +90,15 @@ public:
     // Image › Adjustments: opens the adjustment's panel beside the canvas (Ctrl+M Curves, Ctrl+L Levels, Ctrl+U Hue/Saturation).
     void beginAdjustment(AdjustmentKind kind);
     AdjustmentPanel* adjustmentPanel() const { return adjustmentPanel_; }
+    // Layer › New Adjustment Layer, then its panel (Invert has none); Edit Adjustment… and a thumbnail's double-click.
+    void addAdjustmentLayer(AdjustmentKind kind);
+    void editLayerAdjustment(const QUuid& id);
+    QMenu* adjustmentMenu() const { return adjustmentMenu_; }
 private:
     class ExportDialog* exportDialog_ = nullptr;
     QPointer<AdjustmentPanel> adjustmentPanel_;
+    QMenu* adjustmentMenu_ = nullptr;
+    void showAdjustmentPanel();
     void closeProject();
 
     struct Page {

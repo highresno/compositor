@@ -81,6 +81,7 @@ LayersPanel::LayersPanel(EditorSession* session, QWidget* parent) : QWidget(pare
 
     model_ = new LayerListModel(session_, this);
     list_ = new LayerListView(session_, model_, this);
+    connect(list_, &LayerListView::editAdjustmentRequested, this, &LayersPanel::editAdjustmentRequested);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -352,7 +353,8 @@ QWidget* LayersPanel::buildFooter() {
     // One click adds a mask, as Photoshop's button does: all white, or with Alt all black.
     connect(mask_, &QToolButton::clicked, this,
             [this] { session_->addLayerMask(!(QGuiApplication::queryKeyboardModifiers() & Qt::AltModifier)); });
-    connect(adjustment_, &QToolButton::clicked, this, [this] { emit unavailable(tr("Adjustment layers")); });
+    connect(adjustment_, &QToolButton::clicked, this,
+            [this] { emit adjustmentMenuRequested(adjustment_->mapToGlobal(QPoint(0, adjustment_->height()))); });
     connect(filterLayer_, &QToolButton::clicked, this, [this] { emit unavailable(tr("Filter layers")); });
     connect(effects_, &QToolButton::clicked, this, [this] { emit unavailable(tr("Layer effects")); });
     for (QToolButton* button : {newLayer_, newFolder_, mask_, adjustment_, filterLayer_, effects_}) row->addWidget(button);

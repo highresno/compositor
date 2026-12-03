@@ -1,4 +1,5 @@
 #include "document/EditorSession.h"
+#include "document/AdjustmentJson.h"
 #include "document/Flatten.h"
 
 #include <QRandomGenerator>
@@ -46,6 +47,14 @@ bool EditorSession::beginAdjustment(AdjustmentKind kind) {
 void EditorSession::renderAdjustmentPreview() {
     if (!adjustment_) return;
     AdjustmentEdit& edit = *adjustment_;
+    if (edit.layerEdit) {
+        const QUuid id = edit.layerID;
+        const QJsonObject record = AdjustmentJson::encode(edit.settings, edit.originalRecord);
+        this->edit(QStringLiteral("Adjustment"), [&](Document& doc) {
+            if (Layer* layer = doc.layer(id)) layer->extra.insert(QStringLiteral("adjustment"), record);
+        });
+        return;
+    }
     if (!edit.preview || edit.settings.isIdentity() || !edit.settings.isValid()) {
         edit.shown = QImage();
     } else {
@@ -71,6 +80,18 @@ void EditorSession::updateAdjustment(const AdjustmentSettings& settings, bool pr
 
 void EditorSession::cancelAdjustment() {
     if (!adjustment_) return;
+    if (adjustment_->layerEdit) {
+        const QUuid id = adjustment_->layerID;
+        const QJsonObject record = adjustment_->originalRecord;
+        adjustment_.reset();
+        hueTarget_.reset();
+        edit(QStringLiteral("Adjustment"), [&](Document& doc) {
+            if (Layer* layer = doc.layer(id)) layer->extra.insert(QStringLiteral("adjustment"), record);
+        });
+        endEdit();
+        emit adjustmentChanged();
+        return;
+    }
     adjustment_.reset();
     hueTarget_.reset();
     emit canvasPreviewChanged();
@@ -79,6 +100,13 @@ void EditorSession::cancelAdjustment() {
 
 void EditorSession::commitAdjustment() {
     if (!adjustment_) return;
+    if (adjustment_->layerEdit) {
+        adjustment_.reset();
+        hueTarget_.reset();
+        endEdit();
+        emit adjustmentChanged();
+        return;
+    }
     AdjustmentEdit job = std::move(*adjustment_);
     adjustment_.reset();
     hueTarget_.reset();
@@ -131,6 +159,71 @@ void EditorSession::setAdjustmentSampler(std::optional<LevelsSample> levels, std
 
 bool EditorSession::adjustmentSamplerArmed() const {
     return adjustment_ && (adjustment_->levelsSample || adjustment_->hueSample || adjustment_->hueTargeting);
+}
+
+QUuid EditorSession::addAdjustmentLayer(AdjustmentKind kind) {
+    if (!document_ || document_->layers.size() >= DocumentLimits::maxLayers || adjustment_) return {};
+    commitTransform();
+    finishOpacityEdit();
+    AdjustmentSettings settings;
+    settings.kind = kind;
+    if (kind == AdjustmentKind::GradientMap) {
+        settings.gradientMap.shadows = paletteColor(false).toRgb();
+        settings.gradientMap.highlights = paletteColor(true).toRgb();
+    }
+    if (kind == AdjustmentKind::Grain) settings.grain.seed = QRandomGenerator::global()->generate();
+    Layer layer;
+    layer.id = QUuid::createUuid();
+    layer.name = AdjustmentJson::kindName(kind);
+    layer.transform.size = QSizeF(document_->width, document_->height);
+    layer.extra.insert(QStringLiteral("adjustment"), AdjustmentJson::encode(settings));
+    if (const Layer* active = activeLayer()) layer.parentID = active->isGroup ? active->id : active->parentID;
+    if (!layer.parentID.isNull()) collapsed_.remove(layer.parentID);
+    const int index = document_->indexOf(document_->activeLayerID);
+    edit(QStringLiteral("New %1 Adjustment").arg(AdjustmentJson::kindName(kind)), [&](Document& doc) {
+        doc.layers.insert(index >= 0 ? index + 1 : int(doc.layers.size()), layer);
+        doc.activeLayerID = layer.id;
+    });
+    return layer.id;
+}
+
+std::optional<AdjustmentSettings> EditorSession::layerAdjustment(const QUuid& id) const {
+    const Layer* layer = document_ ? document_->layer(id) : nullptr;
+    if (!layer || !layer->hasAdjustment()) return std::nullopt;
+    return AdjustmentJson::decode(layer->extra.value(QStringLiteral("adjustment")).toObject());
+}
+
+bool EditorSession::canEditLayerAdjustment() const {
+    const Layer* layer = activeLayer();
+    if (adjustment_ || !layer || editDepth_ > 0) return false;
+    const auto settings = layerAdjustment(layer->id);
+    return settings && settings->kind != AdjustmentKind::Invert;
+}
+
+bool EditorSession::beginLayerAdjustmentEdit(const QUuid& id) {
+    if (adjustment_ || !document_ || editDepth_ > 0) return false;
+    const auto settings = layerAdjustment(id);
+    if (!settings || settings->kind == AdjustmentKind::Invert) return false;
+    commitTransform();
+    finishOpacityEdit();
+    // What's under it: it and everything above hidden.
+    Document under = *document_;
+    const int index = under.indexOf(id);
+    for (int i = index; i < under.layers.size(); ++i)
+        if (!under.layers[i].isGroup) under.layers[i].visible = false;
+    AdjustmentEdit edit;
+    edit.layerID = id;
+    edit.layerEdit = true;
+    edit.originalRecord = document_->layer(id)->extra.value(QStringLiteral("adjustment")).toObject();
+    edit.settings = *settings;
+    if (settings->kind == AdjustmentKind::Levels || settings->kind == AdjustmentKind::HueSaturation) {
+        edit.original = flattenDocument(under);
+        if (settings->kind == AdjustmentKind::Levels) edit.histogram = Adjustments::histogram(edit.original);
+    }
+    adjustment_ = std::move(edit);
+    beginEdit(QStringLiteral("Edit %1 Adjustment").arg(AdjustmentJson::kindName(settings->kind)));
+    emit adjustmentChanged();
+    return true;
 }
 
 namespace {

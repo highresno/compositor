@@ -655,9 +655,12 @@ void AdjustmentPanel::addFooter() {
         if (!syncing_ && session_->adjustmentEdit()) session_->updateAdjustment(settings(), on);
     });
     const auto* edit = session_->adjustmentEdit();
+    // Not for an adjustment layer: its eye in the layers panel shows the picture without it.
+    if (edit && edit->layerEdit) preview_->hide();
     if (kind_ == AdjustmentKind::Levels) {
-        body_->addWidget(caption(this, edit && edit->clip ? tr("Original pixels · selection and alpha-weighted histogram")
-                                                          : tr("Original pixels · alpha-weighted histogram")));
+        body_->addWidget(caption(this, edit && edit->layerEdit ? tr("Underlying pixels · alpha-weighted histogram")
+                                       : edit && edit->clip    ? tr("Original pixels · selection and alpha-weighted histogram")
+                                                               : tr("Original pixels · alpha-weighted histogram")));
     } else if (edit && edit->clip) {
         selectionNote_ = caption(this, tr("Limited to the selection"));
         body_->addWidget(selectionNote_);

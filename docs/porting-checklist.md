@@ -28,7 +28,8 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [ ] Layers and folders, with opacity and Photoshop's full set of blend modes in its order — a folder's opacity dims everything inside it
 - [ ] Layer masks: paint, fill, invert, blur and feather them anywhere on the canvas, past the layer's own pixels; link or unlink them to transform a mask on its own
 - [ ] Clipping masks and folder masks
-- [ ] Adjustment layers: Hue/Saturation, Levels, Curves, Exposure, Gradient Map, Grain, Black & White, Color Balance, Invert, and filter layers: Gaussian Blur, Motion Blur, Progressive Blur, Sharpen, Reduce Noise, Noise, Vignette, Bloom / Glow, RGB Split, Lens Effects and Tonal Contrast
+- [x] Adjustment layers: Hue/Saturation, Levels, Curves, Exposure, Gradient Map, Grain, Black & White, Color Balance, Invert (Layer › New Adjustment Layer, the panel footer button, Edit Adjustment… and double-click; mask, opacity, blend mode, folders; saved as the original writes them)
+- [ ] Filter layers: Gaussian Blur, Motion Blur, Progressive Blur, Sharpen, Reduce Noise, Noise, Vignette, Bloom / Glow, RGB Split, Lens Effects and Tonal Contrast
 - [ ] Layer effects: Stroke, Drop Shadow, Color Overlay, Inner Shadow, Outer Glow and Inner Glow, rendered on the GPU and editable at any time
 - [ ] Merge Down, Merge Layers and Merge Group (Ctrl+E)
 - [ ] Duplicate, rename inline, reorder and nest by drag and drop; Alt-drag to duplicate; a right-click menu in the Layers panel
