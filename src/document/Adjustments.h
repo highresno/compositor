@@ -18,13 +18,16 @@
 namespace pe {
 
 // The order of the Image menu and New Adjustment Layer (LayerAdjustment.swift, imageAdjustments), then the Filter
-// menu's filters that can also be adjustment layers (filters), in that menu's order.
+// menu's filters that can also be adjustment layers (filters), then the Filter menu's others, each in its menu's order.
 enum class AdjustmentKind {
     Curves, Levels, HueSaturation, BlackWhite, ColorBalance, Exposure, GradientMap, Grain, Invert,
-    GaussianBlur, MotionBlur, Sharpen, AddNoise, Vignette, BloomGlow, TonalContrast
+    GaussianBlur, MotionBlur, Sharpen, ReduceNoise, AddNoise, Vignette, BloomGlow, TonalContrast,
+    Dither, Scanlines, LensCorrection
 };
 constexpr AdjustmentKind lastImageAdjustment = AdjustmentKind::Invert;
-constexpr AdjustmentKind lastAdjustmentKind = AdjustmentKind::TonalContrast;
+constexpr AdjustmentKind lastLayerKind = AdjustmentKind::TonalContrast; // The last that can be an adjustment layer.
+constexpr AdjustmentKind lastAdjustmentKind = AdjustmentKind::LensCorrection;
+inline bool isLayerable(AdjustmentKind kind) { return int(kind) <= int(lastLayerKind); }
 QString adjustmentName(AdjustmentKind kind); // "Curves", "Hue/Saturation", "Black & White" …
 // The filter a kind runs, for the Filter menu's kinds.
 std::optional<Filters::Kind> filterKind(AdjustmentKind kind);

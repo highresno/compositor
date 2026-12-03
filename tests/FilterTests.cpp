@@ -183,6 +183,90 @@ private slots:
         QVERIFY(at(Filters::run(Filters::Kind::TonalContrast, detail, settings), 15, 15).red() > 150);
     }
 
+    void ditherMakesTwoTonesInChunkyPixels() {
+        // A gray ramp.
+        QImage ramp(64, 16, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 64; ++x) ramp.setPixelColor(x, y, QColor::fromHsv(0, 0, x * 4));
+        FilterSettings settings;
+        settings.dither.pixelSize = 1;
+        for (DitherStyle style : {DitherStyle::Atkinson, DitherStyle::FloydSteinberg, DitherStyle::Bayer4, DitherStyle::Dots, DitherStyle::Patterns,
+                                  DitherStyle::Ascii}) {
+            settings.dither.style = style;
+            const QImage result = Filters::run(Filters::Kind::Dither, ramp, settings);
+            QCOMPARE(result.size(), ramp.size());
+            QSet<QRgb> tones;
+            int light = 0;
+            for (int y = 0; y < 16; ++y)
+                for (int x = 0; x < 64; ++x) {
+                    tones.insert(result.pixel(x, y));
+                    light += x >= 48 && qRed(result.pixel(x, y)) > 128;
+                }
+            QVERIFY2(tones.size() <= 2 || style == DitherStyle::Ascii, qPrintable(ditherStyleName(style)));
+            // The light end comes out mostly light (or, marking light on dark, mostly marked).
+            QVERIFY2(light > 16 * 16 / 4, qPrintable(ditherStyleName(style) + QString::number(light)));
+        }
+        // Chunky pixels: each 4 × 4 block one tone; two colors of one's choosing.
+        settings.dither.style = DitherStyle::Bayer8;
+        settings.dither.pixelSize = 4;
+        settings.dither.colors = DitherColors::TwoColors;
+        settings.dither.dark = QColor(20, 0, 60);
+        settings.dither.light = QColor(250, 240, 200);
+        const QImage chunky = Filters::run(Filters::Kind::Dither, ramp, settings);
+        for (int y = 0; y < 16; y += 4)
+            for (int x = 0; x < 64; x += 4) QCOMPARE(chunky.pixel(x + 3, y + 3), chunky.pixel(x, y));
+        QVERIFY(chunky.pixelColor(0, 0) == QColor(20, 0, 60) || chunky.pixelColor(0, 0) == QColor(250, 240, 200));
+    }
+
+    void scanlinesLensAndReduceNoise() {
+        const QImage gray = solid(QColor(200, 200, 200), QSize(40, 40));
+        FilterSettings settings;
+        settings.scanlines.lineSpacing = 8;
+        settings.scanlines.thickness = 50;
+        const QImage lines = Filters::run(Filters::Kind::Scanlines, gray, settings);
+        int dark = 0, bright = 0;
+        for (int y = 0; y < 40; ++y) (lines.pixelColor(20, y).red() < 60 ? dark : bright) += 1;
+        QVERIFY(dark > 5 && bright > 5);
+        settings.scanlines.glow = 60;
+        QVERIFY(Filters::run(Filters::Kind::Scanlines, gray, settings) != lines);
+
+        // Remove Distortion: none copies; pincushion correction leaves the corners clear.
+        QVERIFY(Filters::isIdentity(Filters::Kind::LensCorrection, settings));
+        settings.distortion = -100;
+        const QImage corrected = Filters::run(Filters::Kind::LensCorrection, gray, settings);
+        QCOMPARE(corrected.pixelColor(0, 0).alpha(), 0);
+        QCOMPARE(corrected.pixelColor(20, 20), QColor(200, 200, 200));
+
+        // Reduce Noise smooths a noisy gray.
+        settings.amount = 30;
+        settings.noiseSeed = 3;
+        settings.monochromatic = true;
+        const QImage noisy = Filters::run(Filters::Kind::AddNoise, solid(QColor(128, 128, 128), QSize(48, 48)), settings);
+        settings.reduceNoiseLuminance = 100;
+        const QImage smooth = Filters::run(Filters::Kind::ReduceNoise, noisy, settings);
+        const auto spread = [](const QImage& image) {
+            double sum = 0, squares = 0;
+            for (int y = 8; y < 40; ++y)
+                for (int x = 8; x < 40; ++x) {
+                    const double v = image.pixelColor(x, y).red();
+                    sum += v;
+                    squares += v * v;
+                }
+            const double n = 32 * 32, mean = sum / n;
+            return squares / n - mean * mean;
+        };
+        QVERIFY2(spread(smooth) < spread(noisy) * 0.6, qPrintable(QString("%1 %2").arg(spread(smooth)).arg(spread(noisy))));
+        // Reduce Noise is also a layer; Dither isn't.
+        AdjustmentSettings layer;
+        layer.kind = AdjustmentKind::ReduceNoise;
+        layer.filter.reduceNoiseDetail = 80;
+        const auto back = AdjustmentJson::decode(AdjustmentJson::encode(layer));
+        QVERIFY(back && back->kind == AdjustmentKind::ReduceNoise);
+        QCOMPARE(back->filter.reduceNoiseDetail, 80.0);
+        QVERIFY(!AdjustmentJson::decode(QJsonObject{{"kind", "Dither"}}));
+        QVERIFY(!isLayerable(AdjustmentKind::Dither));
+    }
+
     void sixteenBitStaysSixteenBit() {
         const QImage deep = solid(QColor(100, 150, 200), QSize(10, 10), QImage::Format_RGBA64_Premultiplied);
         FilterSettings settings;

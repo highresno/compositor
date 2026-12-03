@@ -835,7 +835,7 @@ void MainWindow::buildMenus() {
     layer->addSeparator();
     // The Image menu's adjustments, then the Filter menu's filters, each in its menu's order.
     adjustmentMenu_ = layer->addMenu(tr("New &Adjustment Layer"));
-    for (int i = 0; i <= int(lastAdjustmentKind); ++i) {
+    for (int i = 0; i <= int(lastLayerKind); ++i) {
         const AdjustmentKind kind = AdjustmentKind(i);
         if (kind == AdjustmentKind::GaussianBlur) adjustmentMenu_->addSeparator();
         QAction* action = adjustmentMenu_->addAction(adjustmentName(kind) + (kind == AdjustmentKind::Invert ? QString() : QStringLiteral("…")));
@@ -933,8 +933,10 @@ void MainWindow::buildMenus() {
                                    return kind ? tr("&Last Filter: %1").arg(adjustmentName(*kind)) : tr("&Last Filter");
                                }});
         filter->addSeparator();
+        // Those that can also be adjustment layers, in that menu's order, then the rest.
         for (int i = int(lastImageAdjustment) + 1; i <= int(lastAdjustmentKind); ++i) {
             const AdjustmentKind kind = AdjustmentKind(i);
+            if (i == int(lastLayerKind) + 1) filter->addSeparator();
             QAction* action = add(filter, adjustmentName(kind) + QStringLiteral("…"), {}, [this, kind] { beginAdjustment(kind); }, false);
             action->setObjectName(QStringLiteral("filter.") + adjustmentName(kind));
             layerActions_.append({action, [this, kind] { return session_->canFilter(kind); }});

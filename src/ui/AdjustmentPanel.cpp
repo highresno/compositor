@@ -10,6 +10,7 @@
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDoubleValidator>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -726,9 +727,224 @@ void AdjustmentPanel::buildFilter() {
                   [](AdjustmentSettings& s) -> double& { return s.filter.tonalHighlights; });
         addSlider(body_, tr("Radius"), 1, 100, 0, tr("px"), true, [](AdjustmentSettings& s) -> double& { return s.filter.tonalRadius; });
         break;
+    case AdjustmentKind::ReduceNoise:
+        addSlider(body_, tr("Strength"), 0, 100, 0, QStringLiteral("%"), false,
+                  [](AdjustmentSettings& s) -> double& { return s.filter.reduceNoiseLuminance; })
+            ->setToolTip(tr("How much grain is smoothed from the picture's brightness"));
+        addSlider(body_, tr("Preserve Details"), 0, 100, 0, QStringLiteral("%"), false,
+                  [](AdjustmentSettings& s) -> double& { return s.filter.reduceNoiseDetail; })
+            ->setToolTip(tr("How much fine texture and edges are kept while the grain is smoothed"));
+        addSlider(body_, tr("Color Noise"), 0, 100, 0, QStringLiteral("%"), false,
+                  [](AdjustmentSettings& s) -> double& { return s.filter.reduceNoiseColor; })
+            ->setToolTip(tr("How much colored speckle is smoothed into the colors around it"));
+        break;
+    case AdjustmentKind::LensCorrection:
+        addSlider(body_, tr("Remove Distortion"), -100, 100, 0, {}, false, [](AdjustmentSettings& s) -> double& { return s.filter.distortion; });
+        body_->addWidget(caption(this, tr("Positive straightens lines that bow outward (barrel); negative, lines that bow inward (pincushion).")));
+        break;
+    case AdjustmentKind::Dither: buildDither(); break;
+    case AdjustmentKind::Scanlines: buildScanlines(); break;
     default:
         break;
     }
+}
+
+// A menu row: its title, then the choices.
+QComboBox* AdjustmentPanel::addChoice(const QString& title, const QStringList& choices, const QList<int>& separatorsBefore) {
+    auto* row = new QHBoxLayout;
+    row->setSpacing(10);
+    auto* label = new QLabel(title, this);
+    row->addWidget(label);
+    auto* combo = new QComboBox(this);
+    combo->setAccessibleName(title);
+    for (int i = 0; i < choices.size(); ++i) {
+        if (separatorsBefore.contains(i)) combo->insertSeparator(combo->count());
+        combo->addItem(choices[i], i);
+    }
+    combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    row->addWidget(combo);
+    row->addStretch(1);
+    body_->addLayout(row);
+    // Hidden with its row.
+    combo->setProperty("rowLabel", QVariant::fromValue(static_cast<QObject*>(label)));
+    return combo;
+}
+
+// The Dark and Light swatches of Two Colors, shared by Dither and Scanlines.
+QWidget* AdjustmentPanel::addColorPair() {
+    auto* holder = new QWidget(this);
+    auto* row = new QHBoxLayout(holder);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+    const bool dither = kind_ == AdjustmentKind::Dither;
+    QList<QToolButton*> swatches;
+    for (int end = 0; end < 2; ++end) {
+        const QString title = end == 0 ? tr("Dark") : tr("Light");
+        row->addWidget(new QLabel(title, holder));
+        auto* swatch = new QToolButton(holder);
+        swatch->setObjectName(QStringLiteral("AdjustmentSwatch"));
+        swatch->setAccessibleName(tr("%1 color").arg(title));
+        swatch->setToolTip(end == 0 ? (dither ? tr("Choose the dark color") : tr("Choose the screen's color"))
+                                    : (dither ? tr("Choose the light color") : tr("Choose the lines' color")));
+        swatch->setFixedSize(token("size.adjust.swatch"), token("size.adjust.swatch"));
+        row->addWidget(swatch);
+        if (end == 0) row->addSpacing(10);
+        swatches.append(swatch);
+        connect(swatch, &QToolButton::clicked, this, [this, end, title, dither] {
+            const AdjustmentSettings now = settings();
+            const QColor current = dither ? (end == 0 ? now.filter.dither.dark : now.filter.dither.light)
+                                          : (end == 0 ? now.filter.scanlines.dark : now.filter.scanlines.light);
+            const QColor picked = QColorDialog::getColor(current, this, tr("%1 Color").arg(title));
+            if (!picked.isValid()) return;
+            update([&](AdjustmentSettings& s) {
+                if (dither) (end == 0 ? s.filter.dither.dark : s.filter.dither.light) = picked.toRgb();
+                else (end == 0 ? s.filter.scanlines.dark : s.filter.scanlines.light) = picked.toRgb();
+            });
+        });
+    }
+    row->addStretch(1);
+    body_->addWidget(holder);
+    syncs_.append([swatches, dither](const AdjustmentSettings& s) {
+        setSwatch(swatches[0], dither ? s.filter.dither.dark : s.filter.scanlines.dark);
+        setSwatch(swatches[1], dither ? s.filter.dither.light : s.filter.scanlines.light);
+    });
+    return holder;
+}
+
+// MARK: - Dither (FilterSheet.swift ditherControls)
+
+void AdjustmentPanel::buildDither() {
+    QStringList styles;
+    for (int i = 0; i <= int(DitherStyle::Ascii); ++i) styles << ditherStyleName(DitherStyle(i));
+    QComboBox* style = addChoice(tr("Style"), styles, {2, 5, 8});
+    style->setObjectName(QStringLiteral("DitherStyle"));
+    connect(style, &QComboBox::activated, this, [this, style](int) {
+        const int value = style->currentData().toInt();
+        update([value](AdjustmentSettings& s) { s.filter.dither.style = DitherStyle(value); });
+    });
+    AdjustmentSlider* pixelSize = addSlider(body_, tr("Pixel Size"), DitherSettings::pixelSizeMin, DitherSettings::pixelSizeMax, 0, tr("px"), false,
+                                            [](AdjustmentSettings& s) -> double& { return s.filter.dither.pixelSize; });
+    pixelSize->setToolTip(tr("Make each dithered pixel this many pixels across, for a chunky old-screen look"));
+    AdjustmentSlider* textSize = addSlider(body_, tr("Text Size"), DitherSettings::textSizeMin, DitherSettings::textSizeMax, 0, tr("px"), false,
+                                           [](AdjustmentSettings& s) -> double& { return s.filter.dither.textSize; });
+    textSize->setToolTip(tr("The height of each line of characters"));
+    AdjustmentSlider* cellSize = addSlider(body_, tr("Cell Size"), DitherSettings::cellSizeMin, DitherSettings::cellSizeMax, 0, tr("px"), false,
+                                           [](AdjustmentSettings& s) -> double& { return s.filter.dither.cellSize; });
+    AdjustmentSlider* angle = addSlider(body_, tr("Angle"), -90, 90, 0, QStringLiteral("°"), false,
+                                        [](AdjustmentSettings& s) -> double& { return s.filter.dither.angle; });
+    auto* charactersRow = new QWidget(this);
+    auto* charactersLayout = new QHBoxLayout(charactersRow);
+    charactersLayout->setContentsMargins(0, 0, 0, 0);
+    charactersLayout->setSpacing(10);
+    charactersLayout->addWidget(new QLabel(tr("Characters"), charactersRow));
+    auto* characters = new QLineEdit(charactersRow);
+    characters->setObjectName(QStringLiteral("DitherCharacters"));
+    characters->setAccessibleName(tr("Characters"));
+    characters->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    charactersRow->setToolTip(tr("The characters to draw with, in any order: each spot gets the one whose ink best matches its tone"));
+    charactersLayout->addWidget(characters, 1);
+    body_->addWidget(charactersRow);
+    connect(characters, &QLineEdit::textEdited, this,
+            [this](const QString& text) { update([&](AdjustmentSettings& s) { s.filter.dither.characters = text; }); });
+    AdjustmentSlider* tones = addSlider(body_, tr("Tones"), DitherSettings::levelsMin, DitherSettings::levelsMax, 0, {}, false,
+                                        [](AdjustmentSettings& s) -> double& { return s.filter.dither.levels; });
+    tones->setToolTip(tr("Tones per channel: 2 is pure black and white"));
+    AdjustmentSlider* diffusion = addSlider(body_, tr("Diffusion"), 0, 100, 0, QStringLiteral("%"), false,
+                                            [](AdjustmentSettings& s) -> double& { return s.filter.dither.diffusion; });
+    diffusion->setToolTip(tr("How much of each pixel's error spreads to its neighbors. Less gives flatter areas"));
+    addSlider(body_, tr("Density"), -100, 100, 0, {}, false, [](AdjustmentSettings& s) -> double& { return s.filter.dither.density; })
+        ->setToolTip(tr("More ink (darker) or less before dithering"));
+    addSlider(body_, tr("Contrast"), -100, 100, 0, {}, false, [](AdjustmentSettings& s) -> double& { return s.filter.dither.contrast; });
+    QStringList colorChoices;
+    for (int i = 0; i <= int(DitherColors::Original); ++i) colorChoices << ditherColorsName(DitherColors(i));
+    QComboBox* colors = addChoice(tr("Colors"), colorChoices);
+    colors->setObjectName(QStringLiteral("DitherColors"));
+    connect(colors, &QComboBox::activated, this,
+            [this](int index) { update([index](AdjustmentSettings& s) { s.filter.dither.colors = DitherColors(index); }); });
+    QWidget* pair = addColorPair();
+    QComboBox* shape = addChoice(tr("Pixel Shape"), {tr("Square"), tr("Dot")});
+    shape->setObjectName(QStringLiteral("DitherPixelShape"));
+    shape->setToolTip(tr("Draw each chunky pixel as a solid square, or as a round dot like a dot-matrix screen"));
+    connect(shape, &QComboBox::activated, this,
+            [this](int index) { update([index](AdjustmentSettings& s) { s.filter.dither.pixelShape = DitherPixelShape(index); }); });
+    auto* lightOnDark = new QCheckBox(tr("Light on Dark"), this);
+    lightOnDark->setObjectName(QStringLiteral("DitherLightOnDark"));
+    lightOnDark->setToolTip(tr("Draw the marks for the light tones on the dark color, like a glowing screen"));
+    body_->addWidget(lightOnDark);
+    connect(lightOnDark, &QCheckBox::toggled, this,
+            [this](bool on) { update([on](AdjustmentSettings& s) { s.filter.dither.lightOnDark = on; }); });
+    const auto showRow = [](QComboBox* combo, bool shown) {
+        combo->setVisible(shown);
+        if (auto* label = qobject_cast<QWidget*>(combo->property("rowLabel").value<QObject*>())) label->setVisible(shown);
+    };
+    syncs_.append([=, this](const AdjustmentSettings& all) {
+        const DitherSettings& d = all.filter.dither;
+        style->setCurrentIndex(style->findData(int(d.style)));
+        pixelSize->setVisible(d.usesPixelSize());
+        textSize->setVisible(d.style == DitherStyle::Ascii);
+        cellSize->setVisible(d.isHalftone());
+        angle->setVisible(d.isHalftone());
+        charactersRow->setVisible(d.style == DitherStyle::Ascii);
+        if (characters->text() != d.characters) characters->setText(d.characters);
+        tones->setVisible(d.hasTones());
+        diffusion->setVisible(d.diffuses());
+        colors->setCurrentIndex(int(d.colors));
+        pair->setVisible(d.colors == DitherColors::TwoColors);
+        showRow(shape, d.pixelSize > 1 && d.usesPixelSize());
+        shape->setCurrentIndex(int(d.pixelShape));
+        lightOnDark->setVisible(d.drawsMarks());
+        lightOnDark->setChecked(d.lightOnDark);
+        adjustSize();
+    });
+}
+
+// MARK: - Scanlines (FilterSheet.swift scanlinesControls)
+
+void AdjustmentPanel::buildScanlines() {
+    const struct {
+        const char* title;
+        double ScanlinesSettings::*member;
+        double minimum, maximum;
+        const char* unit;
+        const char* tip;
+    } controls[] = {
+        {QT_TR_NOOP("Line Spacing"), &ScanlinesSettings::lineSpacing, 2, 32, "px", QT_TR_NOOP("How far apart the screen's lines are")},
+        {QT_TR_NOOP("Thickness"), &ScanlinesSettings::thickness, 5, 100, "%", QT_TR_NOOP("How much of the gap a bright line fills; dimmer parts draw it thinner")},
+        {QT_TR_NOOP("Glow"), &ScanlinesSettings::glow, 0, 100, "%", QT_TR_NOOP("Light blooming around the lines, like a CRT's phosphors")},
+        {QT_TR_NOOP("Dots"), &ScanlinesSettings::dots, 0, 100, "%",
+         QT_TR_NOOP("Break the lines into beads where the picture is darker than this, blending into solid lines where it's brighter")},
+        {QT_TR_NOOP("Displace"), &ScanlinesSettings::displace, -100, 100, "px",
+         QT_TR_NOOP("Lift the lines where the picture is bright, or lower them when negative, so they swell into its shapes")},
+        {QT_TR_NOOP("Smoothness"), &ScanlinesSettings::smoothness, 0, 100, "%",
+         QT_TR_NOOP("How far the brightness is smoothed before it displaces the lines, from sharp ridges to rounded hills")},
+        {QT_TR_NOOP("Threshold"), &ScanlinesSettings::threshold, 0, 100, "%", QT_TR_NOOP("Draw no line where the picture is darker than this, leaving the screen dark")},
+        {QT_TR_NOOP("Wobble"), &ScanlinesSettings::wobble, 0, 64, "px", QT_TR_NOOP("Make the lines waver sideways down the screen, like a CRT losing sync")},
+        {QT_TR_NOOP("Color Split"), &ScanlinesSettings::split, 0, 16, "px", QT_TR_NOOP("Move the red and blue apart, for colored fringes on the lines")},
+        {QT_TR_NOOP("Density"), &ScanlinesSettings::density, -100, 100, "", QT_TR_NOOP("Darker or lighter before the lines are drawn")},
+        {QT_TR_NOOP("Contrast"), &ScanlinesSettings::contrast, -100, 100, "", nullptr},
+        {QT_TR_NOOP("Black Level"), &ScanlinesSettings::blackLevel, 0, 100, "%",
+         QT_TR_NOOP("How bright the lines are where the picture is black, so they show even over black")},
+    };
+    for (const auto& control : controls) {
+        const auto member = control.member;
+        const QString unit = QString::fromUtf8(control.unit);
+        AdjustmentSlider* slider = addSlider(body_, tr(control.title), control.minimum, control.maximum, 0,
+                                             unit == QStringLiteral("px") ? tr("px") : unit, false,
+                                             [member](AdjustmentSettings& s) -> double& { return s.filter.scanlines.*member; });
+        if (control.tip) slider->setToolTip(tr(control.tip));
+    }
+    QStringList colorChoices;
+    for (int i = 0; i <= int(DitherColors::Original); ++i) colorChoices << ditherColorsName(DitherColors(i));
+    QComboBox* colors = addChoice(tr("Colors"), colorChoices);
+    colors->setObjectName(QStringLiteral("ScanlinesColors"));
+    connect(colors, &QComboBox::activated, this,
+            [this](int index) { update([index](AdjustmentSettings& s) { s.filter.scanlines.colors = DitherColors(index); }); });
+    QWidget* pair = addColorPair();
+    syncs_.append([this, colors, pair](const AdjustmentSettings& s) {
+        colors->setCurrentIndex(int(s.filter.scanlines.colors));
+        pair->setVisible(s.filter.scanlines.colors == DitherColors::TwoColors);
+        adjustSize();
+    });
 }
 
 // MARK: - Preview, the selection note, Cancel and OK

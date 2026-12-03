@@ -217,6 +217,10 @@ QString adjustmentName(AdjustmentKind kind) {
     case AdjustmentKind::Vignette: return QObject::tr("Vignette");
     case AdjustmentKind::BloomGlow: return QObject::tr("Bloom / Glow");
     case AdjustmentKind::TonalContrast: return QObject::tr("Tonal Contrast");
+    case AdjustmentKind::ReduceNoise: return QObject::tr("Reduce Noise");
+    case AdjustmentKind::Dither: return QObject::tr("Dither");
+    case AdjustmentKind::Scanlines: return QObject::tr("Scanlines");
+    case AdjustmentKind::LensCorrection: return QObject::tr("Lens Correction");
     }
     return {};
 }
@@ -230,6 +234,10 @@ std::optional<Filters::Kind> filterKind(AdjustmentKind kind) {
     case AdjustmentKind::Vignette: return Filters::Kind::Vignette;
     case AdjustmentKind::BloomGlow: return Filters::Kind::BloomGlow;
     case AdjustmentKind::TonalContrast: return Filters::Kind::TonalContrast;
+    case AdjustmentKind::ReduceNoise: return Filters::Kind::ReduceNoise;
+    case AdjustmentKind::Dither: return Filters::Kind::Dither;
+    case AdjustmentKind::Scanlines: return Filters::Kind::Scanlines;
+    case AdjustmentKind::LensCorrection: return Filters::Kind::LensCorrection;
     default: return std::nullopt;
     }
 }

@@ -10,6 +10,20 @@ set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg Test)
 
+# The original's pixel routines (Rendering/*.c), brought over as C++: no Qt, nothing but the pixels they're handed.
+add_library(pe_pixels STATIC
+    src/pixels/AdjustPixels.cpp
+    src/pixels/DitherPixels.cpp
+    src/pixels/HealPixels.cpp
+    src/pixels/LensPixels.cpp
+    src/pixels/NoisePixels.cpp
+    src/pixels/PatchPixels.cpp
+)
+target_include_directories(pe_pixels PUBLIC src)
+if(MSVC)
+    target_compile_definitions(pe_pixels PRIVATE _USE_MATH_DEFINES)
+endif()
+
 # The document model and file format: no interface code, so it can be tested on its own.
 add_library(pe_core STATIC
     src/document/BlendMode.cpp
@@ -44,7 +58,8 @@ add_library(pe_core STATIC
 )
 target_include_directories(pe_core PUBLIC src)
 find_package(Threads REQUIRED)
-target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui Threads::Threads)
+target_link_libraries(pe_pixels PUBLIC Threads::Threads)
+target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui Threads::Threads pe_pixels)
 
 # Generic internal name: nothing in the code depends on the product name.
 set(APP_TARGET PhotoEditor)

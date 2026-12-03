@@ -98,12 +98,16 @@ QString kindName(AdjustmentKind kind) {
     case AdjustmentKind::Vignette: return QStringLiteral("Vignette");
     case AdjustmentKind::BloomGlow: return QStringLiteral("Bloom / Glow");
     case AdjustmentKind::TonalContrast: return QStringLiteral("Tonal Contrast");
+    case AdjustmentKind::ReduceNoise: return QStringLiteral("Reduce Noise");
+    case AdjustmentKind::Dither: return QStringLiteral("Dither");
+    case AdjustmentKind::Scanlines: return QStringLiteral("Scanlines");
+    case AdjustmentKind::LensCorrection: return QStringLiteral("Lens Correction");
     }
     return {};
 }
 
 std::optional<AdjustmentKind> kindNamed(const QString& name) {
-    for (int i = 0; i <= int(lastAdjustmentKind); ++i)
+    for (int i = 0; i <= int(lastLayerKind); ++i)
         if (kindName(AdjustmentKind(i)) == name) return AdjustmentKind(i);
     return std::nullopt;
 }
@@ -243,6 +247,12 @@ std::optional<AdjustmentSettings> decode(const QJsonObject& record) {
             f.sharpenAmount = number(n, "amount", 100);
             f.sharpenRadius = number(n, "radius", 1);
         }
+        if (const QJsonValue v = o.value(QStringLiteral("reduceNoise")); v.isObject()) {
+            const QJsonObject n = v.toObject();
+            f.reduceNoiseLuminance = number(n, "strength", 50);
+            f.reduceNoiseDetail = number(n, "details", 50);
+            f.reduceNoiseColor = number(n, "color", 50);
+        }
     }
     // Out of range is a damaged record, as the original reads it (LayerAdjustment.invalidField).
     FilterSettings checked = f;
@@ -332,7 +342,11 @@ QJsonObject encode(const AdjustmentSettings& s, QJsonObject record) {
         record.insert(QStringLiteral("noiseMonochromatic"), s.filter.monochromatic);
         record.insert(QStringLiteral("noiseSeed"), double(s.filter.noiseSeed));
         break;
+    case AdjustmentKind::Dither:
+    case AdjustmentKind::Scanlines:
+    case AdjustmentKind::LensCorrection: break; // Filters only, never layers.
     case AdjustmentKind::Sharpen:
+    case AdjustmentKind::ReduceNoise:
     case AdjustmentKind::Vignette:
     case AdjustmentKind::BloomGlow:
     case AdjustmentKind::TonalContrast: {
@@ -366,6 +380,10 @@ QJsonObject encode(const AdjustmentSettings& s, QJsonObject record) {
                      QJsonObject{{QStringLiteral("amount"), f.tonalAmount}, {QStringLiteral("radius"), f.tonalRadius},
                                  {QStringLiteral("shadows"), f.tonalShadows}, {QStringLiteral("midtones"), f.tonalMidtones},
                                  {QStringLiteral("highlights"), f.tonalHighlights}});
+        } else if (s.kind == AdjustmentKind::ReduceNoise) {
+            o.insert(QStringLiteral("reduceNoise"),
+                     QJsonObject{{QStringLiteral("strength"), f.reduceNoiseLuminance}, {QStringLiteral("details"), f.reduceNoiseDetail},
+                                 {QStringLiteral("color"), f.reduceNoiseColor}});
         } else {
             o.insert(QStringLiteral("sharpen"),
                      QJsonObject{{QStringLiteral("amount"), f.sharpenAmount}, {QStringLiteral("radius"), f.sharpenRadius}});

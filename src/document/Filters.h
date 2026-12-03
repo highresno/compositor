@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QPointF>
 #include <QRectF>
+#include <QString>
 #include <optional>
 #include <vector>
 
@@ -11,6 +12,66 @@
 // Tilton). The original runs most of them in Core Image; these are their CPU equivalents on premultiplied pixels, 8- or
 // 16-bit, the layer's own format kept.
 namespace pe {
+
+// Filter › Dither's looks, as the panel's menu groups them (Dither.swift DitherStyle; DitherPixels.h's order).
+enum class DitherStyle { Atkinson, FloydSteinberg, Bayer2, Bayer4, Bayer8, Dots, Lines, Diamonds, Patterns, Ascii };
+QString ditherStyleName(DitherStyle style);
+// Error diffusion, ordered, halftone, then patterns and characters.
+int ditherStyleGroup(DitherStyle style);
+enum class DitherPixelShape { Square, Dot };
+// The result in black and white, in two chosen colors, or in the picture's own.
+enum class DitherColors { BlackWhite, TwoColors, Original };
+QString ditherColorsName(DitherColors colors);
+
+struct DitherSettings {
+    static constexpr double pixelSizeMin = 1, pixelSizeMax = 32, cellSizeMin = 4, cellSizeMax = 64;
+    static constexpr double textSizeMin = 6, textSizeMax = 64, levelsMin = 2, levelsMax = 8;
+    static QString defaultCharacters() { return QStringLiteral(" .:-=+*#%@"); }
+    DitherStyle style = DitherStyle::Atkinson;
+    double pixelSize = 2;  // Each dithered pixel covers this many layer pixels on a side.
+    DitherPixelShape pixelShape = DitherPixelShape::Square;
+    double cellSize = 8;   // Halftone screen and character cells, in dithered pixels.
+    double textSize = 14;  // ASCII's line height in layer pixels.
+    double angle = 45;     // Halftone screen angle in degrees.
+    double levels = 2;     // Tones per channel for diffusion and ordered styles; 2 is 1-bit.
+    double diffusion = 100;
+    double density = 0;
+    double contrast = 0;
+    DitherColors colors = DitherColors::BlackWhite;
+    QColor dark = QColor(0, 0, 0);
+    QColor light = QColor(255, 255, 255);
+    bool lightOnDark = true;
+    QString characters = defaultCharacters();
+
+    bool diffuses() const { return ditherStyleGroup(style) == 0; }
+    bool hasTones() const { return ditherStyleGroup(style) <= 1; }
+    bool isHalftone() const { return ditherStyleGroup(style) == 2; }
+    bool drawsMarks() const { return !hasTones(); }
+    bool usesPixelSize() const { return style != DitherStyle::Ascii; }
+    DitherSettings normalized() const;
+    friend bool operator==(const DitherSettings&, const DitherSettings&) = default;
+};
+
+// Filter › Scanlines: the picture as a CRT draws it, in lines of light on a dark screen (Scanlines.swift).
+struct ScanlinesSettings {
+    double lineSpacing = 4; // 2–32 layer pixels.
+    double thickness = 70;  // 5–100 %.
+    double glow = 0;
+    double dots = 0;
+    double wobble = 0;      // 0–64 px.
+    double displace = 0;    // −100–100 px.
+    double smoothness = 50;
+    double threshold = 0;
+    double split = 0;       // 0–16 px.
+    double density = 0;
+    double contrast = 0;
+    double blackLevel = 0;
+    DitherColors colors = DitherColors::BlackWhite;
+    QColor dark = QColor(0, 0, 0);
+    QColor light = QColor(255, 255, 255);
+    ScanlinesSettings normalized() const;
+    friend bool operator==(const ScanlinesSettings&, const ScanlinesSettings&) = default;
+};
 
 // Every filter's settings; each filter reads only its own (FilterSettings in Filters.swift, same defaults and ranges).
 struct FilterSettings {
@@ -47,6 +108,15 @@ struct FilterSettings {
     double tonalShadows = 40;
     double tonalMidtones = 60;
     double tonalHighlights = 30;
+    // Reduce Noise, as Camera Raw's noise reduction: grain smoothed from the brightness, texture kept, colored
+    // speckle smoothed, each 0–100.
+    double reduceNoiseLuminance = 50;
+    double reduceNoiseDetail = 50;
+    double reduceNoiseColor = 50;
+    // Lens Correction's Remove Distortion, −100–100: positive straightens barrel distortion, negative pincushion.
+    double distortion = 0;
+    DitherSettings dither;
+    ScanlinesSettings scanlines;
 
     // Every value within its range; non-finite ones back at their defaults.
     FilterSettings normalized() const;
@@ -70,7 +140,8 @@ struct FilterJob {
 
 namespace Filters {
 
-enum class Kind { GaussianBlur, MotionBlur, Sharpen, AddNoise, Vignette, BloomGlow, TonalContrast };
+enum class Kind { GaussianBlur, MotionBlur, Sharpen, ReduceNoise, AddNoise, Vignette, BloomGlow, TonalContrast, Dither, Scanlines,
+                  LensCorrection };
 
 // The image through the filter, in its own format.
 QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const FilterJob& job = {});

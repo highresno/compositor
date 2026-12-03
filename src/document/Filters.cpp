@@ -1,5 +1,14 @@
 #include "document/Filters.h"
 
+#include "pixels/AdjustPixels.h"
+#include "pixels/DitherPixels.h"
+#include "pixels/LensPixels.h"
+
+#include <QFont>
+#include <QFontMetricsF>
+#include <QObject>
+#include <QPainter>
+
 #include <algorithm>
 #include <array>
 #include <numbers>
@@ -213,6 +222,99 @@ FilterSettings FilterSettings::normalized() const {
     s.tonalShadows = clampTo(tonalShadows, -100, 100, 40);
     s.tonalMidtones = clampTo(tonalMidtones, -100, 100, 60);
     s.tonalHighlights = clampTo(tonalHighlights, -100, 100, 30);
+    s.reduceNoiseLuminance = clampTo(reduceNoiseLuminance, 0, 100, 50);
+    s.reduceNoiseDetail = clampTo(reduceNoiseDetail, 0, 100, 50);
+    s.reduceNoiseColor = clampTo(reduceNoiseColor, 0, 100, 50);
+    s.distortion = clampTo(distortion, -100, 100, 0);
+    s.dither = dither.normalized();
+    s.scanlines = scanlines.normalized();
+    return s;
+}
+
+namespace {
+
+QColor opaque(const QColor& color, const QColor& fallback) {
+    QColor result = color.isValid() ? color.toRgb() : fallback;
+    result.setAlpha(255);
+    return result;
+}
+
+} // namespace
+
+QString ditherStyleName(DitherStyle style) {
+    switch (style) {
+    case DitherStyle::Atkinson: return QObject::tr("Atkinson (Classic Mac)");
+    case DitherStyle::FloydSteinberg: return QObject::tr("Floyd–Steinberg");
+    case DitherStyle::Bayer2: return QObject::tr("Bayer 2 × 2");
+    case DitherStyle::Bayer4: return QObject::tr("Bayer 4 × 4");
+    case DitherStyle::Bayer8: return QObject::tr("Bayer 8 × 8");
+    case DitherStyle::Dots: return QObject::tr("Halftone Dots");
+    case DitherStyle::Lines: return QObject::tr("Halftone Lines");
+    case DitherStyle::Diamonds: return QObject::tr("Halftone Diamonds");
+    case DitherStyle::Patterns: return QObject::tr("Mac Patterns");
+    case DitherStyle::Ascii: return QObject::tr("ASCII");
+    }
+    return {};
+}
+
+int ditherStyleGroup(DitherStyle style) {
+    switch (style) {
+    case DitherStyle::Atkinson:
+    case DitherStyle::FloydSteinberg: return 0;
+    case DitherStyle::Bayer2:
+    case DitherStyle::Bayer4:
+    case DitherStyle::Bayer8: return 1;
+    case DitherStyle::Dots:
+    case DitherStyle::Lines:
+    case DitherStyle::Diamonds: return 2;
+    default: return 3;
+    }
+}
+
+QString ditherColorsName(DitherColors colors) {
+    switch (colors) {
+    case DitherColors::BlackWhite: return QObject::tr("Black & White");
+    case DitherColors::TwoColors: return QObject::tr("Two Colors");
+    case DitherColors::Original: return QObject::tr("Original");
+    }
+    return {};
+}
+
+DitherSettings DitherSettings::normalized() const {
+    DitherSettings s = *this;
+    s.pixelSize = std::round(clampTo(pixelSize, pixelSizeMin, pixelSizeMax, 2));
+    s.cellSize = std::round(clampTo(cellSize, cellSizeMin, cellSizeMax, 8));
+    s.textSize = std::round(clampTo(textSize, textSizeMin, textSizeMax, 14));
+    s.angle = clampTo(angle, -90, 90, 45);
+    s.levels = std::round(clampTo(levels, levelsMin, levelsMax, 2));
+    s.diffusion = clampTo(diffusion, 0, 100, 100);
+    s.density = clampTo(density, -100, 100, 0);
+    s.contrast = clampTo(contrast, -100, 100, 0);
+    s.dark = opaque(dark, QColor(0, 0, 0));
+    s.light = opaque(light, QColor(255, 255, 255));
+    QString kept;
+    for (const QChar c : characters)
+        if (c != QLatin1Char('\n') && c != QLatin1Char('\r')) kept.append(c);
+    s.characters = kept.left(64);
+    return s;
+}
+
+ScanlinesSettings ScanlinesSettings::normalized() const {
+    ScanlinesSettings s = *this;
+    s.lineSpacing = std::round(clampTo(lineSpacing, 2, 32, 4));
+    s.thickness = clampTo(thickness, 5, 100, 70);
+    s.glow = clampTo(glow, 0, 100, 0);
+    s.dots = clampTo(dots, 0, 100, 0);
+    s.wobble = clampTo(wobble, 0, 64, 0);
+    s.displace = clampTo(displace, -100, 100, 0);
+    s.smoothness = clampTo(smoothness, 0, 100, 50);
+    s.threshold = clampTo(threshold, 0, 100, 0);
+    s.split = std::round(clampTo(split, 0, 16, 0));
+    s.density = clampTo(density, -100, 100, 0);
+    s.contrast = clampTo(contrast, -100, 100, 0);
+    s.blackLevel = clampTo(blackLevel, 0, 100, 0);
+    s.dark = opaque(dark, QColor(0, 0, 0));
+    s.light = opaque(light, QColor(255, 255, 255));
     return s;
 }
 
@@ -463,6 +565,156 @@ void tonalContrast(Buffer& buffer, const FilterSettings& s, const FilterJob& job
     });
 }
 
+// The original's 8-bit routines run on a premultiplied RGBA copy; a 16-bit layer comes back 16-bit.
+template <typename Run>
+QImage onEightBits(const QImage& image, Run run) {
+    QImage pixels = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    if (pixels.isNull()) return image;
+    run(pixels.bits(), size_t(pixels.width()), size_t(pixels.height()), size_t(pixels.bytesPerLine()), pixels);
+    return pixels;
+}
+
+void bytes(const QColor& color, uint8_t* out) {
+    out[0] = uint8_t(color.red());
+    out[1] = uint8_t(color.green());
+    out[2] = uint8_t(color.blue());
+}
+
+// ASCII's characters, each drawn into a cell of monospaced text `lineHeight` tall and one character wide on a shared
+// baseline, sorted from least ink to most (Dither.swift glyphs).
+struct Glyphs {
+    std::vector<uint8_t> maps;
+    std::vector<float> coverage;
+    int width = 1, height = 1;
+};
+
+Glyphs glyphs(const QString& characters, int lineHeight) {
+    QFont font(QStringLiteral("monospace"));
+    font.setStyleHint(QFont::Monospace);
+    font.setFixedPitch(true);
+    font.setBold(true);
+    font.setPixelSize(std::max(1, int(std::lround(lineHeight / 1.2))));
+    const QFontMetricsF metrics(font);
+    Glyphs result;
+    result.height = lineHeight;
+    result.width = std::max(1, int(std::lround(metrics.horizontalAdvance(QLatin1Char('M')))));
+    // From the cell's top: the text block centered in the line.
+    const double baseline = std::round((lineHeight - (metrics.ascent() + metrics.descent())) / 2 + metrics.ascent());
+    std::vector<std::pair<std::vector<uint8_t>, float>> drawn;
+    QString seen;
+    for (const QChar character : characters) {
+        if (seen.contains(character)) continue;
+        seen.append(character);
+        QImage cell(result.width, result.height, QImage::Format_Grayscale8);
+        cell.fill(0);
+        {
+            QPainter painter(&cell);
+            painter.setRenderHint(QPainter::TextAntialiasing);
+            painter.setFont(font);
+            painter.setPen(Qt::white);
+            const double advance = metrics.horizontalAdvance(character);
+            painter.drawText(QPointF(std::round((result.width - advance) / 2), baseline), QString(character));
+        }
+        std::vector<uint8_t> map(size_t(result.width) * size_t(result.height));
+        long total = 0;
+        for (int y = 0; y < result.height; ++y) {
+            const uchar* row = cell.constScanLine(y);
+            for (int x = 0; x < result.width; ++x) {
+                map[size_t(y) * size_t(result.width) + size_t(x)] = row[x];
+                total += row[x];
+            }
+        }
+        drawn.emplace_back(std::move(map), float(total) / float(255 * result.width * result.height));
+    }
+    std::stable_sort(drawn.begin(), drawn.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    for (auto& [map, coverage] : drawn) {
+        result.maps.insert(result.maps.end(), map.begin(), map.end());
+        result.coverage.push_back(coverage);
+    }
+    return result;
+}
+
+// Dither (Dither.swift apply): chunky pixels are a copy averaged down by the pixel size, dithered, and blown back up
+// without smoothing; Dot draws each as a round dot on the dark color.
+QImage dither(const QImage& image, const DitherSettings& s) {
+    const int block = s.usesPixelSize() ? int(s.pixelSize) : 1;
+    QImage working = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    if (block > 1) {
+        QImage small((image.width() + block - 1) / block, (image.height() + block - 1) / block, QImage::Format_RGBA8888_Premultiplied);
+        small.fill(Qt::transparent);
+        QPainter painter(&small);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.drawImage(QRectF(0, 0, double(image.width()) / block, double(image.height()) / block), working);
+        painter.end();
+        working = small;
+    }
+    const Glyphs cells = s.style == DitherStyle::Ascii
+        ? glyphs(s.characters.isEmpty() ? DitherSettings::defaultCharacters() : s.characters, int(s.textSize)) : Glyphs{};
+    DitherParams params{};
+    params.style = int(s.style);
+    params.levels = int(s.levels);
+    params.diffusion = float(s.diffusion / 100);
+    params.density = float(s.density / 100);
+    params.contrast = float(s.contrast / 100);
+    params.cell = int(s.cellSize);
+    params.angle = float(s.angle * std::numbers::pi / 180);
+    params.lightOnDark = s.lightOnDark ? 1 : 0;
+    params.originalColors = s.colors == DitherColors::Original ? 1 : 0;
+    bytes(s.colors == DitherColors::TwoColors ? s.dark : QColor(0, 0, 0), params.dark);
+    bytes(s.colors == DitherColors::TwoColors ? s.light : QColor(255, 255, 255), params.light);
+    params.glyphWidth = cells.width;
+    params.glyphHeight = cells.height;
+    params.glyphs = cells.maps.empty() ? nullptr : cells.maps.data();
+    params.glyphCoverage = cells.coverage.empty() ? nullptr : cells.coverage.data();
+    params.glyphCount = int(cells.coverage.size());
+    if (!dither_apply(working.bits(), size_t(working.width()), size_t(working.height()), size_t(working.bytesPerLine()), &params))
+        return image;
+    if (block <= 1) return working;
+    QImage full(image.size(), QImage::Format_RGBA8888_Premultiplied);
+    full.fill(Qt::transparent);
+    {
+        QPainter painter(&full);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.drawImage(QRect(0, 0, working.width() * block, working.height() * block), working);
+    }
+    if (s.pixelShape == DitherPixelShape::Dot) {
+        uint8_t gap[3];
+        bytes(s.colors == DitherColors::TwoColors ? s.dark : QColor(0, 0, 0), gap);
+        dither_dots(full.bits(), size_t(full.width()), size_t(full.height()), size_t(full.bytesPerLine()), block, gap);
+    }
+    return full;
+}
+
+// Scanlines (Scanlines.swift apply): the lines drawn, then their light blurred across a few line spacings and added
+// back over them, as a CRT's phosphors bloom.
+QImage scanlines(const QImage& image, const ScanlinesSettings& s) {
+    QImage drawn = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    ScanlinesParams params{};
+    params.spacing = int(s.lineSpacing);
+    params.thickness = float(s.thickness / 100);
+    params.dots = float(s.dots / 100);
+    params.wobble = float(s.wobble);
+    params.displace = float(s.displace);
+    params.threshold = float(s.threshold / 100);
+    params.split = float(s.split);
+    params.density = float(s.density / 100);
+    params.contrast = float(s.contrast / 100);
+    params.blackLevel = float(s.blackLevel / 100);
+    params.smoothness = float(s.smoothness / 100);
+    params.originalColors = s.colors == DitherColors::Original ? 1 : 0;
+    bytes(s.colors == DitherColors::TwoColors ? s.dark : QColor(0, 0, 0), params.dark);
+    bytes(s.colors == DitherColors::TwoColors ? s.light : QColor(255, 255, 255), params.light);
+    if (!scanlines_apply(drawn.bits(), size_t(drawn.width()), size_t(drawn.height()), size_t(drawn.bytesPerLine()), &params)) return image;
+    if (!(s.glow > 0)) return drawn;
+    const QImage bloom = Filters::fromBuffer(Filters::gaussianBlur(Filters::toBuffer(drawn), s.lineSpacing * 3 + 3, FilterJob::AllSides),
+                                             QImage::Format_RGBA8888_Premultiplied);
+    if (bloom.bytesPerLine() != drawn.bytesPerLine()) return drawn;
+    dither_glow(drawn.bits(), bloom.constBits(), size_t(drawn.width()), size_t(drawn.height()), size_t(drawn.bytesPerLine()),
+                float(s.glow / 100 * 2.5));
+    return drawn;
+}
+
 } // namespace
 
 bool isIdentity(Kind kind, const FilterSettings& settings) {
@@ -472,6 +724,8 @@ bool isIdentity(Kind kind, const FilterSettings& settings) {
     case Kind::Vignette: return s.vignetteAmount == 0;
     case Kind::BloomGlow: return s.bloomAmount == 0;
     case Kind::TonalContrast: return s.tonalAmount == 0 || (s.tonalShadows == 0 && s.tonalMidtones == 0 && s.tonalHighlights == 0);
+    case Kind::ReduceNoise: return s.reduceNoiseLuminance == 0 && s.reduceNoiseColor == 0;
+    case Kind::LensCorrection: return s.distortion == 0;
     default: return false;
     }
 }
@@ -489,7 +743,8 @@ double margin(Kind kind, const FilterSettings& settings) {
 QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const FilterJob& job) {
     if (image.isNull() || isIdentity(kind, settings)) return image;
     const FilterSettings s = settings.normalized();
-    Buffer buffer = toBuffer(image);
+    const bool eightBit = kind == Kind::ReduceNoise || kind == Kind::LensCorrection || kind == Kind::Dither || kind == Kind::Scanlines;
+    Buffer buffer = eightBit ? Buffer{} : toBuffer(image);
     switch (kind) {
     case Kind::GaussianBlur: buffer = gaussian(buffer, s, job); break;
     case Kind::MotionBlur: buffer = motion(buffer, s, job); break;
@@ -498,6 +753,22 @@ QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const
     case Kind::AddNoise: addNoise(buffer, s, job); break;
     case Kind::Vignette: vignette(buffer, s, job); break;
     case Kind::TonalContrast: tonalContrast(buffer, s, job); break;
+    // The original's own 8-bit routines.
+    case Kind::ReduceNoise:
+        return onEightBits(image, [&](uint8_t* p, size_t w, size_t h, size_t stride, QImage&) {
+                   adjust_camera_raw_detail(p, w, h, stride, 0, 0, 0, 0, s.reduceNoiseLuminance, s.reduceNoiseDetail, 0, s.reduceNoiseColor, 50,
+                                            50, job.scale);
+               }).convertToFormat(image.format());
+    case Kind::LensCorrection: {
+        // The warp is relative to the image's own size, so a smaller preview bends the same way.
+        const QImage source = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+        QImage corrected(source.size(), QImage::Format_RGBA8888_Premultiplied);
+        lens_distort(source.constBits(), corrected.bits(), size_t(source.width()), size_t(source.height()), size_t(source.bytesPerLine()),
+                     s.distortion / 100 * 0.35);
+        return corrected.convertToFormat(image.format());
+    }
+    case Kind::Dither: return dither(image, s.dither).convertToFormat(image.format());
+    case Kind::Scanlines: return scanlines(image, s.scanlines).convertToFormat(image.format());
     }
     return fromBuffer(buffer, image.format());
 }

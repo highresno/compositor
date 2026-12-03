@@ -39,6 +39,10 @@ private:
     void buildCurves();
     void buildHueSaturation();
     void buildFilter();
+    void buildDither();
+    void buildScanlines();
+    QComboBox* addChoice(const QString& title, const QStringList& choices, const QList<int>& separatorsBefore = {});
+    QWidget* addColorPair();
     void addFooter();
     AdjustmentSlider* addSlider(QVBoxLayout* layout, const QString& title, double minimum, double maximum, int decimals,
                                 const QString& unit, bool logarithmic, std::function<double&(AdjustmentSettings&)> field);

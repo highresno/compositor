@@ -1103,8 +1103,9 @@ private slots:
         QVERIFY(last->isEnabled());
         QCOMPARE(last->text().remove(QLatin1Char('&')), QStringLiteral("Last Filter: Gaussian Blur"));
         // Each of the others opens its panel.
-        for (AdjustmentKind kind : {AdjustmentKind::MotionBlur, AdjustmentKind::Sharpen, AdjustmentKind::AddNoise, AdjustmentKind::Vignette,
-                                    AdjustmentKind::BloomGlow, AdjustmentKind::TonalContrast}) {
+        for (AdjustmentKind kind : {AdjustmentKind::MotionBlur, AdjustmentKind::Sharpen, AdjustmentKind::ReduceNoise, AdjustmentKind::AddNoise,
+                                    AdjustmentKind::Vignette, AdjustmentKind::BloomGlow, AdjustmentKind::TonalContrast, AdjustmentKind::Dither,
+                                    AdjustmentKind::Scanlines, AdjustmentKind::LensCorrection}) {
             window_->beginAdjustment(kind);
             AdjustmentPanel* open = window_->adjustmentPanel();
             QVERIFY(open);
@@ -1112,6 +1113,17 @@ private slots:
             const QString name = adjustmentName(kind).toLower().remove(QLatin1Char(' ')).remove(QLatin1Char('/'));
             QTest::qWait(10);
             shoot(open, name + "-panel");
+            if (kind == AdjustmentKind::Dither) {
+                // Halftone shows its cell and angle, not Tones or Diffusion.
+                auto* style = open->findChild<QComboBox*>(QStringLiteral("DitherStyle"));
+                QVERIFY(style);
+                style->setCurrentIndex(style->findData(int(DitherStyle::Dots)));
+                emit style->activated(style->currentIndex());
+                QCOMPARE(session().adjustmentEdit()->settings.filter.dither.style, DitherStyle::Dots);
+                QTest::qWait(20);
+                shoot(window_.get(), "dither-window");
+                shoot(open, "dither-halftone-panel");
+            }
             open->reject();
             QTest::qWait(10);
         }
