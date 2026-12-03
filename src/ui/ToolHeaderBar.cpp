@@ -10,6 +10,7 @@
 #include <QGuiApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFontComboBox>
 #include <QFrame>
 #include <QLineEdit>
 #include <QVBoxLayout>
@@ -71,6 +72,8 @@ ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
     pages_->addWidget(gradient_);
     shape_ = makeShapeControls();
     pages_->addWidget(shape_);
+    type_ = makeTypeControls();
+    pages_->addWidget(type_);
     layout->addWidget(pages_, 1);
     // The Mode picker shows Shift (add) and Alt (subtract) while they're held.
     qApp->installEventFilter(this);
@@ -114,6 +117,11 @@ void ToolHeaderBar::setSession(EditorSession* session) {
         connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncShape);
         connect(session_, &EditorSession::paletteChanged, this, &ToolHeaderBar::syncShape);
         connect(session_, &EditorSession::colorPickerChanged, this, &ToolHeaderBar::syncShape);
+        connect(session_, &EditorSession::textChanged, this, &ToolHeaderBar::syncType);
+        connect(session_, &EditorSession::textDraftEdited, this, &ToolHeaderBar::syncType);
+        connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncType);
+        connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncType);
+        connect(session_, &EditorSession::colorPickerChanged, this, &ToolHeaderBar::syncType);
         connect(session_, &EditorSession::viewOptionsChanged, this, [this] {
             const QSignalBlocker block(sampleRing_);
             sampleRing_->setChecked(session_->showsSampleRing());
@@ -127,6 +135,7 @@ void ToolHeaderBar::setSession(EditorSession* session) {
     syncMove();
     syncGradient();
     syncShape();
+    syncType();
 }
 
 void ToolHeaderBar::setTool(Tool tool) {
@@ -136,10 +145,12 @@ void ToolHeaderBar::setTool(Tool tool) {
                                                                               : tool == Tool::Move ? move_
                                                                               : tool == Tool::Eyedropper ? eyedropper_
                                                                               : tool == Tool::Gradient   ? gradient_
-                                                                              : tool == Tool::Shape      ? shape_ : empty_);
+                                                                              : tool == Tool::Shape      ? shape_
+                                                                              : tool == Tool::Type       ? type_ : empty_);
     syncBrush();
     syncGradient();
     syncShape();
+    syncType();
     syncSelection();
     syncCrop();
     syncMove();
@@ -1196,6 +1207,128 @@ void ToolHeaderBar::syncShape() {
     shapeSmoothing_->setToolTip(session_->displayedCornerRadius() <= 0 ? tr("Set a radius above 0 to use smooth corners.")
                                                                        : tr("Use smooth squircle corners at 60% smoothing"));
     shape_->setEnabled(session_->document().has_value());
+}
+
+// The Type bar (TypeControls.swift): face, size and color (of the selected letters while typing), alignment, tracking
+// and leading; Cancel and Done while typing, otherwise Edit Text for a selected text layer.
+QWidget* ToolHeaderBar::makeTypeControls() {
+    auto* page = new QWidget(pages_);
+    page->setObjectName(QStringLiteral("TypeControls"));
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(token("size.toolHeader.groupSpacing"));
+    typeFont_ = new QFontComboBox(page);
+    typeFont_->setObjectName(QStringLiteral("TypeFont"));
+    typeFont_->setFixedWidth(token("size.toolHeader.typeFont"));
+    typeFont_->setToolTip(tr("Font face"));
+    typeFont_->setFocusPolicy(Qt::ClickFocus);
+    connect(typeFont_, &QFontComboBox::currentFontChanged, this, [this](const QFont& font) {
+        if (!session_ || syncingType_) return;
+        const QString name = font.family();
+        session_->changeTextStyle([&](TextStyle& style, int start, int length) { style.setFont(name, start, length); });
+    });
+    row->addWidget(typeFont_, 0, Qt::AlignVCenter);
+    typeSize_ = new NumberControl(tr("Size"), 1, 2000, false, QStringLiteral("px"), page);
+    typeSize_->setObjectName(QStringLiteral("TypeSize"));
+    connect(typeSize_, &NumberControl::valueEdited, this, [this](int value) {
+        if (session_) session_->changeTextStyle([&](TextStyle& style, int, int) { style.fontSize = value; });
+    });
+    row->addWidget(typeSize_);
+    {
+        auto* group = new QWidget(page);
+        auto* layout = new QHBoxLayout(group);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(token("size.toolHeader.controlSpacing"));
+        auto* label = new QLabel(tr("Color"), group);
+        label->setObjectName(QStringLiteral("ToolHeaderLabel"));
+        layout->addWidget(label);
+        typeColor_ = new QToolButton(group);
+        typeColor_->setObjectName(QStringLiteral("TypeColor"));
+        typeColor_->setFixedSize(token("size.toolHeader.shapeSwatch"), token("size.toolHeader.shapeSwatch"));
+        typeColor_->setFocusPolicy(Qt::NoFocus);
+        typeColor_->setToolTip(tr("Text color"));
+        typeColor_->setAccessibleName(tr("Text color"));
+        connect(typeColor_, &QToolButton::clicked, this, [this] { if (session_) session_->openTextColorPicker(); });
+        layout->addWidget(typeColor_);
+        row->addWidget(group);
+    }
+    typeAlignment_ = new SegmentedControl({QString(), QString(), QString()}, page);
+    typeAlignment_->setObjectName(QStringLiteral("TypeAlignment"));
+    {
+        const Icon icons[3] = {Icon::AlignLeft, Icon::AlignHorizontalCenter, Icon::AlignRight};
+        const QString tips[3] = {tr("Align left"), tr("Align center"), tr("Align right")};
+        const QList<QPushButton*> buttons = typeAlignment_->findChildren<QPushButton*>();
+        for (int index = 0; index < 3 && index < buttons.size(); ++index) {
+            buttons[index]->setIcon(Icons::get(icons[index]));
+            buttons[index]->setAccessibleName(tips[index]);
+            typeAlignment_->setSegmentToolTip(index, tips[index]);
+        }
+    }
+    connect(typeAlignment_, &SegmentedControl::picked, this, [this](int index) {
+        if (!session_) return;
+        const TextAlignment alignment = index == 1 ? TextAlignment::Center : index == 2 ? TextAlignment::Right : TextAlignment::Left;
+        session_->changeTextStyle([&](TextStyle& style, int, int) { style.alignment = alignment; });
+    });
+    row->addWidget(typeAlignment_, 0, Qt::AlignVCenter);
+    typeTracking_ = new NumberControl(tr("Tracking"), -100, 1000, false, QString(), page);
+    typeTracking_->setObjectName(QStringLiteral("TypeTracking"));
+    connect(typeTracking_, &NumberControl::valueEdited, this, [this](int value) {
+        if (session_) session_->changeTextStyle([&](TextStyle& style, int, int) { style.tracking = value; });
+    });
+    row->addWidget(typeTracking_);
+    typeLeading_ = new NumberControl(tr("Leading"), 0, 5000, false, QString(), page);
+    typeLeading_->setObjectName(QStringLiteral("TypeLeading"));
+    typeLeading_->setFieldToolTip(tr("Line height, baseline to baseline. 0 is Auto: 120% of the font size."));
+    connect(typeLeading_, &NumberControl::valueEdited, this, [this](int value) {
+        if (session_) session_->changeTextStyle([&](TextStyle& style, int, int) { style.leading = value; });
+    });
+    row->addWidget(typeLeading_);
+    row->addStretch(1);
+    typeEditing_ = new QWidget(page);
+    {
+        auto* buttons = new QHBoxLayout(typeEditing_);
+        buttons->setContentsMargins(0, 0, 0, 0);
+        buttons->setSpacing(token("size.toolHeader.controlSpacing"));
+        auto* cancel = new QPushButton(tr("Cancel"), typeEditing_);
+        cancel->setObjectName(QStringLiteral("ToolHeaderButton"));
+        auto* done = new QPushButton(tr("Done"), typeEditing_);
+        done->setObjectName(QStringLiteral("ToolHeaderButton"));
+        connect(cancel, &QPushButton::clicked, this, [this] { if (session_) session_->cancelText(); });
+        connect(done, &QPushButton::clicked, this, [this] { if (session_) session_->finishText(); });
+        buttons->addWidget(cancel);
+        buttons->addWidget(done);
+    }
+    row->addWidget(typeEditing_);
+    typeEdit_ = new QPushButton(tr("Edit Text"), page);
+    typeEdit_->setObjectName(QStringLiteral("ToolHeaderButton"));
+    connect(typeEdit_, &QPushButton::clicked, this, [this] { if (session_) session_->editActiveText(); });
+    row->addWidget(typeEdit_);
+    return page;
+}
+
+void ToolHeaderBar::syncType() {
+    if (!type_ || !session_) return;
+    syncingType_ = true;
+    const TextStyle style = session_->currentTextStyle();
+    const auto& draft = session_->textDraft();
+    // The face of the selected letters, or of the letter before the caret.
+    QString face = style.fontName;
+    if (draft) {
+        if (draft->selectionLength > 0) face = draft->style.uniformFontName(draft->selectionStart, draft->selectionLength).value_or(QString());
+        else if (!draft->style.content.isEmpty()) face = draft->style.fontNameAt(std::max(0, draft->selectionStart - 1));
+    }
+    if (!face.isEmpty()) typeFont_->setCurrentFont(QFont(face));
+    else typeFont_->setEditText(QString());
+    typeSize_->setValue(int(std::lround(style.fontSize)));
+    showSwatch(typeColor_, session_->typeColor());
+    typeAlignment_->setCurrent(style.alignment == TextAlignment::Center ? 1 : style.alignment == TextAlignment::Right ? 2 : 0);
+    typeTracking_->setValue(int(std::lround(style.tracking)));
+    typeLeading_->setValue(int(std::lround(style.leading)));
+    typeEditing_->setVisible(draft.has_value());
+    typeEdit_->setVisible(!draft);
+    typeEdit_->setEnabled(session_->activeLayer() && liveText(*session_->activeLayer()));
+    type_->setEnabled(session_->document().has_value());
+    syncingType_ = false;
 }
 
 } // namespace pe

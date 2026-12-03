@@ -232,6 +232,8 @@ void EditorSession::redo() {
 
 void EditorSession::setActiveLayer(const QUuid& id) {
     if (!document_ || !document_->layer(id) || document_->activeLayerID == id) return;
+    // Text being typed is done once another layer is chosen.
+    if (textDraft_ && textDraft_->layerID != id) finishText();
     endBrushStroke();
     commitTransform();
     finishOpacityEdit();
@@ -254,6 +256,9 @@ Document EditorSession::displayDocument() const {
             effects.setColor(*pickerEffect_, colorPicker_->color());
             setLayerEffects(*layer, effects);
         }
+    // Text being typed shows in the editor on the canvas, not twice.
+    if (textDraft_ && !textDraft_->layerID.isNull())
+        if (Layer* layer = shown.layer(textDraft_->layerID)) layer->visible = false;
     // The Color Picker on a shape's fill or stroke redraws it in the color being picked.
     if (pickerPreviewsLayer() && colorPicker_)
         if (Layer* layer = shown.layer(pickerShape_->layerID))

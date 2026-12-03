@@ -45,6 +45,8 @@ add_library(pe_core STATIC
     src/document/GradientActions.cpp
     src/document/Shape.cpp
     src/document/ShapeActions.cpp
+    src/document/Text.cpp
+    src/document/TypeActions.cpp
     src/document/LayerEffects.cpp
     src/document/EffectActions.cpp
     src/document/SelectionActions.cpp
@@ -136,6 +138,7 @@ set(UI_SOURCES
     src/ui/EffectsPanel.cpp
     src/ui/ModelDownloads.cpp
     src/render/CanvasView.cpp
+    src/render/CanvasTextEditor.cpp
     src/render/CanvasRulers.cpp
     src/render/Navigator.cpp
 )
@@ -178,7 +181,7 @@ foreach(target IN ITEMS pe_core pe_ui ${APP_TARGET})
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests CameraRawTests EffectTests ShapeTests)
+foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests CameraRawTests EffectTests ShapeTests TextTests)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
     if(MSVC)

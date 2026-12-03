@@ -1,5 +1,6 @@
 #include "render/CanvasView.h"
 #include "render/Navigator.h"
+#include "render/CanvasTextEditor.h"
 
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
@@ -56,6 +57,20 @@ protected:
         paintFilterHandles(painter);
         paintGradientLine(painter);
         paintShapeDraft(painter);
+        if (const auto box = canvas_->typeBox()) {
+            QPen pen(Theme::color(QStringLiteral("color.accent")), 1, Qt::DashLine);
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRect(*box);
+        }
+        // The box text is typed in, while it's typed.
+        if (session->textDraft() && canvas_->textEditor()) {
+            const QRectF box = session->textDraftRect();
+            QPen pen(Theme::color(QStringLiteral("color.accent")), 1);
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRect(QRectF(canvas_->viewPoint(box.topLeft()), canvas_->viewPoint(box.bottomRight())));
+        }
         paintSampleRing(painter);
         const QList<QPointF> handles = canvas_->transformHandles();
         if (handles.size() == 8) {
@@ -522,8 +537,33 @@ void CanvasView::dropGpuSurface() {
     update();
 }
 
+CanvasTextEditor* CanvasView::textEditor() const { return textEditor_; }
+
+std::optional<QRectF> CanvasView::typeBox() const {
+    if (!typePress_ || std::hypot(typePointer_.x() - typePress_->x(), typePointer_.y() - typePress_->y()) <= 4) return std::nullopt;
+    return QRectF(*typePress_, typePointer_).normalized();
+}
+
+// One editor while the session has text being typed.
+void CanvasView::syncTextEditor() {
+    const bool typing = session_ && session_->textDraft().has_value();
+    if (!typing) {
+        if (textEditor_) {
+            textEditor_->deleteLater();
+            textEditor_ = nullptr;
+            setFocus(Qt::OtherFocusReason);
+        }
+        overlay_->update();
+        return;
+    }
+    if (!textEditor_) textEditor_ = new CanvasTextEditor(this, session_);
+    else textEditor_->rebuild();
+    overlay_->update();
+}
+
 void CanvasView::refreshView() {
     overlay_->update();
+    if (textEditor_) textEditor_->place();
 #ifdef PE_HAS_RHI
     if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) {
         GpuCanvasSurface::Frame frame;
@@ -551,6 +591,8 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::selectionDraftChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::gradientChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::shapeChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::textChanged, this, &CanvasView::syncTextEditor);
+        connect(session_, &EditorSession::textDraftEdited, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::cropChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::viewOptionsChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushSettingsChanged, overlay_, qOverload<>(&QWidget::update));
@@ -823,6 +865,13 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && isSelectionTool()) selectionMouseDown(event->position(), event->modifiers(), 1);
     if (event->button() == Qt::LeftButton && tool_ == Tool::Crop) beginCropDrag(event->position());
     if (event->button() == Qt::LeftButton && tool_ == Tool::Gradient && session_) beginGradientDrag(event->position());
+    // The Type tool: a press outside the text being typed finishes it; then a click starts text, or a drag a box.
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Type && session_ && session_->canEditLayers()) {
+        if (session_->textDraft() && !session_->finishText()) return;
+        typePress_ = event->position();
+        typePointer_ = event->position();
+        return;
+    }
     if (event->button() == Qt::LeftButton && tool_ == Tool::Shape && session_ && session_->canEditLayers()) {
         session_->beginShape(documentPoint(event->position()));
         shapeDragging_ = session_->shapeDraft().has_value();
@@ -895,6 +944,11 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         }
         if (*progressiveDrag_) session_->moveProgressiveBlur(std::nullopt, point);
         else session_->moveProgressiveBlur(point, std::nullopt);
+        overlay_->update();
+        return;
+    }
+    if (typePress_) {
+        typePointer_ = event->position();
         overlay_->update();
         return;
     }
@@ -1005,6 +1059,17 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
     if ((progressiveDrag_ || rgbSplitDrag_) && event->button() == Qt::LeftButton) {
         progressiveDrag_.reset();
         rgbSplitDrag_ = false;
+        return;
+    }
+    if (typePress_ && event->button() == Qt::LeftButton) {
+        const QPointF from = *typePress_;
+        typePress_.reset();
+        overlay_->update();
+        if (!session_) return;
+        if (std::hypot(event->position().x() - from.x(), event->position().y() - from.y()) > 4)
+            session_->beginTextInRect(QRectF(documentPoint(from), documentPoint(event->position())).normalized());
+        else
+            session_->beginText(documentPoint(from));
         return;
     }
     if (shapeDragging_ && event->button() == Qt::LeftButton) {
@@ -1503,6 +1568,7 @@ void CanvasView::updateCursor() {
     else if (tool_ == Tool::Eyedropper) setCursor(eyedropperCursor());
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Brush || tool_ == Tool::Gradient || tool_ == Tool::Shape) setCursor(Qt::CrossCursor);
+    else if (tool_ == Tool::Type) setCursor(Qt::IBeamCursor);
     else if (isSelectionTool()) {
         // Inside the selection in New mode, a drag moves the outline.
         const Qt::KeyboardModifiers held = QGuiApplication::queryKeyboardModifiers();

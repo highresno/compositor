@@ -248,6 +248,13 @@ void EditorSession::closeColorPicker(bool commit) {
         closeShapeColorPicker(commit);
         return;
     }
+    if (std::exchange(pickerText_, false)) {
+        const QColor color = colorPicker_->color();
+        colorPicker_.reset();
+        if (commit) changeTextStyle([&](TextStyle& style, int start, int length) { style.setColor(color, start, length); });
+        emit colorPickerChanged();
+        return;
+    }
     const std::unique_ptr<ColorPickerState> picker = std::move(colorPicker_);
     // On an effect's color: OK sets it on the effect being edited.
     if (const auto effect = std::exchange(pickerEffect_, std::nullopt)) {

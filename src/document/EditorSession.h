@@ -12,6 +12,7 @@
 #include "document/MagicWand.h"
 #include "document/Gradient.h"
 #include "document/Shape.h"
+#include "document/Text.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
 
@@ -285,6 +286,33 @@ public:
     // The Color Picker on the fill (the selected shape's, or the next shape's) or the stroke.
     void openShapeFillPicker();
     void openShapeStrokePicker();
+    // MARK: Type (TypeTool.swift): a click starts point text, a drag a paragraph box, a click on text edits it. The
+    // draft is typed on the canvas and becomes (or redraws) a text layer when it's done.
+    struct TextDraft {
+        QUuid layerID; // Null for new text.
+        QPointF origin; // New text's box, top left, in document pixels.
+        std::optional<LayerTransform> transform; // An existing layer's.
+        TextStyle style;
+        int selectionStart = 0, selectionLength = 0; // What's selected in the editor; color and face apply to it.
+    };
+    const std::optional<TextDraft>& textDraft() const { return textDraft_; }
+    void beginText(QPointF point, bool newLayer = false);
+    void beginTextInRect(const QRectF& rect);
+    void editActiveText();
+    bool finishText(); // "New Text Layer" or "Edit Text"; empty new text makes nothing. False when it can't be applied.
+    void cancelText();
+    // The editor on the canvas: what was typed and selected (textDraftEdited; the editor isn't rebuilt).
+    void editTextDraft(const TextStyle& style, int selectionStart, int selectionLength);
+    // The Type bar: the draft's style (on its selection, for color and face), the selected text layer opened for
+    // editing, or the next text's defaults. textChanged.
+    void changeTextStyle(const std::function<void(TextStyle&, int selectionStart, int selectionLength)>& change);
+    TextStyle currentTextStyle() const;
+    QColor typeColor() const; // The selection's color, or the text's.
+    void openTextColorPicker();
+    // Where the draft sits on the canvas: its box in document pixels, and layer pixels per document pixel.
+    QRectF textDraftRect() const;
+    double textDraftScale() const;
+
     // The picker's color shows on a layer as it moves (a shape's fill or stroke).
     bool pickerPreviewsLayer() const { return pickerShape_ && !pickerShape_->layerID.isNull(); }
     // Where a Shift-click paints a straight line from: the end of the last stroke on the same layer.
@@ -655,6 +683,8 @@ signals:
     void wandModeChanged();
     void gradientChanged(); // The settings, or a gradient started, moved or ended.
     void shapeChanged();    // The kind, the settings, or the draft.
+    void textChanged();     // A draft began or ended, or its style changed from outside the editor.
+    void textDraftEdited(); // The editor changed the draft.
     void cameraRawReadoutChanged();
     void brushSettingsChanged();
     void paletteChanged();
@@ -689,6 +719,9 @@ private:
         QUuid layerID;
     };
     std::optional<ShapePick> pickerShape_;
+    std::optional<TextDraft> textDraft_;
+    TextStyle textDefaults_;
+    bool pickerText_ = false; // The Color Picker is on the text's color.
     ShapeKind shapeKind_ = ShapeKind::Rectangle;
     ShapeToolSettings shapeSettings_;
     std::optional<ShapeDraft> shapeDraft_;

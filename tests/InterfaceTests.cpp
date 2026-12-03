@@ -19,6 +19,8 @@
 #include "ui/CameraRawPanel.h"
 #include "ui/EffectsPanel.h"
 #include "ui/Controls.h"
+#include "render/CanvasTextEditor.h"
+#include <QTextCursor>
 #include "ui/Controls.h"
 #include "ui/ProjectTabs.h"
 #include "ui/ToolHeaderBar.h"
@@ -1330,6 +1332,56 @@ private slots:
         shoot(window_.get(), "object-selection");
         QTest::keyClick(canvas, Qt::Key_Tab);
         QCOMPARE(session().wandMode(), WandMode::Wand);
+    }
+
+    void typeToolTypesOnTheCanvas() {
+        window_->canvas()->fit(true);
+        window_->selectTool(Tool::Type);
+        session().setPaletteColor(QColor(30, 60, 160), false);
+        auto* bar = window_->findChild<QWidget*>(QStringLiteral("TypeControls"));
+        QVERIFY(bar && bar->isVisible());
+        auto* size = bar->findChild<NumberControl*>(QStringLiteral("TypeSize"));
+        QVERIFY(size);
+        emit size->valueEdited(48);
+        CanvasView* canvas = window_->canvas();
+        const QPoint at = canvas->viewPoint(QPointF(40, 120)).toPoint();
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at);
+        QVERIFY(session().textDraft().has_value());
+        CanvasTextEditor* editor = canvas->textEditor();
+        QVERIFY(editor && editor->isVisible());
+        QTest::keyClicks(editor, QStringLiteral("Hello"));
+        QTest::keyClick(editor, Qt::Key_Return);
+        QTest::keyClicks(editor, QStringLiteral("world"));
+        QCOMPARE(session().textDraft()->style.content, QStringLiteral("Hello\nworld"));
+        // Color the second line from the bar's picker.
+        QTextCursor cursor = editor->textCursor();
+        cursor.setPosition(6);
+        cursor.setPosition(11, QTextCursor::KeepAnchor);
+        editor->setTextCursor(cursor);
+        QCOMPARE(session().textDraft()->selectionLength, 5);
+        session().openTextColorPicker();
+        session().sampleIntoColorPicker(QColor(220, 40, 40));
+        session().closeColorPicker(true);
+        QCOMPARE(session().textDraft()->style.colorAt(7), QColor(220, 40, 40));
+        QCOMPARE(session().textDraft()->style.colorAt(1), QColor(30, 60, 160));
+        shoot(window_.get(), "type-editing");
+        auto* done = bar->findChild<QPushButton*>();
+        Q_UNUSED(done);
+        QTest::keyClick(editor, Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(!session().textDraft());
+        QTest::qWait(10);
+        QVERIFY(!canvas->textEditor());
+        const Layer* layer = session().activeLayer();
+        QCOMPARE(layer->name, QStringLiteral("Hello world"));
+        QVERIFY(liveText(*layer).has_value());
+        QCOMPARE(liveText(*layer)->fontSize, 48.0);
+        shoot(window_.get(), "type-done");
+        // A click on it edits it again.
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, canvas->viewPoint(layer->transform.center()).toPoint());
+        QVERIFY(session().textDraft().has_value());
+        QCOMPARE(session().textDraft()->layerID, layer->id);
+        QTest::keyClick(canvas->textEditor(), Qt::Key_Escape);
+        QVERIFY(!session().textDraft());
     }
 
     void shapeToolDrawsAndEditsShapes() {

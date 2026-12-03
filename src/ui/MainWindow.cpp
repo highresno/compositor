@@ -166,6 +166,10 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
         if (adjustmentMenu_ && adjustmentMenu_->menuAction()->isEnabled()) adjustmentMenu_->popup(at);
     });
     connect(page->layers, &LayersPanel::editAdjustmentRequested, this, &MainWindow::editLayerAdjustment);
+    connect(page->layers, &LayersPanel::editTextRequested, this, [this] {
+        selectTool(Tool::Type);
+        session_->editActiveText();
+    });
     page->splitter->addWidget(canvasArea);
     page->splitter->addWidget(page->layers);
     page->splitter->setStretchFactor(0, 1);
@@ -484,6 +488,7 @@ void MainWindow::selectTool(Tool tool) {
     if (tool != tool_ && session_) {
         session_->resolveGradient();
         session_->cancelShape();
+        session_->finishText();
         if (tool == Tool::Shape) session_->adoptShapeKindFromSelection();
     }
     tool_ = tool;

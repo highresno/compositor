@@ -691,6 +691,10 @@ void LayerListView::mouseDoubleClickEvent(QMouseEvent* event) {
     if (layer->hasAdjustment() && (g.thumbnail.contains(point) || g.details.contains(point))) {
         session_->selectLayers({layer->id}, layer->id);
         emit editAdjustmentRequested(layer->id);
+    } else if (liveText(*layer) && (g.thumbnail.contains(point) || g.details.contains(point))) {
+        // Text opens for typing on the canvas.
+        session_->selectLayers({layer->id}, layer->id);
+        emit editTextRequested(layer->id);
     } else if (g.name.united(g.details).contains(point)) {
         session_->selectLayers({layer->id}, layer->id);
         renameActiveLayer();

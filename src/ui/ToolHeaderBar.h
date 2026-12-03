@@ -7,6 +7,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QFontComboBox;
 class QPushButton;
 class QLabel;
 class QStackedWidget;
@@ -41,6 +42,8 @@ private:
     void syncGradient();
     QWidget* makeShapeControls();
     void syncShape();
+    QWidget* makeTypeControls();
+    void syncType();
     void syncMove();
     void showAlignPopup();
     void syncBrush();
@@ -112,6 +115,17 @@ private:
     QWidget* shapeRadiusGroup_ = nullptr;
     NumberControl* shapeRadius_ = nullptr;
     QCheckBox* shapeSmoothing_ = nullptr;
+    // The Type bar.
+    QWidget* type_ = nullptr;
+    ::QFontComboBox* typeFont_ = nullptr;
+    NumberControl* typeSize_ = nullptr;
+    QToolButton* typeColor_ = nullptr;
+    SegmentedControl* typeAlignment_ = nullptr;
+    NumberControl* typeTracking_ = nullptr;
+    NumberControl* typeLeading_ = nullptr;
+    QWidget* typeEditing_ = nullptr;
+    QPushButton* typeEdit_ = nullptr;
+    bool syncingType_ = false;
     class QCheckBox* sampleRing_ = nullptr;
     QComboBox* cropRatio_ = nullptr;
     QLabel* cropSize_ = nullptr;

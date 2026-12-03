@@ -30,6 +30,7 @@ signals:
     void unavailable(const QString& feature);
     void adjustmentMenuRequested(const QPoint& globalPosition); // The footer's adjustment button.
     void editAdjustmentRequested(const QUuid& id);
+    void editTextRequested(const QUuid& id);
 
 private:
     QWidget* buildHeader();

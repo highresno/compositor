@@ -109,6 +109,7 @@ public:
 signals:
     // A double-click on an adjustment layer's thumbnail opens its settings.
     void editAdjustmentRequested(const QUuid& id);
+    void editTextRequested(const QUuid& id);
 
 protected:
     void mousePressEvent(QMouseEvent* event) override;

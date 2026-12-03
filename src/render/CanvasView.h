@@ -179,7 +179,17 @@ private:
     bool cameraRawToolArmed() const;
     bool cameraRawDrag_ = false;
     std::optional<bool> gradientDrag_;
-    bool shapeDragging_ = false;     // Dragging the pending gradient's line: true for its end, false for its start.
+    bool shapeDragging_ = false;
+    // The Type tool: a press, and the box a drag from it draws; the editor while text is typed.
+    std::optional<QPointF> typePress_;
+    QPointF typePointer_;
+    QPointer<class CanvasTextEditor> textEditor_;
+    void syncTextEditor();
+public:
+    // The box being dragged out for paragraph text, in view coordinates.
+    std::optional<QRectF> typeBox() const;
+    class CanvasTextEditor* textEditor() const;
+private:     // Dragging the pending gradient's line: true for its end, false for its start.
     void beginGradientDrag(QPointF point);          // A Camera Raw eyedropper, targeted drag or guide under way.
     bool rgbSplitDrag_ = false;           // Dragging RGB Split's Radial center, or Volumetric Light's light.
     void sampleColor(QPointF point);

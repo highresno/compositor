@@ -306,18 +306,18 @@ QImage shapeImage(const ShapeStyle& style, QSize size) {
 }
 
 std::optional<ShapeStyle> liveShape(const Layer& layer) {
-    if (!layer.hasShape() || layer.image.isNull() || layer.image.cacheKey() != layer.shapeImageKey) return std::nullopt;
+    if (!layer.hasShape() || layer.image.isNull() || layer.image.cacheKey() != layer.liveImageKey) return std::nullopt;
     return ShapeStyle::fromJson(layer.extra.value(QStringLiteral("shape")).toObject());
 }
 
 void setLayerShape(Layer& layer, const std::optional<ShapeStyle>& style) {
     if (!style) {
         layer.extra.remove(QStringLiteral("shape"));
-        layer.shapeImageKey = 0;
+        layer.liveImageKey = 0;
         return;
     }
     layer.extra.insert(QStringLiteral("shape"), style->toJson());
-    layer.shapeImageKey = layer.image.cacheKey();
+    layer.liveImageKey = layer.image.cacheKey();
 }
 
 } // namespace pe

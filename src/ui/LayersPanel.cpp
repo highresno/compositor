@@ -82,6 +82,7 @@ LayersPanel::LayersPanel(EditorSession* session, QWidget* parent) : QWidget(pare
     model_ = new LayerListModel(session_, this);
     list_ = new LayerListView(session_, model_, this);
     connect(list_, &LayerListView::editAdjustmentRequested, this, &LayersPanel::editAdjustmentRequested);
+    connect(list_, &LayerListView::editTextRequested, this, &LayersPanel::editTextRequested);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
