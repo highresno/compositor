@@ -55,7 +55,7 @@ QToolButton#ToolRailButton:pressed {
     background: {{color.control.pressed}};
 }
 
-QPushButton#ToolbarPill {
+QPushButton#ToolbarPill, QPushButton#ToolHeaderButton {
     background: {{color.control.pill}};
     border: none;
     border-radius: {{size.radius.pill}}px;
@@ -63,11 +63,11 @@ QPushButton#ToolbarPill {
     padding: 0 10px;
 }
 
-QPushButton#ToolbarPill:pressed {
+QPushButton#ToolbarPill:pressed, QPushButton#ToolHeaderButton:pressed {
     background: {{color.control.pressed}};
 }
 
-QPushButton#ToolbarPill:disabled {
+QPushButton#ToolbarPill:disabled, QPushButton#ToolHeaderButton:disabled {
     background: {{color.control.pillDisabled}};
     color: {{color.ink.disabled}};
 }
@@ -293,4 +293,30 @@ QToolButton#PaletteButton:pressed {
 
 #ToolHeaderNote {
     color: {{color.ink.muted}};
+}
+
+/* Expand, Contract and Feather in the selection tools' bar: icons together in one pill. */
+#SelectionModifyPill {
+    border-radius: {{size.radius.control}}px;
+    background: {{color.control.pill}};
+}
+
+QToolButton#SelectionModifyButton {
+    border: none;
+    background: transparent;
+    min-width: {{size.toolHeader.pressureButton}}px;
+    min-height: {{size.toolHeader.pressureButton}}px;
+}
+
+QToolButton#SelectionModifyButton:pressed {
+    background: {{color.control.pressed}};
+    border-radius: {{size.radius.control}}px;
+}
+
+#ToolHeaderDivider {
+    background: {{color.divider}};
+    min-width: 1px;
+    max-width: 1px;
+    min-height: {{size.toolHeader.divider}}px;
+    max-height: {{size.toolHeader.divider}}px;
 }

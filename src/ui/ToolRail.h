@@ -22,6 +22,8 @@ public:
     void setCurrentTool(Tool tool);
     // The color swatches, under the tools.
     void setPalette(QWidget* palette);
+    // A tool whose button shows its current kind (the Marquee's ellipse, the Polygonal Lasso).
+    void setToolIcon(Tool tool, Icon icon);
 
 signals:
     void toolSelected(Tool tool);
@@ -37,6 +39,7 @@ private:
     QGridLayout* grid_ = nullptr;
     QButtonGroup* group_ = nullptr;
     QList<QToolButton*> buttons_;
+    QHash<int, Icon> iconOverrides_;
     int columns_ = 0;
     QWidget* palette_ = nullptr;
     QVBoxLayout* outer_ = nullptr;

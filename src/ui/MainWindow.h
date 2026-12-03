@@ -69,6 +69,8 @@ private:
     StatusBar* status_ = nullptr;
     QSplitter* splitter_ = nullptr;
     QList<QAction*> documentActions_;
+    enum class SelectionAmount { Expand, Contract, Feather };
+    void askSelectionAmount(SelectionAmount operation);
     QList<QPushButton*> zoomButtons_;
     QList<std::pair<QAction*, std::function<bool()>>> layerActions_;
     QAction* visibilityAction_ = nullptr;

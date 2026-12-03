@@ -49,6 +49,9 @@ QString iconName(Icon icon) {
     case Icon::FilterNone: return QStringLiteral("filter.none");
     case Icon::PenPressure: return QStringLiteral("pen.pressure");
     case Icon::SwapColors: return QStringLiteral("colors.swap");
+    case Icon::SelectionExpand: return QStringLiteral("selection.expand");
+    case Icon::SelectionContract: return QStringLiteral("selection.contract");
+    case Icon::SelectionFeather: return QStringLiteral("selection.feather");
     }
     return {};
 }

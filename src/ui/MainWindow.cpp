@@ -5,6 +5,7 @@
 #include "render/CanvasView.h"
 #include "theme/Theme.h"
 #include "ui/ColorPalette.h"
+#include "ui/Controls.h"
 #include "ui/LayersPanel.h"
 #include "ui/NewCanvasPanel.h"
 #include "ui/StatusBar.h"
@@ -14,6 +15,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDialog>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
@@ -22,6 +24,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QImageReader>
+#include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
@@ -134,6 +137,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new Edit
     buildToolbar();
     buildMenus();
     connect(rail_, &ToolRail::toolSelected, this, &MainWindow::selectTool);
+    connect(header_, &ToolHeaderBar::selectionShapesChanged, this, [this] {
+        rail_->setToolIcon(Tool::Marquee, session_->marqueeKind == OutlineKind::Ellipse ? Icon::ToolMarqueeEllipse : Icon::ToolMarquee);
+        rail_->setToolIcon(Tool::Lasso, session_->lassoKind == OutlineKind::Polygonal ? Icon::ToolLassoPolygon : Icon::ToolLasso);
+    });
     connect(session_, &EditorSession::documentChanged, this, &MainWindow::refresh);
     connect(session_, &EditorSession::fileChanged, this, &MainWindow::refresh);
     connect(session_, &EditorSession::activeLayerChanged, this, &MainWindow::refresh);
@@ -413,7 +420,27 @@ void MainWindow::buildMenus() {
                                       : session_->selectedLayerIDs().size() > 1 ? tr("&Delete Layers")
                                                                                  : tr("&Delete Layer");
                            }});
-    menuBar()->addMenu(tr("&Select"));
+    QMenu* select = menuBar()->addMenu(tr("&Select"));
+    {
+        const auto addSelectAction = [&](const QString& text, const QList<QKeySequence>& keys, auto slot, std::function<bool()> enabled) {
+            QAction* action = add(select, text, keys, slot, false);
+            layerActions_.append({action, std::move(enabled)});
+            return action;
+        };
+        addSelectAction(tr("&All"), {QKeySequence(Qt::CTRL | Qt::Key_A)}, [session] { session->selectAll(); },
+                        [session] { return session->canEditSelection(); });
+        addSelectAction(tr("&Deselect"), {QKeySequence(Qt::CTRL | Qt::Key_D)}, [session] { session->deselect(); },
+                        [session] { return session->canEditSelection() && session->selection(); });
+        addSelectAction(tr("&Inverse"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I)}, [session] { session->invertSelection(); },
+                        [session] { return session->canEditSelection() && session->selection(); });
+        select->addSeparator();
+        addSelectAction(tr("&Expand…"), {}, [this] { askSelectionAmount(SelectionAmount::Expand); },
+                        [session] { return session->canModifySelection(); });
+        addSelectAction(tr("&Contract…"), {}, [this] { askSelectionAmount(SelectionAmount::Contract); },
+                        [session] { return session->canModifySelection(); });
+        addSelectAction(tr("&Feather…"), {}, [this] { askSelectionAmount(SelectionAmount::Feather); },
+                        [session] { return session->canModifySelection(); });
+    }
     menuBar()->addMenu(tr("Fil&ter"));
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
@@ -478,6 +505,50 @@ void MainWindow::buildMenus() {
     none->setShortcut(QKeySequence(Qt::Key_A));
     connect(none, &QAction::triggered, this, [this] { selectTool(Tool::Idle); });
     addAction(none);
+}
+
+// Select › Expand, Contract and Feather ask for an amount in pixels (SelectionAmountSheet).
+void MainWindow::askSelectionAmount(SelectionAmount operation) {
+    if (!session_->canModifySelection()) return;
+    const int maximum = operation == SelectionAmount::Feather ? 250 : 500;
+    const QString name = operation == SelectionAmount::Expand ? tr("Expand") : operation == SelectionAmount::Contract ? tr("Contract") : tr("Feather");
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("SelectionAmountPanel"));
+    dialog.setWindowTitle(tr("%1 Selection").arg(name));
+    auto* layout = new QVBoxLayout(&dialog);
+    const int padding = int(Theme::size(QStringLiteral("size.selectionAmount.padding")));
+    layout->setContentsMargins(padding, padding, padding, padding);
+    layout->setSpacing(int(Theme::size(QStringLiteral("size.selectionAmount.spacing"))));
+    auto* amount = new NumberControl(tr("Amount"), 1, maximum, true, tr("px"), &dialog);
+    int value = std::min(session_->selectionModifyAmount, maximum);
+    amount->setValue(value);
+    layout->addWidget(amount);
+    auto* hint = new QLabel(tr("Enter a whole number from 1 to %1 px.").arg(maximum), &dialog);
+    hint->setObjectName(QStringLiteral("ToolHeaderNote"));
+    hint->setVisible(false);
+    layout->addWidget(hint);
+    auto* buttons = new QHBoxLayout;
+    auto* cancel = new QPushButton(tr("Cancel"), &dialog);
+    auto* ok = new QPushButton(tr("OK"), &dialog);
+    ok->setObjectName(QStringLiteral("PrimaryButton"));
+    ok->setDefault(true);
+    buttons->addWidget(cancel);
+    buttons->addStretch(1);
+    buttons->addWidget(ok);
+    layout->addLayout(buttons);
+    dialog.setFixedWidth(int(Theme::size(QStringLiteral("size.selectionAmount.width"))));
+    connect(amount, &NumberControl::valueEdited, &dialog, [&value](int v) { value = v; });
+    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+    connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
+    amount->field()->setFocus();
+    amount->field()->selectAll();
+    if (dialog.exec() != QDialog::Accepted || value < 1 || value > maximum) return;
+    session_->selectionModifyAmount = value;
+    switch (operation) {
+    case SelectionAmount::Expand: session_->expandSelection(value); break;
+    case SelectionAmount::Contract: session_->contractSelection(value); break;
+    case SelectionAmount::Feather: session_->featherSelection(value); break;
+    }
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event) {

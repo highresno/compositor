@@ -2,6 +2,7 @@
 // tool's drags on the canvas. Screenshots of each state go to the folder in PE_TEST_SHOTS, when it's set.
 
 #include "document/EditorSession.h"
+#include "document/Flatten.h"
 #include "icons/SvgIconProvider.h"
 #include "render/CanvasView.h"
 #include "theme/Theme.h"
@@ -342,6 +343,80 @@ private slots:
             if (action->text() == QLatin1String("Disable Mask")) action->trigger();
         QVERIFY(!session().document()->layer(id)->mask->enabled);
         menu->close();
+    }
+
+    void marqueeDrawsMovesAndClears() {
+        addPixels(session(), "Red", QRectF(0, 0, 400, 300), Qt::red);
+        QTest::keyClick(window_.get(), Qt::Key_M);
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        const auto at = [&](double x, double y) { return canvas->viewPoint(QPointF(x, y)).toPoint(); };
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(50, 50));
+        QTest::mouseMove(canvas, at(100, 80));
+        QTest::mouseMove(canvas, at(150, 120));
+        QVERIFY(session().lassoDraft());
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(150, 120));
+        QCOMPARE(session().history().undoLabel(), QString("Rectangular Marquee"));
+        const QRectF box = session().selection()->path.boundingRect();
+        QVERIFY2(std::abs(box.left() - 50) <= 1 && std::abs(box.right() - 150) <= 1, qPrintable(QString::number(box.left())));
+        // The bar offers Deselect once something is selected.
+        QPushButton* deselect = nullptr;
+        for (QPushButton* button : window_->toolHeader()->findChildren<QPushButton*>(QStringLiteral("ToolHeaderButton")))
+            if (button->text() == QLatin1String("Deselect")) deselect = button;
+        QVERIFY(deselect && deselect->isVisible());
+        shoot(window_.get(), "marquee");
+        // Shift adds an ellipse; dragging inside moves the outline.
+        session().marqueeKind = OutlineKind::Ellipse;
+        QTest::mousePress(canvas, Qt::LeftButton, Qt::ShiftModifier, at(200, 150));
+        QTest::mouseMove(canvas, at(260, 200));
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::ShiftModifier, at(260, 200));
+        QCOMPARE(session().history().undoLabel(), QString("Elliptical Marquee"));
+        QVERIFY(session().canMoveSelection(QPointF(230, 175)));
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(100, 100));
+        QTest::mouseMove(canvas, at(110, 100));
+        QTest::mouseMove(canvas, at(120, 100));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(120, 100));
+        QCOMPARE(session().history().undoLabel(), QString("Move Selection"));
+        // Delete clears the pixels inside.
+        QTest::keyClick(canvas, Qt::Key_Delete);
+        QCOMPARE(session().history().undoLabel(), QString("Clear"));
+        QCOMPARE(flattenDocument(*session().document()).pixel(110, 100), qRgb(255, 255, 255));
+        QCOMPARE(flattenDocument(*session().document()).pixel(10, 10), qRgb(255, 0, 0));
+        shoot(window_.get(), "marquee-cleared");
+        // A click without a drag deselects.
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(110, 100));
+        QVERIFY(!session().selection());
+    }
+
+    void polygonalLassoAndSelectMenu() {
+        QTest::keyClick(window_.get(), Qt::Key_L);
+        session().lassoKind = OutlineKind::Polygonal;
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        const auto at = [&](double x, double y) { return canvas->viewPoint(QPointF(x, y)).toPoint(); };
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(50, 50));
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(250, 60));
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(150, 250));
+        QTest::mouseMove(canvas, at(100, 200));
+        QCOMPARE(session().lassoDraft()->points.size(), 3);
+        shoot(window_.get(), "polygonal-lasso");
+        // A click on the first corner closes it.
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(50, 50) + QPoint(2, 2));
+        QCOMPARE(session().history().undoLabel(), QString("Polygonal Lasso"));
+        // The Select menu.
+        QAction* inverse = nullptr;
+        QAction* deselect = nullptr;
+        for (QAction* action : window_->findChildren<QAction*>()) {
+            if (action->text() == QLatin1String("&Inverse")) inverse = action;
+            if (action->text() == QLatin1String("&Deselect")) deselect = action;
+        }
+        QVERIFY(inverse && deselect);
+        QVERIFY(inverse->isEnabled());
+        inverse->trigger();
+        QCOMPARE(session().history().undoLabel(), QString("Inverse"));
+        QCOMPARE(deselect->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_D));
+        deselect->trigger();
+        QVERIFY(!session().selection());
     }
 
 private:

@@ -46,6 +46,9 @@
     "layers": "stack-2.svg",
     "filter.none": "filter-off.svg",
     "pen.pressure": "pencil.svg",
-    "colors.swap": "arrows-left-right.svg"
+    "colors.swap": "arrows-left-right.svg",
+    "selection.expand": "arrows-maximize.svg",
+    "selection.contract": "arrows-minimize.svg",
+    "selection.feather": "feather.svg"
   }
 }

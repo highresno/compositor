@@ -44,6 +44,8 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         const QColor accent = Theme::color(QStringLiteral("color.accent"));
+        paintSelection(painter);
+        paintLassoDraft(painter);
         const QList<QPointF> handles = canvas_->transformHandles();
         if (handles.size() == 8) {
             // Just the accent line: a dark line behind it read as a grey halo around the box.
@@ -108,6 +110,61 @@ protected:
     }
 
 private:
+    // Marching ants: a white line under an animated black dash.
+    void paintSelection(QPainter& painter) {
+        const auto& selection = session->selection();
+        if (!selection || selection->isEmpty()) return;
+        const QPainterPath path = canvas_->documentToView().map(selection->path);
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.selection.antsLight")), 1));
+        painter.drawPath(path);
+        QPen dash(Theme::color(QStringLiteral("color.selection.antsDark")), 1);
+        const double length = token("size.selection.antsDash");
+        dash.setDashPattern({length, length});
+        dash.setDashOffset(canvas_->antsPhase());
+        painter.setPen(dash);
+        painter.drawPath(path);
+        painter.restore();
+    }
+
+    // The outline being drawn: a white line on a darker, wider one.
+    void paintLassoDraft(QPainter& painter) {
+        const auto& draft = session->lassoDraft();
+        if (!draft || draft->points.isEmpty()) return;
+        const QTransform toView = canvas_->documentToView();
+        QList<QPointF> points;
+        for (const QPointF& p : draft->points) points.append(toView.map(p));
+        if (draft->kind == OutlineKind::Polygonal && draft->cursor) points.append(toView.map(*draft->cursor));
+        QPainterPath path;
+        if (draft->kind == OutlineKind::Ellipse && points.size() == 4) {
+            QRectF box(points[0], points[0]);
+            for (const QPointF& p : points) box = box.united(QRectF(p, p));
+            path.addEllipse(box);
+        } else {
+            path.moveTo(points.first());
+            for (qsizetype i = 1; i < points.size(); ++i) path.lineTo(points[i]);
+            if (draft->kind == OutlineKind::Rectangle) path.closeSubpath();
+        }
+        painter.save();
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.selection.draftOuter")), token("size.selection.draftOuterWidth")));
+        painter.drawPath(path);
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.selection.draftInner")), token("size.selection.draftInnerWidth")));
+        painter.drawPath(path);
+        if (draft->kind == OutlineKind::Polygonal) {
+            // The first corner: click it to close the outline.
+            const double side = token("size.selection.polygonHandle");
+            const QPointF first = points.first();
+            painter.setRenderHint(QPainter::Antialiasing, false);
+            painter.setBrush(Theme::color(QStringLiteral("color.selection.antsLight")));
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.selection.antsDark")), 1));
+            painter.drawRect(QRectF(std::round(first.x() - side / 2), std::round(first.y() - side / 2), side, side));
+        }
+        painter.restore();
+    }
+
     CanvasView* canvas_;
 };
 
@@ -130,12 +187,22 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
 #endif
     overlay_ = new CanvasOverlay(this);
     overlay_->raise();
+    antsTimer_.setInterval(int(Theme::size(QStringLiteral("size.selection.antsInterval"))));
+    connect(&antsTimer_, &QTimer::timeout, this, [this] {
+        antsPhase_ = (antsPhase_ + 1) % 8;
+        overlay_->update();
+    });
 }
 
 void CanvasView::setTool(Tool tool) {
     if (drag_) finishTransformDrag(true);
     if (painting_) finishBrush();
     tipDrag_.reset();
+    if (session_) {
+        if (selectionDragStart_) finishSelectionDrag();
+        session_->cancelLasso();
+    }
+    selectionDragging_ = false;
     tool_ = tool;
     updateCursor();
     overlay_->update();
@@ -178,6 +245,7 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::overlayChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::activeLayerChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushPainted, this, &CanvasView::brushPainted);
+        connect(session_, &EditorSession::selectionDraftChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushSettingsChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::colorPickerChanged, this, [this] {
             updateCursor();
@@ -196,6 +264,8 @@ void CanvasView::documentChanged() {
     const auto& document = session_ ? session_->document() : std::optional<Document>();
     if (!document) {
         flattened_ = {};
+        flattenedFrom_.reset();
+        updateAntsTimer();
         lastDocumentID_ = {};
         lastDocumentSize_ = {};
         refreshView();
@@ -203,10 +273,17 @@ void CanvasView::documentChanged() {
         emit viewportChanged();
         return;
     }
-    flattened_ = flattenDocument(session_->displayDocument());
+    // A change to the selection alone leaves the picture as it was.
+    Document shown = session_->displayDocument();
+    shown.selection.reset();
+    if (!flattenedFrom_ || flattened_.isNull() || !(*flattenedFrom_ == shown)) {
+        flattened_ = flattenDocument(shown);
+        flattenedFrom_ = std::move(shown);
 #ifdef PE_HAS_RHI
-    if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) surface->setDocumentImage(flattened_);
+        if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) surface->setDocumentImage(flattened_);
 #endif
+    }
+    updateAntsTimer();
     // A new document, or one whose canvas changed size, fits the window again (stopping at 100%).
     if (document->id != lastDocumentID_ || document->size() != lastDocumentSize_) {
         lastDocumentID_ = document->id;
@@ -347,6 +424,17 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && tool_ == Tool::Move) beginTransformDrag(event->position(), event->modifiers());
     if (event->button() == Qt::LeftButton && tool_ == Tool::Brush && !tipDrag_) beginBrush(event->position(), event->modifiers(), 1);
     if (event->button() == Qt::RightButton && tool_ == Tool::Brush && !painting_) beginTipDrag(event->position(), event->modifiers());
+    if (event->button() == Qt::LeftButton && isSelectionTool()) selectionMouseDown(event->position(), event->modifiers(), 1);
+}
+
+void CanvasView::mouseDoubleClickEvent(QMouseEvent* event) {
+    // A double-click closes the Polygonal Lasso's outline.
+    if (event->button() == Qt::LeftButton && isSelectionTool() && session_ && session_->lassoDraft() &&
+        session_->lassoDraft()->kind == OutlineKind::Polygonal) {
+        selectionMouseDown(event->position(), event->modifiers(), 2);
+        return;
+    }
+    mousePressEvent(event);
 }
 
 void CanvasView::mouseMoveEvent(QMouseEvent* event) {
@@ -374,6 +462,23 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         dragTip(event->position(), event->modifiers());
         return;
     }
+    if (selectionDragStart_) {
+        dragSelection(event->position(), event->modifiers());
+        return;
+    }
+    if (isSelectionTool() && session_ && session_->lassoDraft()) {
+        const QPointF pixel = documentPoint(event->position());
+        switch (session_->lassoDraft()->kind) {
+        case OutlineKind::Freehand:
+            if (selectionDragging_) session_->extendLasso(pixel);
+            break;
+        case OutlineKind::Polygonal: session_->moveLassoCursor(pixel); break;
+        case OutlineKind::Rectangle:
+        case OutlineKind::Ellipse:
+            if (selectionDragging_) dragMarqueeDraft(pixel, event->modifiers());
+            break;
+        }
+    }
     if (tool_ == Tool::Brush) overlay_->update();
     updateCursor();
 }
@@ -382,6 +487,11 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
     if (drag_ && event->button() == Qt::LeftButton) finishTransformDrag(true);
     if (painting_ && event->button() == Qt::LeftButton) finishBrush();
     if (event->button() == Qt::LeftButton) sampling_ = false;
+    if (event->button() == Qt::LeftButton && selectionDragStart_) finishSelectionDrag();
+    if (event->button() == Qt::LeftButton && selectionDragging_) {
+        selectionDragging_ = false;
+        if (session_ && session_->lassoDraft() && session_->lassoDraft()->kind != OutlineKind::Polygonal) session_->finishLasso();
+    }
     if (tipDrag_ && event->button() == Qt::RightButton) {
         tipDrag_.reset();
         hoverPoint_ = event->position();
@@ -407,6 +517,7 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         return;
     }
     const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
+    if (handleSelectionKey(event->key(), modifiers)) return;
     // Arrow keys nudge the layer a pixel, ten with Shift; Alt moves a copy, leaving the layer where it was.
     const int key = event->key();
     if (session_ && tool_ == Tool::Move && !drag_ && (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down) &&
@@ -453,6 +564,11 @@ void CanvasView::focusOutEvent(QFocusEvent* event) {
     if (drag_) finishTransformDrag(true);
     if (painting_) finishBrush();
     tipDrag_.reset();
+    if (session_) {
+        if (selectionDragStart_) finishSelectionDrag();
+        if (session_->lassoDraft() && session_->lassoDraft()->kind != OutlineKind::Polygonal) session_->cancelLasso();
+    }
+    selectionDragging_ = false;
     updateCursor();
     QWidget::focusOutEvent(event);
 }
@@ -683,8 +799,148 @@ void CanvasView::updateCursor() {
     else if (session_ && session_->colorPicker()) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Brush) setCursor(Qt::CrossCursor);
-    else if (tool_ == Tool::Move && !drag_ && rect().contains(hoverPoint_.toPoint())) setCursor(transformCursor(hoverPoint_));
+    else if (isSelectionTool()) {
+        // Inside the selection in New mode, a drag moves the outline.
+        const Qt::KeyboardModifiers held = QGuiApplication::queryKeyboardModifiers();
+        const bool moves = selectionDragStart_ ||
+                           (session_ && !session_->lassoDraft() &&
+                            session_->selectionMode(held & Qt::ShiftModifier, held & Qt::AltModifier) == SelectionMode::Replace &&
+                            session_->canMoveSelection(documentPoint(hoverPoint_)));
+        setCursor(moves ? Qt::SizeAllCursor : Qt::CrossCursor);
+    } else if (tool_ == Tool::Move && !drag_ && rect().contains(hoverPoint_.toPoint())) setCursor(transformCursor(hoverPoint_));
     else if (!drag_) unsetCursor();
+}
+
+// MARK: - Marquee and Lasso (EditorCanvas.swift, lasso parts)
+
+QTransform CanvasView::documentToView() const {
+    const QPointF origin = viewPoint(QPointF(0, 0));
+    const double scale = viewport_.zoom();
+    return QTransform(scale, 0, 0, scale, origin.x(), origin.y());
+}
+
+void CanvasView::updateAntsTimer() {
+    const bool active = session_ && session_->selection() && !session_->selection()->isEmpty();
+    if (active && !antsTimer_.isActive()) antsTimer_.start();
+    else if (!active) antsTimer_.stop();
+    overlay_->update();
+}
+
+// Freehand and the Marquee start an outline to drag; Polygonal adds a corner a click and closes on a click near the
+// first corner or a double-click. The modifiers at the first press pick the mode: Shift adds, Alt subtracts.
+void CanvasView::selectionMouseDown(QPointF point, Qt::KeyboardModifiers modifiers, int clickCount) {
+    if (!session_ || !session_->document()) return;
+    // A Shift held at the press means Add; for the Marquee it squares only once pressed afresh.
+    marqueeConstrainArmed_ = !(modifiers & Qt::ShiftModifier);
+    marqueeDragPixel_.reset();
+    marqueeMoveStart_.reset();
+    const QPointF pixel = documentPoint(point);
+    const auto& draft = session_->lassoDraft();
+    if (draft && draft->kind == OutlineKind::Polygonal) {
+        const QPointF first = viewPoint(draft->points.first());
+        if (clickCount >= 2 || (draft->points.size() >= 3 && QLineF(point, first).length() <= token("size.selection.closeDistance")))
+            session_->finishLasso();
+        else
+            session_->extendLasso(pixel);
+        return;
+    }
+    const SelectionMode mode = session_->selectionMode(modifiers & Qt::ShiftModifier, modifiers & Qt::AltModifier);
+    // In New mode, dragging inside the selection moves its outline instead of drawing.
+    if (mode == SelectionMode::Replace && session_->canMoveSelection(pixel) && session_->beginSelectionMove()) {
+        selectionDragStart_ = pixel;
+        updateCursor();
+        return;
+    }
+    const OutlineKind kind = tool_ == Tool::Marquee ? session_->marqueeKind : session_->lassoKind;
+    session_->beginLasso(pixel, mode, kind);
+    selectionDragging_ = kind != OutlineKind::Polygonal;
+}
+
+// Reshapes the Marquee. Alt subtracts (chosen at the press), so it never draws from the center. Shift squares the box,
+// except a Shift already held when the drag began, which chose Add, until it has been let go and pressed again.
+void CanvasView::dragMarqueeDraft(QPointF pixel, Qt::KeyboardModifiers modifiers) {
+    if (!(modifiers & Qt::ShiftModifier)) marqueeConstrainArmed_ = true;
+    const auto& draft = session_->lassoDraft();
+    const QPointF previous = marqueeDragPixel_.value_or(pixel);
+    marqueeDragPixel_ = pixel;
+    if (!spaceHeld_ || !draft || !draft->anchor || draft->points.isEmpty()) {
+        marqueeMoveStart_.reset();
+        session_->dragMarquee(pixel, marqueeConstrainArmed_ && (modifiers & Qt::ShiftModifier), false);
+        return;
+    }
+    // Space held: the box keeps its size and follows the pointer, its corners on whole pixels.
+    if (!marqueeMoveStart_) {
+        QRectF box(draft->points.first(), draft->points.first());
+        for (const QPointF& p : draft->points) box = box.united(QRectF(p, p));
+        const QPointF anchor = *draft->anchor;
+        const QPointF far(anchor.x() == box.left() ? box.right() : box.left(), anchor.y() == box.top() ? box.bottom() : box.top());
+        marqueeMoveStart_ = MarqueeMove{previous, anchor, QSizeF(far.x() - anchor.x(), far.y() - anchor.y())};
+    }
+    const QPointF moved(std::round(marqueeMoveStart_->anchor.x() + pixel.x() - marqueeMoveStart_->pixel.x()),
+                        std::round(marqueeMoveStart_->anchor.y() + pixel.y() - marqueeMoveStart_->pixel.y()));
+    session_->moveMarqueeAnchor(moved);
+    session_->dragMarquee(moved + QPointF(marqueeMoveStart_->size.width(), marqueeMoveStart_->size.height()), false, false);
+}
+
+// Moves a dragged selection so the pixel grabbed sits under the pointer. Shift keeps the move on one axis: whichever
+// way the drag has gone further.
+void CanvasView::dragSelection(QPointF point, Qt::KeyboardModifiers modifiers) {
+    if (!selectionDragStart_ || !session_) return;
+    QPointF offset = documentPoint(point) - *selectionDragStart_;
+    if (modifiers & Qt::ShiftModifier) {
+        if (std::abs(offset.x()) >= std::abs(offset.y())) offset.setY(0);
+        else offset.setX(0);
+    }
+    session_->moveSelection(offset);
+}
+
+void CanvasView::finishSelectionDrag() {
+    if (!selectionDragStart_ || !session_) return;
+    selectionDragStart_.reset();
+    const bool moved = session_->selection() != session_->selectionMoveOrigin();
+    session_->endSelectionMove();
+    // A click without a drag deselects, as anywhere else with the selection tools.
+    if (!moved) session_->deselect();
+    updateCursor();
+}
+
+bool CanvasView::handleSelectionKey(int key, Qt::KeyboardModifiers modifiers) {
+    if (!session_) return false;
+    if (session_->lassoDraft()) {
+        // Esc drops the outline, Enter closes it, Backspace takes back the last corner.
+        if (key == Qt::Key_Escape) {
+            session_->cancelLasso();
+            selectionDragging_ = false;
+            return true;
+        }
+        if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+            session_->finishLasso();
+            selectionDragging_ = false;
+            return true;
+        }
+        if (key == Qt::Key_Backspace || key == Qt::Key_Delete) {
+            if (session_->lassoDraft()->kind == OutlineKind::Polygonal) session_->removeLastLassoPoint();
+            return true;
+        }
+        return false;
+    }
+    // Delete: clears the selection when there is one; otherwise deletes the targeted mask, or the selected layers.
+    if ((key == Qt::Key_Delete || key == Qt::Key_Backspace) && !(modifiers & (Qt::ControlModifier | Qt::AltModifier))) {
+        if (session_->selection()) session_->clearSelectedPixels();
+        else if (session_->isMaskSelected()) session_->deleteLayerMask();
+        else session_->deleteSelectedLayers();
+        return true;
+    }
+    // Arrow keys nudge the outline a pixel, ten with Shift.
+    const bool arrow = key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down;
+    if (arrow && isSelectionTool() && !selectionDragStart_ && session_->selection() && !session_->selection()->isEmpty() &&
+        !(modifiers & (Qt::ControlModifier | Qt::AltModifier))) {
+        const double step = (modifiers & Qt::ShiftModifier) ? 10 : 1;
+        session_->nudgeSelection(key == Qt::Key_Left ? -step : key == Qt::Key_Right ? step : 0,
+                                 key == Qt::Key_Up ? -step : key == Qt::Key_Down ? step : 0);
+        return true;
+    }
+    return false;
 }
 
 // MARK: - Brush

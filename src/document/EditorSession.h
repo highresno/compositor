@@ -205,7 +205,7 @@ public:
     OutlineKind marqueeKind = OutlineKind::Rectangle;
     OutlineKind lassoKind = OutlineKind::Freehand;
     bool selectionAntialiased = true;
-    int selectionModifyAmount = 1; // Size in the options bar, for Expand / Contract / Feather.
+    int selectionModifyAmount = 5; // Size in the options bar, for Expand / Contract / Feather.
     // Shift adds, Alt (with or without Shift) subtracts; otherwise the options bar's mode.
     SelectionMode selectionMode(bool shift, bool alt) const {
         return alt ? SelectionMode::Subtract : shift ? SelectionMode::Add : selectionModeChoice;
@@ -233,6 +233,7 @@ public:
     void moveSelection(QPointF offset); // From the drag's start, in whole pixels; not re-clipped.
     void endSelectionMove();
     bool isMovingSelection() const { return selectionMoveOrigin_.has_value(); }
+    const std::optional<Selection>& selectionMoveOrigin() const { return selectionMoveOrigin_; }
     void nudgeSelection(double dx, double dy);
     bool canModifySelection() const;
     void expandSelection(int amount);   // 1–500, "Expand Selection"

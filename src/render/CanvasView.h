@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document/Document.h"
 #include "document/TransformMath.h"
 #include "document/Viewport.h"
 #include "ui/Tools.h"
@@ -8,6 +9,8 @@
 #include <QPointer>
 #include <QUuid>
 #include <QCursor>
+#include <QTimer>
+#include <QTransform>
 #include <QWidget>
 #include <optional>
 
@@ -45,6 +48,10 @@ public:
     std::optional<QRectF> brushCircle() const;
     std::optional<double> brushHardnessShown() const;
     QPointF dragLabelPoint() const { return dragLabelPoint_; }
+    // Document pixels to view coordinates, for outlines.
+    QTransform documentToView() const;
+    // The marching ants' dash offset, stepped by a timer while a selection shows.
+    int antsPhase() const { return antsPhase_; }
 
 signals:
     void viewportChanged();
@@ -57,6 +64,7 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
@@ -91,6 +99,14 @@ private:
     void beginTipDrag(QPointF point, Qt::KeyboardModifiers modifiers);
     void dragTip(QPointF point, Qt::KeyboardModifiers modifiers);
     QCursor resizeCursor(int handle) const;
+    // Marquee and Lasso.
+    bool isSelectionTool() const { return tool_ == Tool::Marquee || tool_ == Tool::Lasso; }
+    void selectionMouseDown(QPointF point, Qt::KeyboardModifiers modifiers, int clickCount);
+    void dragMarqueeDraft(QPointF pixel, Qt::KeyboardModifiers modifiers);
+    void dragSelection(QPointF point, Qt::KeyboardModifiers modifiers);
+    void finishSelectionDrag();
+    void updateAntsTimer();
+    bool handleSelectionKey(int key, Qt::KeyboardModifiers modifiers);
     static QCursor rotationCursor(double angle);
 
     QPointer<EditorSession> session_;
@@ -120,6 +136,20 @@ private:
         bool hardnessShown;
     };
     std::optional<TipDrag> tipDrag_;
+    // Selection tools.
+    std::optional<Document> flattenedFrom_; // What flattened_ shows, without its selection.
+    std::optional<QPointF> selectionDragStart_; // Moving the outline: the pixel grabbed.
+    bool selectionDragging_ = false;           // Drawing an outline with the button down.
+    bool marqueeConstrainArmed_ = true;        // Shift squares only once pressed after the drag began.
+    std::optional<QPointF> marqueeDragPixel_;
+    struct MarqueeMove {
+        QPointF pixel;
+        QPointF anchor;
+        QSizeF size;
+    };
+    std::optional<MarqueeMove> marqueeMoveStart_; // Space held mid-drag: the box follows the pointer.
+    QTimer antsTimer_;
+    int antsPhase_ = 0;
 };
 
 } // namespace pe

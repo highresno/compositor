@@ -47,7 +47,16 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent) {
 }
 
 void ToolRail::refreshIcons() {
-    for (QToolButton* button : buttons_) button->setIcon(Icons::get(toolInfo(Tool(button->property("tool").toInt())).icon));
+    for (QToolButton* button : buttons_) {
+        const int tool = button->property("tool").toInt();
+        button->setIcon(Icons::get(iconOverrides_.value(tool, toolInfo(Tool(tool)).icon)));
+    }
+}
+
+void ToolRail::setToolIcon(Tool tool, Icon icon) {
+    if (iconOverrides_.value(int(tool), toolInfo(tool).icon) == icon) return;
+    iconOverrides_.insert(int(tool), icon);
+    refreshIcons();
 }
 
 void ToolRail::setCurrentTool(Tool tool) {

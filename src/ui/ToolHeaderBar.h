@@ -27,9 +27,15 @@ public:
     // A pen has been used: the pressure buttons appear, as in the original once a tablet is seen.
     void setPenSeen(bool seen);
 
+signals:
+    void selectionShapesChanged(); // The Marquee's shape or the Lasso's kind was switched.
+
 private:
     QWidget* makeBrushControls();
+    QWidget* makeSelectionControls();
     void syncBrush();
+    void syncSelection();
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
     QPointer<EditorSession> session_;
     Tool tool_ = Tool::Idle;
@@ -47,6 +53,16 @@ private:
     QToolButton* pressureOpacity_ = nullptr;
     QCheckBox* antialias_ = nullptr;
     QLabel* maskNote_ = nullptr;
+    // Marquee and Lasso.
+    QWidget* selection_ = nullptr;
+    SegmentedControl* marqueeShape_ = nullptr;
+    SegmentedControl* lassoShape_ = nullptr;
+    SegmentedControl* selectionMode_ = nullptr;
+    QCheckBox* selectionAntialias_ = nullptr;
+    QWidget* modifyGroup_ = nullptr;
+    NumberControl* modifyAmount_ = nullptr;
+    QLabel* emptyNote_ = nullptr;
+    QWidget* deselect_ = nullptr;
 };
 
 } // namespace pe
