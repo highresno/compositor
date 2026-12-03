@@ -178,6 +178,7 @@ void MainWindow::refresh() {
     for (QPushButton* button : zoomButtons_) button->setEnabled(open);
     const History& history = session_->history();
     for (const auto& [action, enabled] : layerActions_) action->setEnabled(enabled());
+    for (const auto& [action, title] : titledActions_) action->setText(title());
     if (const Layer* active = session_->activeLayer())
         visibilityAction_->setText(active->visible ? tr("&Hide Layer") : tr("&Show Layer"));
     undo_->setEnabled(open && history.canUndo());
@@ -360,14 +361,30 @@ void MainWindow::buildMenus() {
     redo_ = add(edit, tr("&Redo"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), QKeySequence(Qt::CTRL | Qt::Key_Y)},
                 [this] { session_->redo(); }, false);
 
-    menuBar()->addMenu(tr("&Image"));
+    EditorSession* session = session_;
+    QMenu* image = menuBar()->addMenu(tr("&Image"));
+    {
+        QAction* invert = add(image, tr("&Invert"), {QKeySequence(Qt::CTRL | Qt::Key_I)}, [session] { session->invertPixels(); }, false);
+        layerActions_.append({invert, [session] { return session->canInvert(); }});
+        titledActions_.append({invert, [this] { return session_->isMaskSelected() ? tr("&Invert Mask") : tr("&Invert"); }});
+    }
     QMenu* layer = menuBar()->addMenu(tr("&Layer"));
     const auto addLayerAction = [&](const QString& text, const QList<QKeySequence>& keys, auto slot, std::function<bool()> enabled) {
         QAction* action = add(layer, text, keys, slot, false);
         layerActions_.append({action, std::move(enabled)});
         return action;
     };
-    EditorSession* session = session_;
+    addLayerAction(tr("D&uplicate Layer"), {QKeySequence(Qt::CTRL | Qt::Key_J)},
+                   [session] { session->duplicateLayers(session->selectedLayerIDs().values()); },
+                   [session] { return session->canEditLayers() && session->activeLayer(); });
+    layer->addSeparator();
+    QAction* clipping = addLayerAction(tr("Create &Clipping Mask"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G)},
+                                       [session] { session->toggleSelectedClipping(); },
+                                       [session] { return session->canToggleSelectedClipping(); });
+    titledActions_.append({clipping, [this] {
+                               return session_->releasesSelectedClipping() ? tr("Release &Clipping Mask") : tr("Create &Clipping Mask");
+                           }});
+    layer->addSeparator();
     addLayerAction(tr("New Blank &Layer"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N)}, [session] { session->addBlankLayer(); },
                    [session] { return session->canEditLayers(); });
     addLayerAction(tr("&Group Selected Layers"), {QKeySequence(Qt::CTRL | Qt::Key_G)}, [session] { session->groupSelectedLayers(); },
@@ -387,8 +404,15 @@ void MainWindow::buildMenus() {
     addLayerAction(tr("Move Layer &Down"), {QKeySequence(Qt::CTRL | Qt::Key_BracketLeft)}, [session] { session->moveActiveLayer(-1); },
                    [session] { return session->canMoveActiveLayer(-1); });
     layer->addSeparator();
-    addLayerAction(tr("&Delete Layer"), {}, [session] { session->deleteSelectedLayers(); },
-                   [session] { return session->activeLayer() != nullptr; });
+    QAction* deleteAction = addLayerAction(tr("&Delete Layer"), {}, [session] {
+        if (session->isMaskSelected()) session->deleteLayerMask();
+        else session->deleteSelectedLayers();
+    }, [session] { return session->activeLayer() != nullptr; });
+    titledActions_.append({deleteAction, [this] {
+                               return session_->isMaskSelected()                    ? tr("&Delete Layer Mask")
+                                      : session_->selectedLayerIDs().size() > 1 ? tr("&Delete Layers")
+                                                                                 : tr("&Delete Layer");
+                           }});
     menuBar()->addMenu(tr("&Select"));
     menuBar()->addMenu(tr("Fil&ter"));
 

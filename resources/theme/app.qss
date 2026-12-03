@@ -290,3 +290,7 @@ QToolButton#PaletteButton:pressed {
     background: {{color.control.pressed}};
     border-radius: {{size.radius.control}}px;
 }
+
+#ToolHeaderNote {
+    color: {{color.ink.muted}};
+}

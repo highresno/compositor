@@ -168,6 +168,26 @@ public:
     // Where a Shift-click paints a straight line from: the end of the last stroke on the same layer.
     std::optional<QPointF> shiftLineStart() const;
 
+    // MARK: Layer masks (LayerMask.swift). Layers and folders alike take one.
+    bool canEditMask() const;
+    // The mask is the target of painting and inverting, instead of the layer's pixels.
+    bool isMaskSelected() const;
+    void selectLayerTarget(const QUuid& id, bool mask);
+    void addLayerMask(bool revealing = true); // "Add Reveal-All Mask" / "Add Hide-All Mask"
+    void toggleLayerMask();                    // Enable / Disable
+    void deleteLayerMask();
+    // Image › Adjustments › Invert (Ctrl+I): the layer's pixels, or its mask when that's the target.
+    bool canInvert() const;
+    void invertPixels();
+    // Painting a mask, the palette is black (hide) and white (reveal); the foreground is white when this is set.
+    bool maskPaintsWhite() const { return maskPaintWhite_; }
+    // What the swatches show: the palette, or black and white while a mask is the target.
+    QColor paletteColor(bool background) const;
+    // Create / Release Clipping Mask on the selected layers (Alt+Ctrl+G).
+    bool canToggleSelectedClipping() const;
+    bool releasesSelectedClipping() const;
+    void toggleSelectedClipping();
+
     // MARK: Colors (ColorPalette.swift). The foreground color is the Brush's.
     QColor foregroundColor() const { return brushSettings_.color; }
     QColor backgroundColor() const { return backgroundColor_; }
@@ -219,6 +239,8 @@ private:
     std::optional<std::pair<int, qint64>> pendingOpacityDigit_;
     BrushSettings brushSettings_;
     QColor backgroundColor_ = Qt::white;
+    QUuid maskTarget_;
+    bool maskPaintWhite_ = false;
     std::unique_ptr<ColorPickerState> colorPicker_;
     bool brushErasing_ = false;
     std::shared_ptr<BrushStroke> brush_;

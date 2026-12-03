@@ -45,7 +45,11 @@ double brushFalloff(double u);
 class BrushStroke {
 public:
     BrushStroke(const Layer& layer, QSize canvas, const BrushSettings& settings);
+    // Painting the layer's mask: gray on the mask's own grid (a uniform 1×1 mask is first given the layer's pixel
+    // grid). It never grows past the layer.
+    static BrushStroke onMask(const Layer& layer, QSize canvas, const BrushSettings& settings);
     bool isValid() const { return valid_; }
+    bool isMask() const { return mask_; }
     const BrushSettings& settings() const { return settings_; }
     QUuid layerID() const { return layerID_; }
 
@@ -78,7 +82,11 @@ private:
     QRect gridRect(const QRectF& documentRect) const;
     QRectF documentRect(const QRect& gridRect) const;
 
+    BrushStroke() = default;
+    void setUp(const Layer& layer, QSize canvas, const BrushSettings& settings, const QImage* maskPixels);
+
     bool valid_ = false;
+    bool mask_ = false;
     QUuid layerID_;
     BrushSettings settings_;
     QRectF canvas_;

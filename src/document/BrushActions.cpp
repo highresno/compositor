@@ -12,11 +12,13 @@ bool EditorSession::canPaint() const { return paintRefusal().isEmpty() && canEdi
 QString EditorSession::paintRefusal() const {
     const Layer* layer = activeLayer();
     if (!document_ || !layer || !canEditLayers()) return {};
+    const bool mask = isMaskSelected();
     if (selectedLayerIDs().size() > 1) return tr("Several layers are selected. Select just one to paint on it.");
-    if (layer->isGroup)
+    if (layer->isGroup && !mask)
         return tr("“%1” is a folder, which has no pixels of its own. Paint on a layer inside it, or on the folder’s mask.").arg(layer->name);
     if (!document_->isEffectivelyVisible(*layer)) return tr("“%1” is hidden, or inside a hidden folder. Show it to paint on it.").arg(layer->name);
-    if (layer->hasAdjustment()) return tr("“%1” is an adjustment layer, with no pixels to paint. Paint on its mask instead.").arg(layer->name);
+    if (mask && !layer->mask->enabled) return tr("The layer mask is turned off. Shift-click its thumbnail to turn it on, then paint.");
+    if (!mask && layer->hasAdjustment()) return tr("“%1” is an adjustment layer, with no pixels to paint. Paint on its mask instead.").arg(layer->name);
     return {};
 }
 
@@ -32,8 +34,11 @@ bool EditorSession::beginBrushStroke(QPointF point, double pressure, double zoom
     finishOpacityEdit();
     BrushSettings settings = brushSettings_;
     settings.airbrushFalloff = true;
-    settings.erasing = brushErasing_;
-    auto stroke = std::make_shared<BrushStroke>(*activeLayer(), document_->size(), settings);
+    const bool mask = isMaskSelected();
+    settings.erasing = brushErasing_ && !mask;
+    if (mask) settings.color = maskPaintWhite_ ? QColor(Qt::white) : QColor(Qt::black);
+    auto stroke = mask ? std::make_shared<BrushStroke>(BrushStroke::onMask(*activeLayer(), document_->size(), settings))
+                       : std::make_shared<BrushStroke>(*activeLayer(), document_->size(), settings);
     if (!stroke->isValid()) return false;
     brush_ = stroke;
     brushPressure_ = std::isfinite(pressure) ? pressure : 1;
@@ -92,9 +97,14 @@ void EditorSession::endBrushStroke() {
         return;
     }
     const QUuid id = stroke->layerID();
-    edit(stroke->settings().erasing ? QStringLiteral("Erase") : QStringLiteral("Brush Stroke"), [&](Document& doc) {
+    const QString label = stroke->isMask() ? QStringLiteral("Paint Mask") : stroke->settings().erasing ? QStringLiteral("Erase") : QStringLiteral("Brush Stroke");
+    edit(label, [&](Document& doc) {
         Layer* target = doc.layer(id);
         if (!target) return;
+        if (stroke->isMask()) {
+            if (target->mask) target->mask->pixels = result.image;
+            return;
+        }
         target->image = result.image;
         target->transform = result.transform;
         if (result.grownMask && target->mask) target->mask->pixels = *result.grownMask;
@@ -161,8 +171,23 @@ namespace pe {
 
 // MARK: - Colors
 
+QColor EditorSession::paletteColor(bool background) const {
+    if (isMaskSelected()) return (background ? !maskPaintWhite_ : maskPaintWhite_) ? QColor(Qt::white) : QColor(Qt::black);
+    return background ? backgroundColor_ : brushSettings_.color;
+}
+
 void EditorSession::setPaletteColor(const QColor& color, bool background) {
     if (!canEditPalette() || !color.isValid()) return;
+    if (isMaskSelected()) {
+        // A mask is painted black or white: whichever this color is nearer.
+        const bool white = qGray(color.rgb()) >= 128;
+        const bool next = background ? !white : white;
+        if (next != maskPaintWhite_) {
+            maskPaintWhite_ = next;
+            emit paletteChanged();
+        }
+        return;
+    }
     const QColor rgb(color.toRgb().red(), color.toRgb().green(), color.toRgb().blue());
     if (background) {
         if (backgroundColor_ == rgb) return;
@@ -177,6 +202,11 @@ void EditorSession::setPaletteColor(const QColor& color, bool background) {
 
 void EditorSession::swapPaletteColors() {
     if (!canEditPalette()) return;
+    if (isMaskSelected()) {
+        maskPaintWhite_ = !maskPaintWhite_;
+        emit paletteChanged();
+        return;
+    }
     const QColor old = brushSettings_.color;
     setPaletteColor(backgroundColor_, false);
     setPaletteColor(old, true);
@@ -184,12 +214,19 @@ void EditorSession::swapPaletteColors() {
 
 void EditorSession::resetPaletteColors() {
     if (!canEditPalette()) return;
+    if (isMaskSelected()) {
+        if (maskPaintWhite_) {
+            maskPaintWhite_ = false;
+            emit paletteChanged();
+        }
+        return;
+    }
     setPaletteColor(Qt::black, false);
     setPaletteColor(Qt::white, true);
 }
 
 void EditorSession::openColorPicker(bool background) {
-    if (!canEditPalette()) return;
+    if (!canEditPalette() || isMaskSelected()) return;
     colorPicker_ = std::make_unique<ColorPickerState>(background, background ? backgroundColor_ : brushSettings_.color);
     emit colorPickerChanged();
 }

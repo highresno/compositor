@@ -10,6 +10,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLinearGradient>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -243,6 +244,8 @@ PaletteSwatches::PaletteSwatches(EditorSession* session, QWidget* parent) : QWid
     connect(reset_, &QToolButton::clicked, session_, &EditorSession::resetPaletteColors);
     connect(swap_, &QToolButton::clicked, session_, &EditorSession::swapPaletteColors);
     connect(session_, &EditorSession::paletteChanged, this, qOverload<>(&QWidget::update));
+    connect(session_, &EditorSession::activeLayerChanged, this, qOverload<>(&QWidget::update));
+    connect(session_, &EditorSession::documentChanged, this, qOverload<>(&QWidget::update));
     const double swatch = token("size.palette.swatch"), offset = token("size.palette.offset");
     const int buttons = int(token("size.palette.button")) * 2 + 2;
     const int top = int(swatch + offset + token("size.palette.spacing"));
@@ -272,7 +275,7 @@ void PaletteSwatches::paintEvent(QPaintEvent*) {
     const auto swatch = [&](bool background) {
         const QRectF r = swatchRect(background);
         p.setPen(Qt::NoPen);
-        p.setBrush(background ? session_->backgroundColor() : session_->foregroundColor());
+        p.setBrush(session_->paletteColor(background));
         p.drawRoundedRect(r, radius, radius);
         // The thin outline keeps a color that matches what's behind it visible.
         p.setPen(QPen(color("color.palette.outline"), 1));
@@ -298,6 +301,22 @@ void PaletteSwatches::mousePressEvent(QMouseEvent* event) {
     if (ColorPickerState* picker = session_->colorPicker()) {
         Q_UNUSED(picker);
         session_->sampleIntoColorPicker(back ? session_->backgroundColor() : session_->foregroundColor());
+        return;
+    }
+    // Painting a mask, the palette is black or white: a choice of the two rather than a picker.
+    if (session_->isMaskSelected()) {
+        auto* menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->setObjectName(QStringLiteral("MaskColorMenu"));
+        menu->setTitle(back ? tr("Mask background") : tr("Mask foreground"));
+        QPointer<EditorSession> session = session_;
+        connect(menu->addAction(tr("Black · Hide")), &QAction::triggered, this, [session, back] {
+            if (session) session->setPaletteColor(Qt::black, back);
+        });
+        connect(menu->addAction(tr("White · Reveal")), &QAction::triggered, this, [session, back] {
+            if (session) session->setPaletteColor(Qt::white, back);
+        });
+        menu->popup(mapToGlobal(swatchRect(back).bottomLeft().toPoint()));
         return;
     }
     session_->openColorPicker(back);

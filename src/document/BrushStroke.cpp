@@ -32,22 +32,50 @@ namespace {
 constexpr qint64 maxGridPixels = 160'000'000;
 } // namespace
 
-BrushStroke::BrushStroke(const Layer& layer, QSize canvas, const BrushSettings& settings) : layerID_(layer.id), settings_(settings) {
+BrushStroke::BrushStroke(const Layer& layer, QSize canvas, const BrushSettings& settings) {
+    if (!layer.isGroup) setUp(layer, canvas, settings, nullptr);
+}
+
+BrushStroke BrushStroke::onMask(const Layer& layer, QSize canvas, const BrushSettings& settings) {
+    BrushStroke stroke;
+    if (!layer.mask || layer.mask->pixels.isNull()) return stroke;
+    QImage pixels = layer.mask->pixels.convertToFormat(QImage::Format_Grayscale8);
+    if (pixels.size() == QSize(1, 1)) {
+        // A uniform mask can't hold a stroke; it gets the layer's pixel grid first.
+        const QSize grid = layer.image.isNull()
+                               ? QSize(std::max(1, qRound(layer.transform.size.width())), std::max(1, qRound(layer.transform.size.height())))
+                               : layer.image.size();
+        const int value = qGray(pixels.pixel(0, 0));
+        pixels = QImage(grid, QImage::Format_Grayscale8);
+        if (pixels.isNull()) return stroke;
+        pixels.fill(QColor(value, value, value));
+    }
+    stroke.setUp(layer, canvas, settings, &pixels);
+    return stroke;
+}
+
+void BrushStroke::setUp(const Layer& layer, QSize canvas, const BrushSettings& settings, const QImage* maskPixels) {
+    layerID_ = layer.id;
+    settings_ = settings;
+    mask_ = maskPixels != nullptr;
+    if (mask_) settings_.erasing = false;
     canvas_ = QRectF(QPointF(0, 0), QSizeF(canvas));
-    if (layer.isGroup || canvas.isEmpty() || !layer.transform.isValid() || !std::isfinite(settings.diameter) || settings.diameter < 1 ||
+    if (canvas.isEmpty() || !layer.transform.isValid() || !std::isfinite(settings.diameter) || settings.diameter < 1 ||
         settings.diameter > BrushSettings::maxDiameter || !std::isfinite(settings.hardness) || settings.hardness < 0 ||
         settings.hardness > 1 || !std::isfinite(settings.opacity) || settings.opacity < 0.01 || settings.opacity > 1)
         return;
     if (!settings_.antialiased) settings_.hardness = 1; // A pencil is always hard.
     baseTransform_ = layer.transform;
     // A blank layer is painted one pixel per document pixel.
-    originalSize_ = layer.image.isNull()
+    originalSize_ = mask_ ? maskPixels->size()
+                    : layer.image.isNull()
                         ? QSize(std::max(1, qRound(layer.transform.size.width())), std::max(1, qRound(layer.transform.size.height())))
                         : layer.image.size();
     const QTransform originalMapping = layerToDocument(baseTransform_, originalSize_);
     const QRect originalBounds(QPoint(0, 0), originalSize_);
     QRect extent = originalBounds.united(originalMapping.inverted().mapRect(canvas_).toAlignedRect());
-    if (qint64(extent.width()) * extent.height() > maxGridPixels) extent = originalBounds;
+    // A mask stays on its layer's grid.
+    if (mask_ || qint64(extent.width()) * extent.height() > maxGridPixels) extent = originalBounds;
     gridSize_ = extent.size();
     sourceRect_ = originalBounds.translated(-extent.topLeft());
     pixelToDocument_ = QTransform::fromTranslate(extent.x(), extent.y()) * originalMapping;
@@ -60,11 +88,16 @@ BrushStroke::BrushStroke(const Layer& layer, QSize canvas, const BrushSettings& 
     const QPointF center = originalMapping.map(QRectF(extent).center());
     paintTransform_.origin = center - QPointF(paintTransform_.size.width() / 2, paintTransform_.size.height() / 2);
 
-    const bool deep = !layer.image.isNull() && layer.image.depth() > 32;
-    base_ = QImage(gridSize_, deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
-    if (base_.isNull()) return;
-    base_.fill(Qt::transparent);
-    if (!layer.image.isNull()) {
+    const bool deep = !mask_ && !layer.image.isNull() && layer.image.depth() > 32;
+    if (mask_) {
+        base_ = maskPixels->copy();
+        if (base_.isNull()) return;
+    } else {
+        base_ = QImage(gridSize_, deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+        if (base_.isNull()) return;
+        base_.fill(Qt::transparent);
+    }
+    if (!mask_ && !layer.image.isNull()) {
         QPainter painter(&base_);
         painter.setCompositionMode(QPainter::CompositionMode_Source);
         painter.drawImage(sourceRect_.topLeft(), layer.image);
@@ -244,7 +277,19 @@ void BrushStroke::publish() {
     const double opacity = settings_.opacity;
     const QColor color = settings_.color.toRgb();
     const int width = gridSize_.width();
-    if (image_.format() == QImage::Format_ARGB32_Premultiplied) {
+    if (mask_) {
+        // Gray toward the paint's own gray: white reveals, black hides.
+        const double paint = qGray(color.rgb());
+        for (int y = dirty.top(); y <= dirty.bottom(); ++y) {
+            const uchar* src = base_.constScanLine(y);
+            uchar* dst = image_.scanLine(y);
+            const quint16* cov = coverage_.data() + size_t(y) * size_t(width);
+            for (int x = dirty.left(); x <= dirty.right(); ++x) {
+                const double a = cov[x] / 65535.0 * opacity;
+                dst[x] = a <= 0 ? src[x] : uchar(std::lround(paint * a + src[x] * (1 - a)));
+            }
+        }
+    } else if (image_.format() == QImage::Format_ARGB32_Premultiplied) {
         const double cr = color.redF(), cg = color.greenF(), cb = color.blueF();
         for (int y = dirty.top(); y <= dirty.bottom(); ++y) {
             const QRgb* src = reinterpret_cast<const QRgb*>(base_.constScanLine(y));
@@ -302,6 +347,12 @@ QRectF BrushStroke::takeDirtyDocumentRect() {
 BrushStroke::Result BrushStroke::result(const std::optional<LayerMask>& mask) const {
     Result result;
     if (!valid_) return result;
+    if (mask_) {
+        // A mask keeps its grid: the whole of it, painted.
+        result.image = image_;
+        result.transform = baseTransform_;
+        return result;
+    }
     // Half-open bounds of what has any alpha.
     int minX = gridSize_.width(), minY = gridSize_.height(), maxX = -1, maxY = -1;
     const bool deep = image_.format() != QImage::Format_ARGB32_Premultiplied;

@@ -72,6 +72,7 @@ private:
     QList<QPushButton*> zoomButtons_;
     QList<std::pair<QAction*, std::function<bool()>>> layerActions_;
     QAction* visibilityAction_ = nullptr;
+    QList<std::pair<QAction*, std::function<QString()>>> titledActions_; // Titles that follow the state.
     QAction* undo_ = nullptr;
     QAction* redo_ = nullptr;
     Tool tool_ = Tool::Move;

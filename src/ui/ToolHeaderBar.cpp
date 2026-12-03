@@ -40,7 +40,11 @@ ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
 void ToolHeaderBar::setSession(EditorSession* session) {
     if (session_) disconnect(session_, nullptr, this, nullptr);
     session_ = session;
-    if (session_) connect(session_, &EditorSession::brushSettingsChanged, this, &ToolHeaderBar::syncBrush);
+    if (session_) {
+        connect(session_, &EditorSession::brushSettingsChanged, this, &ToolHeaderBar::syncBrush);
+        connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncBrush);
+        connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncBrush);
+    }
     syncBrush();
 }
 
@@ -126,6 +130,10 @@ QWidget* ToolHeaderBar::makeBrushControls() {
             [settingsChange](bool on) { settingsChange([&](BrushSettings& s) { s.antialiased = on; }); });
     row->addWidget(antialias_);
     row->addStretch(1);
+    // Painting a mask, the bar says so.
+    maskNote_ = new QLabel(tr("Mask"), page);
+    maskNote_->setObjectName(QStringLiteral("ToolHeaderNote"));
+    row->addWidget(maskNote_);
     return page;
 }
 
@@ -146,6 +154,7 @@ void ToolHeaderBar::syncBrush() {
     pressureSize_->setChecked(s.pressureSize);
     pressureOpacity_->setChecked(s.pressureOpacity);
     pressureSize_->setVisible(penSeen_);
+    maskNote_->setVisible(session_->isMaskSelected());
     pressureOpacity_->setVisible(penSeen_);
 }
 

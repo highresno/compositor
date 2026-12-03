@@ -8,6 +8,8 @@
 #include <QApplication>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMenu>
+#include <QContextMenuEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScrollBar>
@@ -326,14 +328,16 @@ void LayerRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
             painter->restore();
         }
     }
-    // The active layer's thumbnail is outlined in the accent color, when it's the only one selected.
+    // The active layer's thumbnail (or its mask, when that's the paint target) is outlined in the accent color, when
+    // it's the only one selected.
     if (active && session_->selectedLayerIDs().size() == 1) {
+        const QRect target = session_->isMaskSelected() && !g.mask.isNull() ? g.mask : g.thumbnail;
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         const int border = token("size.layerRow.selectionBorder");
         painter->setPen(QPen(color("color.accent"), border));
         painter->setBrush(Qt::NoBrush);
-        painter->drawRoundedRect(QRectF(g.thumbnail).adjusted(border / 2.0, border / 2.0, -border / 2.0, -border / 2.0), radius, radius);
+        painter->drawRoundedRect(QRectF(target).adjusted(border / 2.0, border / 2.0, -border / 2.0, -border / 2.0), radius, radius);
         painter->restore();
     }
 
@@ -435,6 +439,15 @@ void LayerListView::mousePressEvent(QMouseEvent* event) {
         if (!model_->isFiltering()) session_->toggleGroupExpansion(layer->id);
         return;
     }
+    // The mask thumbnail makes the mask the target; Shift-click turns it off or on.
+    if (!g.mask.isNull() && g.mask.adjusted(-2, -2, 2, 2).contains(point) && !(event->modifiers() & Qt::ControlModifier)) {
+        session_->selectLayerTarget(layer->id, true);
+        if (event->modifiers() & Qt::ShiftModifier) session_->toggleLayerMask();
+        return;
+    }
+    // The layer's own thumbnail makes its pixels the target again.
+    if (g.thumbnail.contains(point) && !(event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)))
+        session_->selectLayerTarget(layer->id, false);
     pressPosition_ = point;
     pressedLayer_ = layer->id;
     if (event->modifiers() & Qt::ControlModifier) {
@@ -600,6 +613,65 @@ void LayerListView::mouseDoubleClickEvent(QMouseEvent* event) {
     }
 }
 
+// Right-click: the row is selected first (its mask, when on the mask thumbnail), then its menu, in the original's order.
+void LayerListView::contextMenuEvent(QContextMenuEvent* event) {
+    const QModelIndex index = indexAt(event->pos());
+    const Layer* layer = model_->layerAt(index.row());
+    if (!layer || !session_->document()) return;
+    const LayerRowGeometry g = LayerRowGeometry::of(visualRect(index), *layer, model_->entryAt(index.row()).depth, session_->document()->size());
+    const QUuid id = layer->id;
+    const bool onMask = !g.mask.isNull() && g.mask.adjusted(-2, -2, 2, 2).contains(event->pos());
+    if (session_->selectedLayerIDs().contains(id) && !onMask && !g.thumbnail.contains(event->pos()))
+        session_->selectLayers(session_->selectedLayerIDs(), id);
+    else
+        session_->selectLayerTarget(id, onMask);
+    const bool isGroup = layer->isGroup;
+
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setObjectName(QStringLiteral("LayerContextMenu"));
+    const auto item = [menu](const QString& title, bool enabled, auto slot) {
+        QAction* action = menu->addAction(title);
+        action->setEnabled(enabled);
+        QObject::connect(action, &QAction::triggered, menu, slot);
+        return action;
+    };
+    EditorSession* session = session_;
+    const bool editable = session->canEditLayers() && session->activeLayer();
+    const bool single = session->selectedLayerIDs().size() == 1;
+    item(tr("Duplicate Layer"), editable, [session] { session->duplicateLayers(session->selectedLayerIDs().values()); });
+    item(tr("Rename…"), editable && single, [this] { renameActiveLayer(); });
+    const QString deleteTitle = session->isMaskSelected() ? tr("Delete Mask") : !single ? tr("Delete Selected Layers") : tr("Delete Layer");
+    item(deleteTitle, editable, [session] {
+        if (session->isMaskSelected()) session->deleteLayerMask();
+        else session->deleteSelectedLayers();
+    });
+    menu->addSeparator();
+    item(session->releasesSelectedClipping() ? tr("Release Clipping Mask") : tr("Create Clipping Mask"), session->canToggleSelectedClipping(),
+         [session] { session->toggleSelectedClipping(); });
+    item(tr("Group Selected Layers"), editable, [session] { session->groupSelectedLayers(); });
+    // A folder right-clicked can be ungrouped: its layers stay where they are, and the folder goes.
+    if (isGroup) item(tr("Ungroup Layers"), session->canUngroupLayers(), [session] { session->ungroupLayers(); });
+    item(tr("Move Out of Folder"), editable && !session->activeLayer()->parentID.isNull(), [session] { session->moveActiveLayerOutOfGroup(); });
+    menu->addSeparator();
+    const bool hasMask = session->activeLayer() && session->activeLayer()->mask.has_value();
+    QMenu* addMask = menu->addMenu(tr("Add Mask"));
+    addMask->setEnabled(session->canEditMask() && !hasMask);
+    connect(addMask->addAction(tr("Reveal All (White)")), &QAction::triggered, menu, [session] { session->addLayerMask(true); });
+    connect(addMask->addAction(tr("Hide All (Black)")), &QAction::triggered, menu, [session] { session->addLayerMask(false); });
+    item(hasMask && !session->activeLayer()->mask->enabled ? tr("Enable Mask") : tr("Disable Mask"), session->canEditMask() && hasMask,
+         [session] { session->toggleLayerMask(); });
+    item(tr("Delete Mask"), session->canEditMask() && hasMask, [session] { session->deleteLayerMask(); });
+    menu->addSeparator();
+    const bool allHidden = std::all_of(session->selectedLayerIDs().cbegin(), session->selectedLayerIDs().cend(), [session](const QUuid& selected) {
+        const Layer* candidate = session->document()->layer(selected);
+        return candidate && !candidate->visible;
+    });
+    item(!single ? (allHidden ? tr("Show Layers") : tr("Hide Layers")) : allHidden ? tr("Show Layer") : tr("Hide Layer"), editable,
+         [session] { session->toggleSelectedLayersVisibility(); });
+    menu->popup(event->globalPos());
+}
+
 void LayerListView::keyPressEvent(QKeyEvent* event) {
     const auto& document = session_->document();
     if (!document) return QListView::keyPressEvent(event);
@@ -613,7 +685,8 @@ void LayerListView::keyPressEvent(QKeyEvent* event) {
     }
     case Qt::Key_Delete:
     case Qt::Key_Backspace:
-        session_->deleteSelectedLayers();
+        if (session_->isMaskSelected()) session_->deleteLayerMask();
+        else session_->deleteSelectedLayers();
         return;
     case Qt::Key_F2:
     case Qt::Key_Return:

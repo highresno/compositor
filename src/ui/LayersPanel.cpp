@@ -10,6 +10,7 @@
 #include <QActionGroup>
 #include <QEnterEvent>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -336,16 +337,21 @@ QWidget* LayersPanel::buildFooter() {
     row->setSpacing(0);
     newLayer_ = footerButton(int(Icon::LayerNew), tr("New blank layer (Ctrl+Shift+N)"));
     newFolder_ = footerButton(int(Icon::FolderNew), tr("Group selected layers (Ctrl+G)"));
-    mask_ = footerButton(int(Icon::Mask), tr("Add layer mask"));
+    mask_ = footerButton(int(Icon::Mask), tr("Add layer mask (Alt-click for a black mask)"));
     adjustment_ = footerButton(int(Icon::LayerAdjustment), tr("New adjustment layer"));
     filterLayer_ = footerButton(int(Icon::LayerFilter), tr("New filter layer"));
     effects_ = footerButton(int(Icon::LayerEffects), tr("Add layer effect"));
     delete_ = footerButton(int(Icon::Delete), tr("Delete selected layer"));
     connect(newLayer_, &QToolButton::clicked, session_, &EditorSession::addBlankLayer);
     connect(newFolder_, &QToolButton::clicked, session_, &EditorSession::groupSelectedLayers);
-    connect(delete_, &QToolButton::clicked, session_, &EditorSession::deleteSelectedLayers);
+    connect(delete_, &QToolButton::clicked, this, [this] {
+        if (session_->isMaskSelected()) session_->deleteLayerMask();
+        else session_->deleteSelectedLayers();
+    });
     // These arrive with their parts of the port.
-    connect(mask_, &QToolButton::clicked, this, [this] { emit unavailable(tr("Layer masks")); });
+    // One click adds a mask, as Photoshop's button does: all white, or with Alt all black.
+    connect(mask_, &QToolButton::clicked, this,
+            [this] { session_->addLayerMask(!(QGuiApplication::queryKeyboardModifiers() & Qt::AltModifier)); });
     connect(adjustment_, &QToolButton::clicked, this, [this] { emit unavailable(tr("Adjustment layers")); });
     connect(filterLayer_, &QToolButton::clicked, this, [this] { emit unavailable(tr("Filter layers")); });
     connect(effects_, &QToolButton::clicked, this, [this] { emit unavailable(tr("Layer effects")); });
@@ -409,10 +415,13 @@ void LayersPanel::refresh() {
     syncOpacity();
     newLayer_->setEnabled(document.has_value());
     newFolder_->setEnabled(document.has_value());
-    // Masks, adjustment and filter layers and effects arrive with their parts of the port.
-    for (QToolButton* button : {mask_, adjustment_, filterLayer_, effects_}) button->setEnabled(false);
+    // Adjustment and filter layers and effects arrive with their parts of the port.
+    mask_->setEnabled(session_->canEditMask() && !active->mask);
+    for (QToolButton* button : {adjustment_, filterLayer_, effects_}) button->setEnabled(false);
     delete_->setEnabled(active != nullptr);
-    delete_->setToolTip(session_->selectedLayerIDs().size() > 1 ? tr("Delete selected layers") : tr("Delete selected layer"));
+    delete_->setToolTip(session_->isMaskSelected()                    ? tr("Delete layer mask")
+                        : session_->selectedLayerIDs().size() > 1 ? tr("Delete selected layers")
+                                                                  : tr("Delete selected layer"));
 }
 
 void LayersPanel::renameActiveLayer() { list_->renameActiveLayer(); }

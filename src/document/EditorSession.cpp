@@ -189,6 +189,7 @@ void EditorSession::resetEditing() {
     brushAnchor_.reset();
     brushPointer_.reset();
     lastBrushPoint_.reset();
+    maskTarget_ = QUuid();
 }
 
 void EditorSession::undo() {
@@ -219,6 +220,7 @@ void EditorSession::setActiveLayer(const QUuid& id) {
     blendPreview_.reset();
     document_->activeLayerID = id;
     if (!selected_.contains(id)) selected_.clear();
+    if (maskTarget_ != id) maskTarget_ = QUuid();
     emit activeLayerChanged();
 }
 
@@ -229,8 +231,12 @@ Document EditorSession::displayDocument() const {
         if (Layer* layer = shown.layer(shown.activeLayerID)) layer->blendMode = *blendPreview_;
     if (brush_)
         if (Layer* layer = shown.layer(brush_->layerID())) {
-            layer->image = brush_->image();
-            layer->transform = brush_->transform();
+            if (brush_->isMask()) {
+                if (layer->mask) layer->mask->pixels = brush_->image();
+            } else {
+                layer->image = brush_->image();
+                layer->transform = brush_->transform();
+            }
         }
     if (transform_) {
         if (transform_->group) {

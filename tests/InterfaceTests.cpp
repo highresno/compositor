@@ -14,6 +14,7 @@
 #include <QApplication>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QToolButton>
@@ -293,6 +294,54 @@ private slots:
         QCOMPARE(session().backgroundColor(), QColor(0, 200, 0));
         QTest::keyClick(window_.get(), Qt::Key_D);
         QCOMPARE(session().foregroundColor(), QColor(Qt::black));
+    }
+
+    void maskButtonThumbnailAndContextMenu() {
+        const QUuid id = addPixels(session(), "Red", QRectF(0, 0, 400, 300), Qt::red);
+        auto* panel = window_->layersPanel();
+        QToolButton* maskButton = nullptr;
+        for (QToolButton* button : panel->findChildren<QToolButton*>(QStringLiteral("LayersFooterButton")))
+            if (button->toolTip().startsWith(QStringLiteral("Add layer mask"))) maskButton = button;
+        QVERIFY(maskButton && maskButton->isEnabled());
+        QTest::mouseClick(maskButton, Qt::LeftButton);
+        QVERIFY(session().document()->layer(id)->mask);
+        QVERIFY(session().isMaskSelected());
+        QVERIFY(!maskButton->isEnabled());
+        auto* list = panel->findChild<LayerListView*>();
+        auto* model = static_cast<LayerListModel*>(list->model());
+        const QRect row = list->visualRect(model->index(0));
+        const LayerRowGeometry g = LayerRowGeometry::of(row, *session().document()->layer(id), 0, session().document()->size());
+        QVERIFY(!g.mask.isNull());
+        // The layer's thumbnail makes the pixels the target, the mask's the mask; Shift-click turns it off.
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, g.thumbnail.center());
+        QVERIFY(!session().isMaskSelected());
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::ShiftModifier, g.mask.center());
+        QVERIFY(session().isMaskSelected());
+        QVERIFY(!session().document()->layer(id)->mask->enabled);
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::ShiftModifier, g.mask.center());
+        QVERIFY(session().document()->layer(id)->mask->enabled);
+        // Painting on it hides the layer there.
+        window_->selectTool(Tool::Brush);
+        CanvasView* canvas = window_->canvas();
+        const QPointF at = canvas->viewPoint(QPointF(200, 150));
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at.toPoint());
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at.toPoint());
+        QCOMPARE(session().history().undoLabel(), QString("Paint Mask"));
+        shoot(window_.get(), "mask-painted");
+        // The row's menu.
+        QContextMenuEvent menuEvent(QContextMenuEvent::Mouse, g.mask.center(), list->viewport()->mapToGlobal(g.mask.center()));
+        QApplication::sendEvent(list->viewport(), &menuEvent);
+        QMenu* menu = nullptr;
+        QTRY_VERIFY((menu = list->findChild<QMenu*>(QStringLiteral("LayerContextMenu"))) != nullptr);
+        QStringList titles;
+        for (QAction* action : menu->actions()) titles << action->text();
+        QVERIFY2(titles.contains(QStringLiteral("Delete Mask")) && titles.contains(QStringLiteral("Disable Mask")) &&
+                     titles.contains(QStringLiteral("Create Clipping Mask")),
+                 qPrintable(titles.join(", ")));
+        for (QAction* action : menu->actions())
+            if (action->text() == QLatin1String("Disable Mask")) action->trigger();
+        QVERIFY(!session().document()->layer(id)->mask->enabled);
+        menu->close();
     }
 
 private:

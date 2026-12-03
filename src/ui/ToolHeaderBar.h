@@ -46,6 +46,7 @@ private:
     QToolButton* pressureSize_ = nullptr;
     QToolButton* pressureOpacity_ = nullptr;
     QCheckBox* antialias_ = nullptr;
+    QLabel* maskNote_ = nullptr;
 };
 
 } // namespace pe
