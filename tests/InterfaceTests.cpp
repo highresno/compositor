@@ -14,6 +14,7 @@
 #include "ui/ToolHeaderBar.h"
 
 #include <QApplication>
+#include <QDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -484,6 +485,39 @@ private slots:
         search->trigger();
         QTest::keyClick(palette->field(), Qt::Key_Escape);
         QVERIFY(!palette->isVisible());
+    }
+
+    void canvasSizeAndImageSizeDialogs() {
+        const auto action = [&](const QString& prefix) -> QAction* {
+            for (QAction* a : window_->findChildren<QAction*>())
+                if (a->text().remove(QLatin1Char('&')).startsWith(prefix)) return a;
+            return nullptr;
+        };
+        action("Canvas Size")->trigger();
+        QDialog* dialog = nullptr;
+        QTRY_VERIFY((dialog = window_->findChild<QDialog*>()) != nullptr && dialog->isVisible());
+        auto* width = dialog->findChild<QLineEdit*>(QStringLiteral("CanvasWidthField"));
+        QVERIFY(width);
+        width->selectAll();
+        QTest::keyClicks(width, "500");
+        shoot(dialog, "canvas-size");
+        for (QPushButton* b : dialog->findChildren<QPushButton*>())
+            if (b->text() == QLatin1String("OK")) b->click();
+        QCOMPARE(session().document()->width, 500);
+        QCOMPARE(session().history().undoLabel(), QString("Canvas Size"));
+        QTRY_VERIFY(!dialog || !dialog->isVisible());
+        QTest::qWait(10);
+        action("Image Size")->trigger();
+        QDialog* image = nullptr;
+        QTRY_VERIFY((image = window_->findChild<QDialog*>()) != nullptr && image->isVisible());
+        auto* imageWidth = image->findChild<QLineEdit*>(QStringLiteral("ImageWidthField"));
+        imageWidth->selectAll();
+        QTest::keyClicks(imageWidth, "250");
+        shoot(image, "image-size");
+        for (QPushButton* b : image->findChildren<QPushButton*>())
+            if (b->text() == QLatin1String("Resize")) b->click();
+        QCOMPARE(session().document()->width, 250);
+        QCOMPARE(session().document()->height, 150); // Locked to the aspect ratio.
     }
 
 private:

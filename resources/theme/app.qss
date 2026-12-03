@@ -190,7 +190,7 @@ QPushButton#PrimaryButton:disabled {
 }
 
 /* New canvas (welcome) */
-#NewCanvasTitle {
+#NewCanvasTitle, #DialogTitle {
     font-size: {{font.size.heading}}px;
     font-weight: {{font.weight.title}};
 }

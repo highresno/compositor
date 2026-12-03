@@ -288,6 +288,26 @@ public:
     // Ctrl+J: the selection's pixels as a new layer in place; with no selection, Duplicate Layer.
     void layerViaCopy();
 
+    // MARK: Image › Canvas Size, Image Size and Trim (CanvasSize.swift, CanvasResizer.swift, ImageResizer.swift,
+    // ImageTrim.swift)
+    // The canvas grows or shrinks around `anchor` (0–8, row-major from the top left); artwork isn't scaled, and what
+    // falls outside stays there. Added canvas is filled with `fill` as a "Canvas Extension" layer at the bottom.
+    // `offset`, when given, moves the content by exactly that much instead (Trim, Crop).
+    bool resizeCanvas(int width, int height, int anchor = 4, std::optional<QColor> fill = std::nullopt,
+                      std::optional<QPointF> offset = std::nullopt, const QString& label = QStringLiteral("Canvas Size"));
+    // Every layer resampled to the new size, each into an upright box; masks with them. With the same pixel size only
+    // the resolution changes.
+    bool resizeImage(int width, int height, double resolution, Sampling sampling = Sampling::High);
+    enum class TrimBasis { TransparentPixels, TopLeftColor, BottomRightColor };
+    struct TrimOptions {
+        TrimBasis basis = TrimBasis::TransparentPixels;
+        bool top = true, bottom = true, left = true, right = true;
+        int tolerance = 0;
+    };
+    // What Trim keeps of the flattened canvas; empty when nothing would remain.
+    QRect trimRect(const TrimOptions& options) const;
+    bool trim(const TrimOptions& options);
+
     // MARK: Colors (ColorPalette.swift). The foreground color is the Brush's.
     QColor foregroundColor() const { return brushSettings_.color; }
     QColor backgroundColor() const { return backgroundColor_; }

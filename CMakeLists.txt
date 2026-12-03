@@ -29,6 +29,7 @@ add_library(pe_core STATIC
     src/document/Selection.cpp
     src/document/SelectionActions.cpp
     src/document/EditActions.cpp
+    src/document/CanvasActions.cpp
     src/document/Viewport.cpp
 )
 target_include_directories(pe_core PUBLIC src)
@@ -50,6 +51,7 @@ set(UI_SOURCES
     src/ui/Controls.cpp
     src/ui/ColorPalette.cpp
     src/ui/CommandPalette.cpp
+    src/ui/ImageDialogs.cpp
     src/ui/LayersPanel.cpp
     src/ui/LayerList.cpp
     src/ui/StatusBar.cpp

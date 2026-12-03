@@ -6,6 +6,7 @@
 #include "theme/Theme.h"
 #include "ui/ColorPalette.h"
 #include "ui/CommandPalette.h"
+#include "ui/ImageDialogs.h"
 #include "ui/Controls.h"
 #include "ui/LayersPanel.h"
 #include "ui/NewCanvasPanel.h"
@@ -404,6 +405,15 @@ void MainWindow::buildMenus() {
         QAction* invert = add(image, tr("&Invert"), {QKeySequence(Qt::CTRL | Qt::Key_I)}, [session] { session->invertPixels(); }, false);
         layerActions_.append({invert, [session] { return session->canInvert(); }});
         titledActions_.append({invert, [this] { return session_->isMaskSelected() ? tr("&Invert Mask") : tr("&Invert"); }});
+        image->addSeparator();
+        QAction* canvasSize = add(image, tr("Can&vas Size…"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C)},
+                                  [this] { showCanvasSizeDialog(this, session_); }, false);
+        layerActions_.append({canvasSize, [session] { return session->canEditLayers(); }});
+        QAction* imageSize = add(image, tr("Image &Size…"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_I)},
+                                 [this] { showImageSizeDialog(this, session_); }, false);
+        layerActions_.append({imageSize, [session] { return session->canEditLayers(); }});
+        QAction* trim = add(image, tr("&Trim…"), {}, [this] { showTrimDialog(this, session_); }, false);
+        layerActions_.append({trim, [session] { return session->canEditLayers(); }});
         image->addSeparator();
         const auto canvasAction = [&](const QString& text, auto slot) {
             QAction* action = add(image, text, {}, slot, false);

@@ -185,6 +185,59 @@ private slots:
         QVERIFY(merged);
         QCOMPARE(merged->pixel(5, 5), qRgb(255, 0, 0));
     }
+    void canvasSizeAroundAnAnchor() {
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        addPixels(session, QRectF(0, 0, 10, 10), Qt::red);
+        QVERIFY(session.resizeCanvas(120, 100, 4, QColor(Qt::blue)));
+        QCOMPARE(session.history().undoLabel(), QString("Canvas Size"));
+        QCOMPARE(session.document()->width, 120);
+        // Centered: everything moved by (10, 10); the added canvas is blue, the old one as it was.
+        QCOMPARE(shown(session, 15, 15), qRgb(255, 0, 0));
+        QCOMPARE(shown(session, 5, 5), qRgb(0, 0, 255));
+        QCOMPARE(shown(session, 60, 50), qRgb(255, 255, 255));
+        QCOMPARE(session.document()->layers.first().name, QString("Canvas Extension"));
+        session.undo();
+        // Shrinking from the bottom right keeps that corner.
+        QVERIFY(session.resizeCanvas(50, 40, 8));
+        QCOMPARE(session.document()->layers.last().transform.origin, QPointF(-50, -40));
+    }
+
+    void imageSizeResamplesLayersAndMasks() {
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        const QUuid id = addPixels(session, QRectF(10, 10, 20, 20), Qt::red);
+        session.addLayerMask(false);
+        QVERIFY(session.resizeImage(200, 160, 144));
+        QCOMPARE(session.history().undoLabel(), QString("Image Size"));
+        const Layer* layer = session.document()->layer(id);
+        QCOMPARE(layer->transform.origin, QPointF(20, 20));
+        QCOMPARE(layer->image.size(), QSize(40, 40));
+        QCOMPARE(session.document()->resolution, 144.0);
+        QCOMPARE(shown(session, 40, 40), qRgb(255, 255, 255)); // Still hidden by its black mask.
+        session.deleteLayerMask();
+        QCOMPARE(shown(session, 40, 40), qRgb(255, 0, 0));
+        // Same pixels, new resolution only.
+        QVERIFY(session.resizeImage(200, 160, 300));
+        QCOMPARE(session.document()->layer(id)->image.size(), QSize(40, 40));
+    }
+
+    void trimAwayTransparentOrSameColor() {
+        EditorSession session;
+        session.newDocument(100, 80, 72, std::nullopt);
+        addPixels(session, QRectF(20, 10, 30, 40), Qt::red);
+        EditorSession::TrimOptions options;
+        QCOMPARE(session.trimRect(options), QRect(20, 10, 30, 40));
+        options.left = false;
+        QCOMPARE(session.trimRect(options), QRect(0, 10, 50, 40));
+        options.left = true;
+        QVERIFY(session.trim(options));
+        QCOMPARE(session.history().undoLabel(), QString("Trim"));
+        QCOMPARE(session.document()->width, 30);
+        QCOMPARE(shown(session, 0, 0), qRgb(255, 0, 0));
+        // Nothing left to trim.
+        QVERIFY(!session.trim(options));
+    }
 };
 
 QTEST_GUILESS_MAIN(EditTests)
