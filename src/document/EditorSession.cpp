@@ -6,6 +6,7 @@
 #include "document/ProjectStore.h"
 
 #include <QFileInfo>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QImageReader>
 #include <QImageWriter>
 #include <cmath>
@@ -59,6 +60,7 @@ QString EditorSession::open(const QString& packagePath) {
 }
 
 QString EditorSession::save(const QString& packagePath) {
+    waitForSave();
     endBrushStroke();
     commitTransform();
     finishOpacityEdit();
@@ -73,7 +75,54 @@ QString EditorSession::save(const QString& packagePath) {
     return {};
 }
 
+QString EditorSession::saveInBackground(const QString& packagePath) {
+    // One save at a time: the next one starts from what the last one left.
+    waitForSave();
+    endBrushStroke();
+    commitTransform();
+    finishOpacityEdit();
+    if (!document_) return QStringLiteral("There is nothing to save.");
+    const QString path = packagePath.isEmpty() ? filePath_ : packagePath;
+    if (path.isEmpty()) return QStringLiteral("Choose where to save the project.");
+    // Layers' images are shared, not copied: the copy is cheap and editing goes on with its own.
+    const Document snapshot = *document_;
+    const int position = history_.position();
+    saveWatcher_ = new QFutureWatcher<QString>(this);
+    const auto finish = [this, path, position] {
+        QFutureWatcher<QString>* watcher = saveWatcher_;
+        if (!watcher) return;
+        saveWatcher_ = nullptr;
+        watcher->disconnect(this);
+        watcher->deleteLater();
+        const QString error = watcher->result();
+        if (error.isEmpty()) {
+            filePath_ = path;
+            savedPosition_ = position;
+            emit fileChanged();
+        }
+        emit saveFinished(error);
+    };
+    connect(saveWatcher_, &QFutureWatcher<QString>::finished, this, finish);
+    finishSave_ = finish;
+    saveWatcher_->setFuture(QtConcurrent::run([snapshot, path] { return ProjectStore::save(snapshot, path); }));
+    return {};
+}
+
+EditorSession::~EditorSession() {
+    // A save in flight finishes writing its file.
+    if (saveWatcher_) saveWatcher_->waitForFinished();
+}
+
+void EditorSession::waitForSave() {
+    if (!saveWatcher_) return;
+    saveWatcher_->waitForFinished();
+    // Deliver the outcome now rather than on the next turn of the event loop.
+    const auto finish = std::exchange(finishSave_, nullptr);
+    if (finish) finish();
+}
+
 void EditorSession::close() {
+    waitForSave();
     resetEditing();
     collapsed_.clear();
     document_.reset();

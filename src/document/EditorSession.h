@@ -1,6 +1,7 @@
 #pragma once
 
 #include "document/Adjustments.h"
+#include <QFutureWatcher>
 #include "document/BrushStroke.h"
 #include "document/ColorPicker.h"
 #include "document/Distort.h"
@@ -35,6 +36,7 @@ class EditorSession : public QObject {
     Q_OBJECT
 public:
     explicit EditorSession(QObject* parent = nullptr);
+    ~EditorSession() override;
 
     const std::optional<Document>& document() const { return document_; }
     QString filePath() const { return filePath_; }
@@ -47,6 +49,11 @@ public:
     QString open(const QString& packagePath);
     // Save to `packagePath`, or to the current file when empty. Returns an error message, or empty on success.
     QString save(const QString& packagePath = {});
+    // The same, written from a copy of the document on a worker thread while editing carries on. Returns an error
+    // only when the save can't start; saveFinished reports how it ended. Only the version captured counts as saved.
+    QString saveInBackground(const QString& packagePath = {});
+    bool isSaving() const { return saveWatcher_ != nullptr; }
+    void waitForSave();
     void close();
 
     // Bring in an image file as a new layer on top, centered (or centered on `center`, in document pixels).
@@ -729,6 +736,7 @@ public:
 signals:
     void documentChanged();
     void fileChanged();
+    void saveFinished(const QString& error);
     void activeLayerChanged();
     void layerListChanged(); // Folders opened or closed: only the panel's list changes.
     void canvasPreviewChanged(); // What the canvas shows changed without the document changing (previews).
@@ -754,6 +762,8 @@ signals:
 
 private:
     std::optional<Document> document_;
+    QFutureWatcher<QString>* saveWatcher_ = nullptr;
+    std::function<void()> finishSave_;
     History history_;
     QString filePath_;
     int savedPosition_ = 0;

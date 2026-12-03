@@ -83,7 +83,7 @@ private:
     void newCanvas();
     void openProject();
     void importImages();
-    bool save(bool asNew);
+    bool save(bool asNew, bool background = false);
     void exportPng();
 public:
     void exportAs();

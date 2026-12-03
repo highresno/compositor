@@ -6,6 +6,8 @@
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
 
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest>
 
 using namespace pe;
@@ -187,6 +189,41 @@ private slots:
         QVERIFY(merged);
         QCOMPARE(merged->pixel(5, 5), qRgb(255, 0, 0));
     }
+    void savingInTheBackgroundKeepsEditing() {
+        EditorSession session;
+        session.newDocument(300, 200, 72, QColor(Qt::white));
+        session.addBlankLayer();
+        QTemporaryDir folder;
+        const QString path = folder.filePath("Background.comp");
+        QSignalSpy finished(&session, &EditorSession::saveFinished);
+        QCOMPARE(session.saveInBackground(path), QString());
+        QVERIFY(session.isSaving());
+        // Editing carries on while it writes; the change made meanwhile isn't counted as saved.
+        session.addBlankLayer();
+        const qsizetype layers = session.document()->layers.size();
+        QVERIFY(finished.wait(10000) || finished.count() == 1);
+        QCOMPARE(finished.first().first().toString(), QString());
+        QVERIFY(!session.isSaving());
+        QCOMPARE(session.filePath(), path);
+        QVERIFY(session.isModified());
+        EditorSession reopened;
+        QCOMPARE(reopened.open(path), QString());
+        QCOMPARE(reopened.document()->layers.size(), layers - 1);
+        // Saving again waits for nothing and counts all of it.
+        QCOMPARE(session.saveInBackground(), QString());
+        session.waitForSave();
+        QVERIFY(!session.isModified());
+        QCOMPARE(finished.count(), 2);
+        // A place that can't be written is reported when the save ends.
+        QFile blocker(folder.filePath("blocker"));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        QCOMPARE(session.saveInBackground(folder.filePath("blocker/x.comp")), QString());
+        session.waitForSave();
+        QVERIFY(!finished.last().first().toString().isEmpty());
+        QCOMPARE(session.filePath(), path);
+    }
+
     void copiedLayersPasteIntoAnotherProject() {
         EditorSession source, target;
         source.newDocument(100, 100, 72, QColor(Qt::white));

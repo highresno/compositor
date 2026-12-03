@@ -264,6 +264,9 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
             if (showing()) refresh();
             else refreshTabs();
         });
+    connect(session, &EditorSession::saveFinished, this, [this](const QString& error) {
+        if (!error.isEmpty()) showError(tr("The project couldn’t be saved"), error);
+    });
     connect(page->canvas, &CanvasView::viewportChanged, this, [this, showing] { if (showing()) refreshStatus(); });
     connect(page->welcome, &NewCanvasPanel::createRequested, this,
             [session](int w, int h, double resolution, std::optional<QColor> background) { session->newDocument(w, h, resolution, background); });
@@ -682,7 +685,7 @@ void MainWindow::openPaths(const QStringList& paths) {
     if (!failures.isEmpty()) showError(tr("Import couldn’t finish"), failures.join(QStringLiteral("\n\n")));
 }
 
-bool MainWindow::save(bool asNew) {
+bool MainWindow::save(bool asNew, bool background) {
     if (!session_->document()) return false;
     QString path = session_->filePath();
     if (asNew || path.isEmpty()) {
@@ -693,7 +696,8 @@ bool MainWindow::save(bool asNew) {
         if (!path.endsWith(QLatin1String(".comp"), Qt::CaseInsensitive)) path += QStringLiteral(".comp");
         rememberFolder(path);
     }
-    const QString error = session_->save(path);
+    // From the menu the file is written while editing goes on; closing waits for it.
+    const QString error = background ? session_->saveInBackground(path) : session_->save(path);
     if (!error.isEmpty()) {
         showError(tr("The project couldn’t be saved"), error);
         return false;
@@ -809,8 +813,8 @@ void MainWindow::buildMenus() {
     add(file, tr("&Open Project…"), {QKeySequence(Qt::CTRL | Qt::Key_O)}, &MainWindow::openProject, false);
     add(file, tr("&Import…"), {}, &MainWindow::importImages, false);
     file->addSeparator();
-    add(file, tr("&Save"), {QKeySequence(Qt::CTRL | Qt::Key_S)}, [this] { save(false); }, true);
-    add(file, tr("Save &As…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S)}, [this] { save(true); }, true);
+    add(file, tr("&Save"), {QKeySequence(Qt::CTRL | Qt::Key_S)}, [this] { save(false, true); }, true);
+    add(file, tr("Save &As…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S)}, [this] { save(true, true); }, true);
     file->addSeparator();
     add(file, tr("&Export PNG…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E)}, &MainWindow::exportPng, true);
     // Ctrl+Alt+Shift+S, Photoshop's long-standing Save for Web; its newer Export As key, Ctrl+Alt+Shift+W, works too.
@@ -1351,6 +1355,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     QList<Page*> order = projects_;
     if (current_) order.move(order.indexOf(current_), 0);
     for (Page* page : order) {
+        page->session->waitForSave(); // A save in flight counts once it's written.
         if (!page->session->isModified()) continue;
         showPage(page);
         if (!confirmDiscard()) {

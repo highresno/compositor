@@ -102,7 +102,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [ ] Large documents: the memory budget scales with your Mac, and a Photoshop file too big to open has its layers cropped to the canvas instead
 - [x] Export As (Ctrl+Alt+Shift+S or Ctrl+Alt+Shift+W): JPEG (quality, background), PNG, TIFF (deflated, straight alpha), a one-page PDF at the print size and Channel Pack, scaled by size fields or 25–200%, with a live preview (Fit, zoom steps, drag, double-click for 100%) and the file size; it starts on the format last used. Still to do: animated GIF, PSD, EXR, CMYK, 16-bit PNG, export layers as PNGs, RGB Split
 - [ ] Export PNG (Shift+Ctrl+E) and Export As (Shift+Alt+Ctrl+S, or Shift+Alt+Ctrl+W) for PNG, JPEG, a one-page PDF at the print size or, with a GIF layer, an animated GIF, scaled if you like, with a live preview, JPEG quality and file size; Channel Pack in Export As packs layers into a PNG's red, green, blue and alpha for game textures, and RGB Split's Split to Layers turns a layer back into those four; right-click layers in the Layers panel to export each as its own PNG, trimmed to its pixels; Copy Merged
-- [ ] Keep working while a project saves
+- [x] Keep working while a project saves
 - [ ] Photoshop-style keyboard shortcuts throughout, remappable in Edit > Keyboard Shortcuts
 - [x] Drag a number's label to scrub its value, as in Photoshop
 - [ ] Automatic updates, signed and notarized

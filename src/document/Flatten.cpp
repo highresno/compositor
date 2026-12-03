@@ -7,6 +7,7 @@
 
 #include <QHash>
 #include <QCache>
+#include <QMutex>
 #include <QPainter>
 
 #include <algorithm>
@@ -52,13 +53,17 @@ QImage maskOnLayerGrid(const Layer& layer, QSize grid) {
     const LayerMask& mask = *layer.mask;
     if (!mask.placement || samePlacement(*mask.placement, layer.transform) || grid.isEmpty()) return mask.pixels;
     static QCache<QString, QImage> cache(256 * 1024 * 1024);
+    static QMutex guard; // Export flattens off the main thread.
     const LayerTransform& at = *mask.placement;
     const auto describe = [](const LayerTransform& t) {
         return QStringLiteral("%1,%2,%3,%4,%5,%6,%7").arg(t.origin.x()).arg(t.origin.y()).arg(t.size.width()).arg(t.size.height())
             .arg(t.rotation).arg(int(t.flipX)).arg(int(t.flipY));
     };
     const QString key = QStringLiteral("%1|%2|%3|%4x%5").arg(mask.pixels.cacheKey()).arg(describe(at), describe(layer.transform)).arg(grid.width()).arg(grid.height());
-    if (const QImage* hit = cache.object(key)) return *hit;
+    {
+        QMutexLocker lock(&guard);
+        if (const QImage* hit = cache.object(key)) return *hit;
+    }
     const int background = maskBackground(mask.pixels);
     QImage canvas(grid, QImage::Format_RGB32);
     if (canvas.isNull()) return mask.pixels;
@@ -70,6 +75,7 @@ QImage maskOnLayerGrid(const Layer& layer, QSize grid) {
         p.drawImage(QPointF(0, 0), mask.pixels.convertToFormat(QImage::Format_RGB32));
     }
     QImage gray = canvas.convertToFormat(QImage::Format_Grayscale8);
+    QMutexLocker lock(&guard);
     cache.insert(key, new QImage(gray), int(std::min<qint64>(qint64(gray.sizeInBytes()), INT_MAX)));
     return gray;
 }
