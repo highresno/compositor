@@ -194,7 +194,17 @@ private:
     QPointF typePointer_;
     QPointer<class CanvasTextEditor> textEditor_;
     void syncTextEditor();
+    // Dragging the text box's edges or corners (handle order, as the Move tool's): the box at the press.
+    struct TextResize {
+        int handle;
+        QRectF start;
+        QPointF pressed;
+    };
+    std::optional<TextResize> textResize_;
+    std::optional<int> textBoxHandleAt(QPointF viewPoint) const;
 public:
+    // The text box's eight handles while text is typed, in view coordinates.
+    QList<QPointF> textBoxHandles() const;
     // The box being dragged out for paragraph text, in view coordinates.
     std::optional<QRectF> typeBox() const;
     class CanvasTextEditor* textEditor() const;

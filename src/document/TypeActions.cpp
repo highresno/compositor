@@ -209,6 +209,17 @@ QRectF EditorSession::textDraftRect() const {
     return QRectF(textDraft_->transform->origin, size * scale);
 }
 
+void EditorSession::setTextBoxRect(const QRectF& rect) {
+    if (!textDraft_ || !rect.isValid() || !std::isfinite(rect.x()) || !std::isfinite(rect.y())) return;
+    const double scale = textDraftScale();
+    const QSizeF box(std::max(16.0, std::round(rect.width() / scale)), std::max(16.0, std::round(rect.height() / scale)));
+    if (box.width() > DocumentLimits::maxSide || box.height() > DocumentLimits::maxSide) return;
+    textDraft_->style.boxSize = box;
+    if (textDraft_->transform) textDraft_->transform->origin = rect.topLeft();
+    else textDraft_->origin = rect.topLeft();
+    emit textChanged();
+}
+
 double EditorSession::textDraftScale() const {
     if (!textDraft_ || !textDraft_->transform || !document_) return 1;
     const Layer* layer = document_->layer(textDraft_->layerID);

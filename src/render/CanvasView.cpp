@@ -70,6 +70,12 @@ protected:
             painter.setPen(pen);
             painter.setBrush(Qt::NoBrush);
             painter.drawRect(QRectF(canvas_->viewPoint(box.topLeft()), canvas_->viewPoint(box.bottomRight())));
+            const double side = token("size.transform.handle");
+            painter.setBrush(Theme::color(QStringLiteral("color.overlay.handleFill")));
+            painter.setRenderHint(QPainter::Antialiasing, false);
+            for (const QPointF& point : canvas_->textBoxHandles())
+                painter.drawRect(QRectF(std::round(point.x() - side / 2), std::round(point.y() - side / 2), side, side));
+            painter.setRenderHint(QPainter::Antialiasing);
         }
         paintSampleRing(painter);
         const QList<QPointF> handles = canvas_->transformHandles();
@@ -549,6 +555,34 @@ void CanvasView::dropGpuSurface() {
 
 CanvasTextEditor* CanvasView::textEditor() const { return textEditor_; }
 
+QList<QPointF> CanvasView::textBoxHandles() const {
+    if (!session_ || !session_->textDraft() || !textEditor_) return {};
+    const QRectF box(viewPoint(session_->textDraftRect().topLeft()), viewPoint(session_->textDraftRect().bottomRight()));
+    QList<QPointF> points;
+    for (const QPointF& unit : TransformMath::handles())
+        points.append(QPointF(box.left() + unit.x() * box.width(), box.top() + unit.y() * box.height()));
+    return points;
+}
+
+// A band along each edge of the box, as the Move tool's box has, rather than only the handle squares.
+std::optional<int> CanvasView::textBoxHandleAt(QPointF point) const {
+    if (!session_ || !session_->textDraft() || !textEditor_) return std::nullopt;
+    const QRectF box(viewPoint(session_->textDraftRect().topLeft()), viewPoint(session_->textDraftRect().bottomRight()));
+    const double reach = std::min(token("size.transform.edgeReach"), std::min(box.width(), box.height()) / 3);
+    if (!box.adjusted(-reach, -reach, reach, reach).contains(point)) return std::nullopt;
+    const bool left = point.x() <= box.left() + reach, right = point.x() >= box.right() - reach;
+    const bool top = point.y() <= box.top() + reach, bottom = point.y() >= box.bottom() - reach;
+    if (left && top) return 0;
+    if (right && top) return 2;
+    if (right && bottom) return 4;
+    if (left && bottom) return 6;
+    if (top) return 1;
+    if (right) return 3;
+    if (bottom) return 5;
+    if (left) return 7;
+    return std::nullopt;
+}
+
 std::optional<QRectF> CanvasView::typeBox() const {
     if (!typePress_ || std::hypot(typePointer_.x() - typePress_->x(), typePointer_.y() - typePress_->y()) <= 4) return std::nullopt;
     return QRectF(*typePress_, typePointer_).normalized();
@@ -883,6 +917,10 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && tool_ == Tool::Gradient && session_) beginGradientDrag(event->position());
     // The Type tool: a press outside the text being typed finishes it; then a click starts text, or a drag a box.
     if (event->button() == Qt::LeftButton && tool_ == Tool::Type && session_ && session_->canEditLayers()) {
+        if (const auto handle = textBoxHandleAt(event->position())) {
+            textResize_ = TextResize{*handle, session_->textDraftRect(), documentPoint(event->position())};
+            return;
+        }
         if (session_->textDraft() && !session_->finishText()) return;
         typePress_ = event->position();
         typePointer_ = event->position();
@@ -925,6 +963,19 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent* event) {
 
 void CanvasView::mouseMoveEvent(QMouseEvent* event) {
     hoverPoint_ = event->position();
+    if (textResize_ && session_) {
+        const QPointF delta = documentPoint(event->position()) - textResize_->pressed;
+        const QPointF unit = TransformMath::handles()[size_t(textResize_->handle)];
+        const QRectF start = textResize_->start;
+        const double least = 16 * session_->textDraftScale();
+        double left = start.left(), top = start.top(), right = start.right(), bottom = start.bottom();
+        if (unit.x() == 0) left = std::min(left + delta.x(), right - least);
+        if (unit.x() == 1) right = std::max(left + least, right + delta.x());
+        if (unit.y() == 0) top = std::min(top + delta.y(), bottom - least);
+        if (unit.y() == 1) bottom = std::max(top + least, bottom + delta.y());
+        session_->setTextBoxRect(QRectF(QPointF(left, top), QPointF(right, bottom)));
+        return;
+    }
     if (panning_) {
         viewport_.translate(event->position() - lastPointer_);
         lastPointer_ = event->position();
@@ -1066,6 +1117,11 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    if (textResize_ && event->button() == Qt::LeftButton) {
+        textResize_.reset();
+        if (textEditor_) textEditor_->setFocus(Qt::MouseFocusReason);
+        return;
+    }
     if (cameraRawDrag_ && event->button() == Qt::LeftButton) {
         cameraRawDrag_ = false;
         if (session_) session_->cameraRawCanvasRelease();
@@ -1591,7 +1647,16 @@ void CanvasView::updateCursor() {
     else if (tool_ == Tool::Eyedropper) setCursor(eyedropperCursor());
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
     else if (isBrushTool() || tool_ == Tool::Gradient || tool_ == Tool::Shape) setCursor(Qt::CrossCursor);
-    else if (tool_ == Tool::Type) setCursor(Qt::IBeamCursor);
+    else if (tool_ == Tool::Type) {
+        const auto handle = textResize_ ? std::optional<int>(textResize_->handle) : textBoxHandleAt(hoverPoint_);
+        if (handle) {
+            const Qt::CursorShape shapes[8] = {Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor, Qt::SizeHorCursor,
+                                               Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor, Qt::SizeHorCursor};
+            setCursor(shapes[*handle]);
+        } else {
+            setCursor(Qt::IBeamCursor);
+        }
+    }
     else if (isSelectionTool()) {
         // Inside the selection in New mode, a drag moves the outline.
         const Qt::KeyboardModifiers held = QGuiApplication::queryKeyboardModifiers();

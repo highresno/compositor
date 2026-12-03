@@ -67,7 +67,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Clone Stamp, aligned or not, sampling one layer or all of them
 - [x] Blur tool, on pixels or masks (Liquify, Blur and Smudge)
 - [x] Gradient tool and Shape tool (rectangles, rounded rectangles, ellipses and lines), which stay editable rather than being rasterized
-- [ ] Type tool (T): inline multiline editing in draggable, resizable paragraph boxes; font, size, color, alignment and spacing in the tool header; transform text and use it as a clipping mask. Done: point text and dragged paragraph boxes typed on the canvas (multiline, with per-letter color and face), font, size, color, alignment, tracking and leading in the tool header, click or double-click to edit again, transformed text that stays editable at its own scale, and the manifest's text record. Still to do: dragging and resizing a box by its edges while typing
+- [x] Type tool (T): inline multiline editing in draggable, resizable paragraph boxes; font, size, color, alignment and spacing in the tool header; transform text and use it as a clipping mask
 - [x] Eyedropper and a full color picker
 
 

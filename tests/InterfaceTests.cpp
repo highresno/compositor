@@ -1364,6 +1364,20 @@ private slots:
         session().closeColorPicker(true);
         QCOMPARE(session().textDraft()->style.colorAt(7), QColor(220, 40, 40));
         QCOMPARE(session().textDraft()->style.colorAt(1), QColor(30, 60, 160));
+        // Dragging the box's right edge turns point text into a paragraph box, wider by the drag.
+        const QList<QPointF> handles = canvas->textBoxHandles();
+        QCOMPARE(handles.size(), 8);
+        const QRectF before = session().textDraftRect();
+        const QPoint edge = handles[3].toPoint();
+        const QPoint further = canvas->viewPoint(canvas->documentPoint(edge) + QPointF(60, 0)).toPoint();
+        QTest::mousePress(canvas, Qt::LeftButton, {}, edge);
+        QTest::mouseMove(canvas, further);
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, further);
+        QVERIFY(session().textDraft().has_value());
+        QVERIFY(session().textDraft()->style.boxSize.has_value());
+        QVERIFY(std::abs(session().textDraftRect().width() - before.width() - 60) <= 2);
+        QVERIFY(std::abs(session().textDraftRect().left() - before.left()) <= 0.5);
+        QCOMPARE(session().textDraft()->style.content, QStringLiteral("Hello\nworld"));
         shoot(window_.get(), "type-editing");
         auto* done = bar->findChild<QPushButton*>();
         Q_UNUSED(done);

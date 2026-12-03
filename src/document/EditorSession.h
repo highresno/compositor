@@ -336,6 +336,8 @@ public:
     void openTextColorPicker();
     // Where the draft sits on the canvas: its box in document pixels, and layer pixels per document pixel.
     QRectF textDraftRect() const;
+    // Dragging the box's edges: point text becomes a box that holds and wraps it; at least 16 pixels a side.
+    void setTextBoxRect(const QRectF& documentRect);
     double textDraftScale() const;
 
     // The picker's color shows on a layer as it moves (a shape's fill or stroke).
