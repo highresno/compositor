@@ -1,0 +1,116 @@
+#pragma once
+
+#include "document/Document.h"
+
+#include <QColor>
+#include <QImage>
+#include <QList>
+#include <QRect>
+#include <QTransform>
+#include <optional>
+#include <vector>
+
+namespace pe {
+
+// The Brush's settings (BrushStroke.swift, BrushSettings).
+struct BrushSettings {
+    double diameter = 40;
+    double hardness = 1;
+    double opacity = 1;   // Caps the whole stroke: overlapping dabs never exceed it.
+    double smoothing = 0; // 0–100: the brush trails the pointer on a string this long, in screen points.
+    QColor color = Qt::black;
+    bool erasing = false;
+    bool pressureSize = false;
+    bool pressureOpacity = false;
+    bool antialiased = true; // Off: a pencil, each pixel painted fully or not at all.
+    bool airbrushFalloff = false;
+
+    double feather() const;
+    // The tip reaches a little past the diameter when soft, so a softer stroke keeps its visible width.
+    double tipDiameter() const;
+    double dabSpacing() const;
+    // What a press of `pressure` (0–1) does to the tip: its size as a share of the full diameter, and its strength.
+    std::pair<double, double> dynamics(double pressure) const;
+
+    static constexpr double maxDiameter = 2100;
+};
+
+// Soft-brush falloff between the hardness radius (u = 0) and the rim (u = 1): a Gaussian that reaches zero at the rim.
+double brushFalloff(double u);
+
+// One stroke of the Brush or Eraser on a layer (BrushStroke.swift). Dabs follow a smooth curve through the pointer's
+// samples and build up a coverage map for the stroke; the layer shows its original pixels plus the color through that
+// coverage (or, erasing, minus it), capped at the stroke's opacity. Paint can go past the layer's edges anywhere on the
+// canvas, and the layer grows to hold it.
+class BrushStroke {
+public:
+    BrushStroke(const Layer& layer, QSize canvas, const BrushSettings& settings);
+    bool isValid() const { return valid_; }
+    const BrushSettings& settings() const { return settings_; }
+    QUuid layerID() const { return layerID_; }
+
+    void append(QPointF documentPoint, double pressure = 1);
+    // Replaces the provisional straight end with the stroke's final curve piece.
+    void flush();
+
+    // The painted pixels so far, on the stroke's own grid, placed by transform().
+    const QImage& image() const { return image_; }
+    const LayerTransform& transform() const { return paintTransform_; }
+    // Where the canvas changed since the last call, in document pixels.
+    QRectF takeDirtyDocumentRect();
+
+    // The layer's new pixels cut to what they cover, and where they go. A stroke that erased everything leaves a null
+    // image. `grownMask` is the layer's mask extended over the new bounds, when it had one and the bounds changed.
+    struct Result {
+        QImage image;
+        LayerTransform transform;
+        std::optional<QImage> grownMask;
+    };
+    Result result(const std::optional<LayerMask>& mask) const;
+
+private:
+    void walk(QPointF point, double pressure);
+    void curve(QPointF start, QPointF end, QPointF before, QPointF after, double pressureA, double pressureB);
+    void dab(QPointF point, double pressure);
+    void drawTail(QPointF from, QPointF to, double pressure);
+    void removeTail();
+    void publish();
+    QRect gridRect(const QRectF& documentRect) const;
+    QRectF documentRect(const QRect& gridRect) const;
+
+    bool valid_ = false;
+    QUuid layerID_;
+    BrushSettings settings_;
+    QRectF canvas_;
+    QSize gridSize_;
+    QRect sourceRect_;           // The layer's original pixels within the grid.
+    QSize originalSize_;
+    LayerTransform baseTransform_;
+    LayerTransform paintTransform_;
+    QTransform pixelToDocument_;
+    QTransform documentToPixel_;
+    double scaleX_ = 1, scaleY_ = 1;
+    QImage base_;  // The layer's pixels on the grid, transparent around them.
+    QImage image_; // base_ with the stroke composed in.
+    std::vector<quint16> coverage_;
+    QRect dirtyGrid_;    // Not yet composed into image_.
+    QRect dirtyCanvas_;  // Composed, not yet reported.
+
+    // Dab walking.
+    std::optional<QPointF> previous_;
+    double previousPressure_ = 1;
+    double distanceToNext_ = 0;
+    QList<QPointF> samples_;
+    QList<double> pressures_;
+    // The provisional tail: coverage under it before it was drawn, and the walk's state then.
+    struct Tail {
+        QRect rect;
+        std::vector<quint16> coverage;
+        std::optional<QPointF> previous;
+        double previousPressure;
+        double distanceToNext;
+    };
+    std::optional<Tail> tail_;
+};
+
+} // namespace pe

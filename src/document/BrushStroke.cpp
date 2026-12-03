@@ -1,0 +1,371 @@
+#include "document/BrushStroke.h"
+
+#include "document/Flatten.h"
+
+#include <QPainter>
+#include <algorithm>
+#include <cmath>
+
+namespace pe {
+
+double BrushSettings::feather() const { return airbrushFalloff && antialiased ? (1 - hardness) * (1 - hardness) : 0; }
+
+double BrushSettings::tipDiameter() const { return diameter * (1 + 0.35 * feather()); }
+
+double BrushSettings::dabSpacing() const {
+    return std::max(0.25, tipDiameter() * (hardness >= 1 ? 0.015 : 0.025 + 0.135 * feather()));
+}
+
+std::pair<double, double> BrushSettings::dynamics(double pressure) const {
+    const double p = std::isfinite(pressure) ? std::clamp(pressure, 0.0, 1.0) : 1.0;
+    // Never smaller than a pixel across, so the lightest touch still leaves a line.
+    return {pressureSize ? std::max(p, std::min(1.0, 1 / diameter)) : 1.0, pressureOpacity ? p : 1.0};
+}
+
+double brushFalloff(double u) {
+    const double k = 2.5;
+    return std::max(0.0, (std::exp(-k * u * u) - std::exp(-k)) / (1 - std::exp(-k)));
+}
+
+namespace {
+// The most pixels a stroke's grid may hold before painting past the layer's edges is left out.
+constexpr qint64 maxGridPixels = 160'000'000;
+} // namespace
+
+BrushStroke::BrushStroke(const Layer& layer, QSize canvas, const BrushSettings& settings) : layerID_(layer.id), settings_(settings) {
+    canvas_ = QRectF(QPointF(0, 0), QSizeF(canvas));
+    if (layer.isGroup || canvas.isEmpty() || !layer.transform.isValid() || !std::isfinite(settings.diameter) || settings.diameter < 1 ||
+        settings.diameter > BrushSettings::maxDiameter || !std::isfinite(settings.hardness) || settings.hardness < 0 ||
+        settings.hardness > 1 || !std::isfinite(settings.opacity) || settings.opacity < 0.01 || settings.opacity > 1)
+        return;
+    if (!settings_.antialiased) settings_.hardness = 1; // A pencil is always hard.
+    baseTransform_ = layer.transform;
+    // A blank layer is painted one pixel per document pixel.
+    originalSize_ = layer.image.isNull()
+                        ? QSize(std::max(1, qRound(layer.transform.size.width())), std::max(1, qRound(layer.transform.size.height())))
+                        : layer.image.size();
+    const QTransform originalMapping = layerToDocument(baseTransform_, originalSize_);
+    const QRect originalBounds(QPoint(0, 0), originalSize_);
+    QRect extent = originalBounds.united(originalMapping.inverted().mapRect(canvas_).toAlignedRect());
+    if (qint64(extent.width()) * extent.height() > maxGridPixels) extent = originalBounds;
+    gridSize_ = extent.size();
+    sourceRect_ = originalBounds.translated(-extent.topLeft());
+    pixelToDocument_ = QTransform::fromTranslate(extent.x(), extent.y()) * originalMapping;
+    documentToPixel_ = pixelToDocument_.inverted();
+    scaleX_ = std::hypot(pixelToDocument_.m11(), pixelToDocument_.m12());
+    scaleY_ = std::hypot(pixelToDocument_.m21(), pixelToDocument_.m22());
+    paintTransform_ = baseTransform_;
+    paintTransform_.size = QSizeF(gridSize_.width() * baseTransform_.size.width() / originalSize_.width(),
+                                  gridSize_.height() * baseTransform_.size.height() / originalSize_.height());
+    const QPointF center = originalMapping.map(QRectF(extent).center());
+    paintTransform_.origin = center - QPointF(paintTransform_.size.width() / 2, paintTransform_.size.height() / 2);
+
+    const bool deep = !layer.image.isNull() && layer.image.depth() > 32;
+    base_ = QImage(gridSize_, deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+    if (base_.isNull()) return;
+    base_.fill(Qt::transparent);
+    if (!layer.image.isNull()) {
+        QPainter painter(&base_);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.drawImage(sourceRect_.topLeft(), layer.image);
+    }
+    image_ = base_;
+    image_.detach();
+    coverage_.assign(size_t(gridSize_.width()) * size_t(gridSize_.height()), 0);
+    valid_ = true;
+}
+
+QRect BrushStroke::gridRect(const QRectF& rect) const {
+    return documentToPixel_.mapRect(rect).toAlignedRect().intersected(QRect(QPoint(0, 0), gridSize_));
+}
+
+QRectF BrushStroke::documentRect(const QRect& rect) const { return pixelToDocument_.mapRect(QRectF(rect)); }
+
+// MARK: - Walking the pointer
+
+void BrushStroke::append(QPointF point, double pressure) {
+    if (!valid_ || !std::isfinite(point.x()) || !std::isfinite(point.y()) || std::abs(point.x()) > 1e7 || std::abs(point.y()) > 1e7) return;
+    if (!samples_.isEmpty() && samples_.last() == point) return;
+    pressure = std::isfinite(pressure) ? std::clamp(pressure, 0.0, 1.0) : 1.0;
+    removeTail();
+    samples_.append(point);
+    pressures_.append(pressure);
+    if (samples_.size() > 4) {
+        samples_.removeFirst();
+        pressures_.removeFirst();
+    }
+    const qsizetype count = samples_.size();
+    if (count == 1) {
+        walk(point, pressure);
+    } else if (count >= 3) {
+        curve(samples_[count - 3], samples_[count - 2], samples_[std::max<qsizetype>(0, count - 4)], samples_[count - 1],
+              pressures_[count - 3], pressures_[count - 2]);
+    }
+    // The newest piece is drawn straight for now, so the stroke never trails the pointer; the curve replaces it.
+    if (count >= 2) drawTail(samples_[count - 2], point, pressure);
+    publish();
+}
+
+void BrushStroke::flush() {
+    if (!valid_) return;
+    removeTail();
+    const qsizetype count = samples_.size();
+    if (count >= 2) {
+        curve(samples_[count - 2], samples_[count - 1], samples_[std::max<qsizetype>(0, count - 3)], samples_[count - 1],
+              pressures_[count - 2], pressures_[count - 1]);
+        samples_ = {samples_[count - 1]};
+        pressures_ = {pressures_[count - 1]};
+    }
+    publish();
+}
+
+// A centripetal Catmull–Rom piece from `start` to `end`, walked in short straight runs.
+void BrushStroke::curve(QPointF start, QPointF end, QPointF before, QPointF after, double pressureA, double pressureB) {
+    const auto knot = [](double t, QPointF a, QPointF b) { return t + std::max(0.0001, std::sqrt(std::hypot(b.x() - a.x(), b.y() - a.y()))); };
+    const auto mix = [](QPointF a, QPointF b, double ta, double tb, double t) {
+        const double wa = (tb - t) / (tb - ta), wb = (t - ta) / (tb - ta);
+        return QPointF(a.x() * wa + b.x() * wb, a.y() * wa + b.y() * wb);
+    };
+    const double t0 = 0, t1 = knot(t0, before, start), t2 = knot(t1, start, end), t3 = knot(t2, end, after);
+    const int pieces = std::max(1, int(std::ceil(std::hypot(end.x() - start.x(), end.y() - start.y()) / 2)));
+    for (int index = 1; index <= pieces; ++index) {
+        const double t = t1 + (t2 - t1) * index / pieces;
+        const QPointF a1 = mix(before, start, t0, t1, t), a2 = mix(start, end, t1, t2, t), a3 = mix(end, after, t2, t3, t);
+        const QPointF b1 = mix(a1, a2, t0, t2, t), b2 = mix(a2, a3, t1, t3, t);
+        const double pressure = pressureA + (pressureB - pressureA) * index / pieces;
+        walk(index == pieces ? end : mix(b1, b2, t1, t2, t), pressure);
+    }
+}
+
+// Evenly spaced dabs along a straight run from the previous dab.
+void BrushStroke::walk(QPointF point, double pressure) {
+    const double spacing = settings_.dabSpacing();
+    if (previous_) {
+        const double dx = point.x() - previous_->x(), dy = point.y() - previous_->y();
+        const double length = std::hypot(dx, dy);
+        if (length > 0) {
+            double distance = distanceToNext_;
+            while (distance <= length) {
+                const double along = distance / length;
+                dab(QPointF(previous_->x() + dx * along, previous_->y() + dy * along),
+                    previousPressure_ + (pressure - previousPressure_) * along);
+                distance += spacing;
+            }
+            distanceToNext_ = distance - length;
+        }
+    } else {
+        dab(point, pressure);
+        distanceToNext_ = spacing;
+    }
+    previous_ = point;
+    previousPressure_ = pressure;
+}
+
+void BrushStroke::drawTail(QPointF from, QPointF to, double pressure) {
+    const double radius = settings_.tipDiameter() / 2 + 2;
+    const QRectF reach = QRectF(from, to).normalized().adjusted(-radius, -radius, radius, radius);
+    Tail tail;
+    tail.rect = gridRect(reach);
+    tail.previous = previous_;
+    tail.previousPressure = previousPressure_;
+    tail.distanceToNext = distanceToNext_;
+    tail.coverage.reserve(size_t(tail.rect.width()) * size_t(std::max(0, tail.rect.height())));
+    for (int y = tail.rect.top(); y <= tail.rect.bottom(); ++y) {
+        const quint16* row = coverage_.data() + size_t(y) * size_t(gridSize_.width());
+        tail.coverage.insert(tail.coverage.end(), row + tail.rect.left(), row + tail.rect.left() + tail.rect.width());
+    }
+    tail_ = std::move(tail);
+    walk(to, pressure);
+}
+
+void BrushStroke::removeTail() {
+    if (!tail_) return;
+    const Tail& tail = *tail_;
+    size_t offset = 0;
+    for (int y = tail.rect.top(); y <= tail.rect.bottom(); ++y) {
+        quint16* row = coverage_.data() + size_t(y) * size_t(gridSize_.width());
+        std::copy_n(tail.coverage.data() + offset, size_t(tail.rect.width()), row + tail.rect.left());
+        offset += size_t(tail.rect.width());
+    }
+    dirtyGrid_ = dirtyGrid_.united(tail.rect);
+    previous_ = tail.previous;
+    previousPressure_ = tail.previousPressure;
+    distanceToNext_ = tail.distanceToNext;
+    tail_.reset();
+}
+
+// MARK: - Dabs
+
+void BrushStroke::dab(QPointF point, double pressure) {
+    const auto [scale, strength] = settings_.dynamics(pressure);
+    if (strength <= 0) return;
+    const double radius = settings_.tipDiameter() / 2 * scale;
+    const QRectF circle(point.x() - radius, point.y() - radius, radius * 2, radius * 2);
+    if (!circle.intersects(canvas_)) return;
+    // On the stroke's grid: an ellipse when the layer is scaled unevenly.
+    const QPointF center = documentToPixel_.map(point);
+    const double rx = std::max(0.5, radius / scaleX_), ry = std::max(0.5, radius / scaleY_);
+    const QRect canvasGrid = gridRect(canvas_);
+    const QRect affected = QRectF(center.x() - rx, center.y() - ry, rx * 2, ry * 2).toAlignedRect().intersected(canvasGrid);
+    if (affected.isEmpty()) return;
+    const double hardness = settings_.hardness;
+    const bool hard = hardness >= 1;
+    const double edge = std::min(rx, ry); // Pixels across the rim, for antialiasing a hard tip.
+    const int width = gridSize_.width();
+    for (int y = affected.top(); y <= affected.bottom(); ++y) {
+        quint16* row = coverage_.data() + size_t(y) * size_t(width);
+        const double dy = (y + 0.5 - center.y()) / ry;
+        for (int x = affected.left(); x <= affected.right(); ++x) {
+            const double dx = (x + 0.5 - center.x()) / rx;
+            const double d = std::sqrt(dx * dx + dy * dy);
+            double value;
+            if (hard) {
+                value = settings_.antialiased ? std::clamp((1 - d) * edge + 0.5, 0.0, 1.0) : (d <= 1 ? 1.0 : 0.0);
+            } else {
+                if (d >= 1) continue;
+                value = d <= hardness ? 1.0 : brushFalloff((d - hardness) / (1 - hardness));
+            }
+            value *= strength;
+            if (value <= 0) continue;
+            const double current = row[x] / 65535.0;
+            // Hard tips keep their silhouette (lighten); soft ones build up within the stroke (screen).
+            const double next = hard ? std::max(current, value) : 1 - (1 - current) * (1 - value);
+            row[x] = quint16(std::lround(std::clamp(next, 0.0, 1.0) * 65535));
+        }
+    }
+    dirtyGrid_ = dirtyGrid_.united(affected);
+}
+
+// Rebuilds the touched part of the picture: the original pixels, then the color through the coverage.
+void BrushStroke::publish() {
+    const QRect dirty = dirtyGrid_.intersected(QRect(QPoint(0, 0), gridSize_));
+    dirtyGrid_ = QRect();
+    if (dirty.isEmpty()) return;
+    const double opacity = settings_.opacity;
+    const QColor color = settings_.color.toRgb();
+    const int width = gridSize_.width();
+    if (image_.format() == QImage::Format_ARGB32_Premultiplied) {
+        const double cr = color.redF(), cg = color.greenF(), cb = color.blueF();
+        for (int y = dirty.top(); y <= dirty.bottom(); ++y) {
+            const QRgb* src = reinterpret_cast<const QRgb*>(base_.constScanLine(y));
+            QRgb* dst = reinterpret_cast<QRgb*>(image_.scanLine(y));
+            const quint16* cov = coverage_.data() + size_t(y) * size_t(width);
+            for (int x = dirty.left(); x <= dirty.right(); ++x) {
+                const double a = cov[x] / 65535.0 * opacity;
+                const QRgb s = src[x];
+                if (a <= 0) {
+                    dst[x] = s;
+                    continue;
+                }
+                const double keep = 1 - a;
+                if (settings_.erasing) {
+                    dst[x] = qRgba(int(std::lround(qRed(s) * keep)), int(std::lround(qGreen(s) * keep)), int(std::lround(qBlue(s) * keep)),
+                                   int(std::lround(qAlpha(s) * keep)));
+                } else {
+                    dst[x] = qRgba(int(std::lround(cr * a * 255 + qRed(s) * keep)), int(std::lround(cg * a * 255 + qGreen(s) * keep)),
+                                   int(std::lround(cb * a * 255 + qBlue(s) * keep)), int(std::lround(a * 255 + qAlpha(s) * keep)));
+                }
+            }
+        }
+    } else {
+        // A 16-bit layer keeps 16 bits a channel where it's painted.
+        const QRgba64 paint = color.rgba64();
+        for (int y = dirty.top(); y <= dirty.bottom(); ++y) {
+            const QRgba64* src = reinterpret_cast<const QRgba64*>(base_.constScanLine(y));
+            QRgba64* dst = reinterpret_cast<QRgba64*>(image_.scanLine(y));
+            const quint16* cov = coverage_.data() + size_t(y) * size_t(width);
+            for (int x = dirty.left(); x <= dirty.right(); ++x) {
+                const double a = cov[x] / 65535.0 * opacity;
+                const QRgba64 s = src[x];
+                if (a <= 0) {
+                    dst[x] = s;
+                    continue;
+                }
+                const double keep = 1 - a;
+                const auto mixed = [&](quint16 own, quint16 colorValue) {
+                    return quint16(std::lround(std::clamp((settings_.erasing ? 0.0 : colorValue * a) + own * keep, 0.0, 65535.0)));
+                };
+                dst[x] = QRgba64::fromRgba64(mixed(s.red(), paint.red()), mixed(s.green(), paint.green()), mixed(s.blue(), paint.blue()),
+                                             mixed(s.alpha(), 65535));
+            }
+        }
+    }
+    dirtyCanvas_ = dirtyCanvas_.united(documentRect(dirty).toAlignedRect().intersected(canvas_.toRect()));
+}
+
+QRectF BrushStroke::takeDirtyDocumentRect() {
+    const QRectF rect = dirtyCanvas_;
+    dirtyCanvas_ = QRect();
+    return rect;
+}
+
+BrushStroke::Result BrushStroke::result(const std::optional<LayerMask>& mask) const {
+    Result result;
+    if (!valid_) return result;
+    // Half-open bounds of what has any alpha.
+    int minX = gridSize_.width(), minY = gridSize_.height(), maxX = -1, maxY = -1;
+    const bool deep = image_.format() != QImage::Format_ARGB32_Premultiplied;
+    for (int y = 0; y < gridSize_.height(); ++y) {
+        int first = -1, last = -1;
+        if (deep) {
+            const QRgba64* row = reinterpret_cast<const QRgba64*>(image_.constScanLine(y));
+            for (int x = 0; x < gridSize_.width(); ++x)
+                if (row[x].alpha() != 0) {
+                    if (first < 0) first = x;
+                    last = x;
+                }
+        } else {
+            const QRgb* row = reinterpret_cast<const QRgb*>(image_.constScanLine(y));
+            for (int x = 0; x < gridSize_.width(); ++x)
+                if (qAlpha(row[x]) != 0) {
+                    if (first < 0) first = x;
+                    last = x;
+                }
+        }
+        if (first < 0) continue;
+        minX = std::min(minX, first);
+        maxX = std::max(maxX, last);
+        minY = std::min(minY, y);
+        maxY = std::max(maxY, y);
+    }
+    if (maxX < 0) {
+        // Nothing left: a blank layer over the canvas.
+        result.transform = baseTransform_;
+        result.transform.origin = QPointF(0, 0);
+        result.transform.size = canvas_.size();
+        result.transform.rotation = 0;
+        result.transform.flipX = result.transform.flipY = false;
+        return result;
+    }
+    const QRect bounds(QPoint(minX, minY), QPoint(maxX, maxY));
+    result.image = image_.copy(bounds).convertToFormat(deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_RGBA8888_Premultiplied);
+    result.transform = baseTransform_;
+    const double sx = baseTransform_.size.width() / originalSize_.width(), sy = baseTransform_.size.height() / originalSize_.height();
+    result.transform.size = QSizeF(bounds.width() * sx, bounds.height() * sy);
+    const QPointF center = pixelToDocument_.map(QRectF(bounds).center());
+    result.transform.origin = center - QPointF(result.transform.size.width() / 2, result.transform.size.height() / 2);
+    // A mask covers its layer's pixels, so it grows with them; the new part takes the mask's background.
+    if (mask && !mask->pixels.isNull() && bounds != sourceRect_ && mask->pixels.size() != QSize(1, 1)) {
+        const QImage& pixels = mask->pixels;
+        qint64 total = 0, count = 0;
+        for (int y = 0; y < pixels.height(); ++y) {
+            const uchar* row = pixels.constScanLine(y);
+            const int step = (y == 0 || y == pixels.height() - 1) ? 1 : std::max(1, pixels.width() - 1);
+            for (int x = 0; x < pixels.width(); x += step) {
+                total += row[x];
+                ++count;
+            }
+        }
+        const int background = count ? int(total / count) >= 128 ? 255 : 0 : 255;
+        QImage grown(bounds.size(), QImage::Format_Grayscale8);
+        grown.fill(QColor(background, background, background));
+        QPainter painter(&grown);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawImage(QRectF(sourceRect_.translated(-bounds.topLeft())), pixels);
+        painter.end();
+        result.grownMask = grown;
+    }
+    return result;
+}
+
+} // namespace pe

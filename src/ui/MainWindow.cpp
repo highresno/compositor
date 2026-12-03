@@ -104,6 +104,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new Edit
     setCentralWidget(root);
 
     canvas_->setSession(session_);
+    header_->setSession(session_);
+    connect(canvas_, &CanvasView::penSeen, header_, [this] { header_->setPenSeen(true); });
+    // A stroke the active layer can't take: explained in a sheet, as the original's alert. Not modal to the app, so
+    // painting simply stops.
+    connect(session_, &EditorSession::paintRefused, this, [this](const QString& message) {
+        auto* box = new QMessageBox(QMessageBox::Information, tr("Can’t Paint Here"), message, QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setWindowModality(Qt::WindowModal);
+        box->open();
+    });
     buildToolbar();
     buildMenus();
     connect(rail_, &ToolRail::toolSelected, this, &MainWindow::selectTool);
@@ -399,9 +409,21 @@ void MainWindow::buildMenus() {
         action->setShortcut(info.shortcut);
         action->setShortcutContext(Qt::WindowShortcut);
         const Tool tool = info.tool;
-        connect(action, &QAction::triggered, this, [this, tool] { selectTool(tool); });
+        connect(action, &QAction::triggered, this, [this, tool] {
+            // B is the Brush in Paint mode; E (below) is the same tool erasing.
+            if (tool == Tool::Brush) session_->setBrushErasing(false);
+            selectTool(tool);
+        });
         addAction(action);
     }
+    auto* eraser = new QAction(this);
+    eraser->setShortcut(QKeySequence(Qt::Key_E));
+    eraser->setShortcutContext(Qt::WindowShortcut);
+    connect(eraser, &QAction::triggered, this, [this] {
+        session_->setBrushErasing(true);
+        selectTool(Tool::Brush);
+    });
+    addAction(eraser);
     auto* none = new QAction(this);
     none->setShortcut(QKeySequence(Qt::Key_A));
     connect(none, &QAction::triggered, this, [this] { selectTool(Tool::Idle); });

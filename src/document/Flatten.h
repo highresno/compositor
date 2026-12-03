@@ -16,5 +16,7 @@ QTransform layerToDocument(const LayerTransform& transform, QSize pixelSize);
 // Premultiplied RGBA, the document's size, transparent where nothing is drawn. This is the reference the GPU
 // canvas is tested against. Adjustment layers and effects are not applied yet.
 QImage flattenDocument(const Document& document);
+// Just `region` of it (in document pixels, cut to the canvas), the same pixels as that part of the whole.
+QImage flattenDocument(const Document& document, const QRect& region);
 
 } // namespace pe

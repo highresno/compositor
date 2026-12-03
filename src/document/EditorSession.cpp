@@ -54,6 +54,7 @@ QString EditorSession::open(const QString& packagePath) {
 }
 
 QString EditorSession::save(const QString& packagePath) {
+    endBrushStroke();
     commitTransform();
     finishOpacityEdit();
     if (!document_) return QStringLiteral("There is nothing to save.");
@@ -184,9 +185,14 @@ void EditorSession::resetEditing() {
     editStart_.reset();
     opacityEditLayer_ = QUuid();
     blendPreview_.reset();
+    brush_.reset();
+    brushAnchor_.reset();
+    brushPointer_.reset();
+    lastBrushPoint_.reset();
 }
 
 void EditorSession::undo() {
+    endBrushStroke();
     commitTransform();
     finishOpacityEdit();
     if (!document_ || editDepth_ > 0 || !history_.canUndo()) return;
@@ -196,6 +202,7 @@ void EditorSession::undo() {
 }
 
 void EditorSession::redo() {
+    endBrushStroke();
     commitTransform();
     finishOpacityEdit();
     if (!document_ || editDepth_ > 0 || !history_.canRedo()) return;
@@ -206,6 +213,7 @@ void EditorSession::redo() {
 
 void EditorSession::setActiveLayer(const QUuid& id) {
     if (!document_ || !document_->layer(id) || document_->activeLayerID == id) return;
+    endBrushStroke();
     commitTransform();
     finishOpacityEdit();
     blendPreview_.reset();
@@ -219,6 +227,11 @@ Document EditorSession::displayDocument() const {
     Document shown = *document_;
     if (blendPreview_)
         if (Layer* layer = shown.layer(shown.activeLayerID)) layer->blendMode = *blendPreview_;
+    if (brush_)
+        if (Layer* layer = shown.layer(brush_->layerID())) {
+            layer->image = brush_->image();
+            layer->transform = brush_->transform();
+        }
     if (transform_) {
         if (transform_->group) {
             for (auto it = transform_->originals.cbegin(); it != transform_->originals.cend(); ++it)

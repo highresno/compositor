@@ -37,27 +37,6 @@ QFrame* divider(QWidget* parent) {
     return line;
 }
 
-// The percent field: Up and Down nudge the value by one, or ten with Shift.
-class PercentField : public QLineEdit {
-public:
-    using QLineEdit::QLineEdit;
-    std::function<void(int)> step;
-
-protected:
-    void keyPressEvent(QKeyEvent* event) override {
-        if ((event->key() == Qt::Key_Up || event->key() == Qt::Key_Down) && step) {
-            const int amount = (event->modifiers() & Qt::ShiftModifier) ? 10 : 1;
-            step(event->key() == Qt::Key_Up ? amount : -amount);
-            return;
-        }
-        if (event->key() == Qt::Key_Escape) {
-            clearFocus();
-            return;
-        }
-        QLineEdit::keyPressEvent(event);
-    }
-};
-
 // A pop-up button with a chevron at its right end, like the original's capsule pop-ups.
 class PopupButton : public QPushButton {
 public:
@@ -90,33 +69,6 @@ protected:
 };
 
 } // namespace
-
-// MARK: - ScrubLabel
-
-void ScrubLabel::enterEvent(QEnterEvent* event) {
-    setCursor(isEnabled() ? Qt::SizeHorCursor : Qt::ArrowCursor);
-    QLabel::enterEvent(event);
-}
-
-void ScrubLabel::mousePressEvent(QMouseEvent* event) {
-    if (event->button() != Qt::LeftButton) return;
-    scrubbing_ = true;
-    lastX_ = event->position().x();
-    emit scrubStarted();
-}
-
-void ScrubLabel::mouseMoveEvent(QMouseEvent* event) {
-    if (!scrubbing_) return;
-    const double delta = event->position().x() - lastX_;
-    lastX_ = event->position().x();
-    if (delta != 0) emit scrubbed((event->modifiers() & Qt::ShiftModifier) ? delta * 10 : delta);
-}
-
-void ScrubLabel::mouseReleaseEvent(QMouseEvent*) {
-    if (!scrubbing_) return;
-    scrubbing_ = false;
-    emit scrubFinished();
-}
 
 // MARK: - Panel
 
@@ -321,7 +273,7 @@ QWidget* LayersPanel::buildAppearance() {
         if (opacity_->signalsBlocked()) return;
         session_->setLayerOpacity(value / 1000.0);
     });
-    auto* field = new PercentField(opacityRow_);
+    auto* field = new StepField(opacityRow_);
     percent_ = field;
     percent_->setObjectName(QStringLiteral("PercentField"));
     percent_->setFixedWidth(token("size.layersPanel.percentField"));

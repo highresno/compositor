@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document/BrushStroke.h"
 #include "document/Document.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
@@ -9,6 +10,7 @@
 #include <QObject>
 #include <QSet>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace pe {
@@ -144,6 +146,27 @@ public:
     void typeOpacityDigit(int digit, qint64 timeMs);
     void setSelectedLayersOpacity(double opacity);
 
+    // MARK: Brush and Eraser (EditorSession+Brush.swift)
+    const BrushSettings& brushSettings() const { return brushSettings_; }
+    void setBrushSettings(BrushSettings settings); // Kept in range; brushSettingsChanged.
+    bool brushErasing() const { return brushErasing_; } // The Brush's Erase mode (E); Paint is B.
+    void setBrushErasing(bool erasing);
+    // [ and ]: a fifth bigger or smaller, at least a pixel. { and }: hardness to the next quarter.
+    void changeBrushSize(bool increase);
+    void changeBrushHardness(bool increase);
+    bool canPaint() const;
+    // Why a stroke can't start on the active layer, for the alert; empty when nothing about it is in the way.
+    QString paintRefusal() const;
+    // `zoom` is the canvas's, so Smoothing's string has the same length on screen at any zoom. False when refused
+    // (paintRefused carries why).
+    bool beginBrushStroke(QPointF point, double pressure = 1, double zoom = 1);
+    void continueBrushStroke(QPointF point, double pressure = 1, double zoom = 1);
+    void endBrushStroke();   // "Brush Stroke" or "Erase", one undo step.
+    void cancelBrushStroke();
+    const BrushStroke* brushStroke() const { return brush_.get(); }
+    // Where a Shift-click paints a straight line from: the end of the last stroke on the same layer.
+    std::optional<QPointF> shiftLineStart() const;
+
     // Where a new layer goes: just above the active layer, or at the top of an active folder.
     static int newLayerIndex(const Document& document);
     // A layer put between a clipping base and its clipped layers joins the clipping group.
@@ -158,6 +181,9 @@ signals:
     void layerListChanged(); // Folders opened or closed: only the panel's list changes.
     void canvasPreviewChanged(); // What the canvas shows changed without the document changing (previews).
     void overlayChanged();       // Transform box, snap lines.
+    void brushPainted(const QRectF& documentRect); // A stroke in progress changed this part of the canvas.
+    void paintRefused(const QString& message);
+    void brushSettingsChanged();
 
 private:
     std::optional<Document> document_;
@@ -175,6 +201,13 @@ private:
     bool transformDuplicate_ = false;
     QList<double> snapX_, snapY_;
     std::optional<std::pair<int, qint64>> pendingOpacityDigit_;
+    BrushSettings brushSettings_;
+    bool brushErasing_ = false;
+    std::shared_ptr<BrushStroke> brush_;
+    std::optional<QPointF> brushAnchor_, brushPointer_;
+    double brushPressure_ = 1;
+    std::optional<std::pair<QPointF, QUuid>> lastBrushPoint_;
+    void appendToBrush(QPointF point, double pressure);
     void resetEditing();
     void changed(); // Tell the interface the document changed (now, or at the end of an open step).
 };

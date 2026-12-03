@@ -22,6 +22,8 @@ add_library(pe_core STATIC
     src/document/LayerActions.cpp
     src/document/TransformActions.cpp
     src/document/TransformMath.cpp
+    src/document/BrushStroke.cpp
+    src/document/BrushActions.cpp
     src/document/Viewport.cpp
 )
 target_include_directories(pe_core PUBLIC src)
@@ -40,6 +42,7 @@ set(UI_SOURCES
     src/ui/MainWindow.cpp
     src/ui/ToolRail.cpp
     src/ui/ToolHeaderBar.cpp
+    src/ui/Controls.cpp
     src/ui/LayersPanel.cpp
     src/ui/LayerList.cpp
     src/ui/StatusBar.cpp
@@ -86,7 +89,7 @@ foreach(target IN ITEMS pe_core pe_ui ${APP_TARGET})
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests)
+foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
     if(MSVC)

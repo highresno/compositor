@@ -1,0 +1,158 @@
+// The Brush and Eraser on the session: starting, continuing and committing a stroke (EditorSession+Brush.swift).
+
+#include "document/EditorSession.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace pe {
+
+bool EditorSession::canPaint() const { return paintRefusal().isEmpty() && canEditLayers(); }
+
+QString EditorSession::paintRefusal() const {
+    const Layer* layer = activeLayer();
+    if (!document_ || !layer || !canEditLayers()) return {};
+    if (selectedLayerIDs().size() > 1) return tr("Several layers are selected. Select just one to paint on it.");
+    if (layer->isGroup)
+        return tr("“%1” is a folder, which has no pixels of its own. Paint on a layer inside it, or on the folder’s mask.").arg(layer->name);
+    if (!document_->isEffectivelyVisible(*layer)) return tr("“%1” is hidden, or inside a hidden folder. Show it to paint on it.").arg(layer->name);
+    if (layer->hasAdjustment()) return tr("“%1” is an adjustment layer, with no pixels to paint. Paint on its mask instead.").arg(layer->name);
+    return {};
+}
+
+bool EditorSession::beginBrushStroke(QPointF point, double pressure, double zoom) {
+    Q_UNUSED(zoom);
+    cancelBrushStroke();
+    commitTransform();
+    if (!canPaint()) {
+        const QString refusal = paintRefusal();
+        if (!refusal.isEmpty()) emit paintRefused(refusal);
+        return false;
+    }
+    finishOpacityEdit();
+    BrushSettings settings = brushSettings_;
+    settings.airbrushFalloff = true;
+    settings.erasing = brushErasing_;
+    auto stroke = std::make_shared<BrushStroke>(*activeLayer(), document_->size(), settings);
+    if (!stroke->isValid()) return false;
+    brush_ = stroke;
+    brushPressure_ = std::isfinite(pressure) ? pressure : 1;
+    appendToBrush(point, brushPressure_);
+    brushAnchor_ = point;
+    brushPointer_ = point;
+    lastBrushPoint_ = std::make_pair(point, stroke->layerID());
+    return true;
+}
+
+void EditorSession::continueBrushStroke(QPointF point, double pressure, double zoom) {
+    if (!brush_) return;
+    brushPointer_ = point;
+    if (std::isfinite(pressure)) brushPressure_ = pressure;
+    // With Smoothing on, the brush trails the pointer on a string and moves only once the string is taut; the
+    // string's length is in screen points, so it feels the same at any zoom.
+    if (brushSettings_.smoothing > 0 && brushAnchor_) {
+        const double radius = brushSettings_.smoothing / std::max(0.01, zoom);
+        const QPointF delta = point - *brushAnchor_;
+        const double distance = std::hypot(delta.x(), delta.y());
+        if (distance <= radius) return;
+        point = *brushAnchor_ + delta * ((distance - radius) / distance);
+        brushAnchor_ = point;
+    }
+    appendToBrush(point, brushPressure_);
+    if (lastBrushPoint_) lastBrushPoint_->first = point;
+}
+
+void EditorSession::appendToBrush(QPointF point, double pressure) {
+    brush_->append(point, pressure);
+    const QRectF dirty = brush_->takeDirtyDocumentRect();
+    if (!dirty.isEmpty()) emit brushPainted(dirty);
+}
+
+void EditorSession::endBrushStroke() {
+    if (!brush_) return;
+    const std::shared_ptr<BrushStroke> stroke = brush_;
+    // Smoothing leaves the brush short of the pointer; the stroke ends where the hand did.
+    if (brushPointer_ && brushAnchor_ && *brushPointer_ != *brushAnchor_ && brushSettings_.smoothing > 0) {
+        appendToBrush(*brushPointer_, brushPressure_);
+        if (lastBrushPoint_) lastBrushPoint_->first = *brushPointer_;
+    }
+    stroke->flush();
+    const QRectF dirty = stroke->takeDirtyDocumentRect();
+    brush_.reset();
+    brushAnchor_.reset();
+    brushPointer_.reset();
+    const Layer* layer = document_ ? document_->layer(stroke->layerID()) : nullptr;
+    if (!layer) {
+        emit canvasPreviewChanged();
+        return;
+    }
+    const BrushStroke::Result result = stroke->result(layer->mask);
+    if (!result.transform.isValid()) {
+        emit canvasPreviewChanged();
+        return;
+    }
+    const QUuid id = stroke->layerID();
+    edit(stroke->settings().erasing ? QStringLiteral("Erase") : QStringLiteral("Brush Stroke"), [&](Document& doc) {
+        Layer* target = doc.layer(id);
+        if (!target) return;
+        target->image = result.image;
+        target->transform = result.transform;
+        if (result.grownMask && target->mask) target->mask->pixels = *result.grownMask;
+    });
+    Q_UNUSED(dirty);
+}
+
+void EditorSession::cancelBrushStroke() {
+    if (!brush_) return;
+    brush_.reset();
+    brushAnchor_.reset();
+    brushPointer_.reset();
+    emit canvasPreviewChanged();
+}
+
+void EditorSession::setBrushSettings(BrushSettings settings) {
+    const auto finite = [](double value, double fallback) { return std::isfinite(value) ? value : fallback; };
+    settings.diameter = std::clamp(std::round(finite(settings.diameter, 40)), 1.0, 2000.0);
+    settings.hardness = std::clamp(finite(settings.hardness, 1), 0.0, 1.0);
+    settings.opacity = std::clamp(finite(settings.opacity, 1), 0.01, 1.0);
+    settings.smoothing = std::clamp(finite(settings.smoothing, 0), 0.0, 100.0);
+    const BrushSettings& old = brushSettings_;
+    if (old.diameter == settings.diameter && old.hardness == settings.hardness && old.opacity == settings.opacity &&
+        old.smoothing == settings.smoothing && old.color == settings.color && old.pressureSize == settings.pressureSize &&
+        old.pressureOpacity == settings.pressureOpacity && old.antialiased == settings.antialiased)
+        return;
+    brushSettings_ = settings;
+    emit brushSettingsChanged();
+}
+
+void EditorSession::setBrushErasing(bool erasing) {
+    if (brushErasing_ == erasing) return;
+    brushErasing_ = erasing;
+    emit brushSettingsChanged();
+}
+
+void EditorSession::changeBrushSize(bool increase) {
+    if (brush_) return;
+    BrushSettings settings = brushSettings_;
+    const double current = settings.diameter;
+    // A step of a fifth, but always at least a pixel, so the smallest brushes stay in reach.
+    settings.diameter = increase ? std::max(current + 1, std::round(current * 1.2)) : std::min(current - 1, std::round(current / 1.2));
+    setBrushSettings(settings);
+}
+
+void EditorSession::changeBrushHardness(bool increase) {
+    if (brush_) return;
+    BrushSettings settings = brushSettings_;
+    // To the next quarter up or down, so 80% goes to 100% or 75%.
+    const double quarter = settings.hardness * 4;
+    const double step = increase ? std::floor(quarter + 0.001) + 1 : std::ceil(quarter - 0.001) - 1;
+    settings.hardness = std::clamp(step, 0.0, 4.0) / 4;
+    setBrushSettings(settings);
+}
+
+std::optional<QPointF> EditorSession::shiftLineStart() const {
+    if (!lastBrushPoint_ || !document_ || lastBrushPoint_->second != document_->activeLayerID) return std::nullopt;
+    return lastBrushPoint_->first;
+}
+
+} // namespace pe

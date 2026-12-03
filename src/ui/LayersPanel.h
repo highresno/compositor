@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QLabel>
+#include "ui/Controls.h"
+
 #include <QWidget>
 
 class QLineEdit;
@@ -14,27 +16,6 @@ namespace pe {
 class EditorSession;
 class LayerListModel;
 class LayerListView;
-
-// "Opacity" that changes the value when dragged sideways, one percent a point, as the original's scrubbable labels.
-class ScrubLabel : public QLabel {
-    Q_OBJECT
-public:
-    using QLabel::QLabel;
-signals:
-    void scrubStarted();
-    void scrubbed(double delta);
-    void scrubFinished();
-
-protected:
-    void mousePressEvent(QMouseEvent* event) override;
-    void mouseMoveEvent(QMouseEvent* event) override;
-    void mouseReleaseEvent(QMouseEvent* event) override;
-    void enterEvent(QEnterEvent* event) override;
-
-private:
-    double lastX_ = 0;
-    bool scrubbing_ = false;
-};
 
 // The Layers panel on the right (LayersPanel.swift): the title with search and type filter, the active layer's
 // blend mode and opacity, the layer list (or an empty state), and the footer's buttons.

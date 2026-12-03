@@ -8,8 +8,12 @@
 #include "ui/LayerList.h"
 #include "ui/LayersPanel.h"
 #include "ui/MainWindow.h"
+#include "ui/ToolHeaderBar.h"
 
 #include <QApplication>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QToolButton>
 #include <QtTest>
 
@@ -185,6 +189,78 @@ private slots:
         QCOMPARE(int(session().document()->layers.size()), before + 1);
         QTest::mouseClick(remove, Qt::LeftButton);
         QCOMPARE(int(session().document()->layers.size()), before);
+    }
+
+    void brushStrokePaintsWhileDragging() {
+        session().addBlankLayer();
+        const QUuid id = session().activeLayer()->id;
+        QTest::keyClick(window_.get(), Qt::Key_B);
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        BrushSettings settings = session().brushSettings();
+        settings.diameter = 12;
+        settings.color = Qt::red;
+        session().setBrushSettings(settings);
+        const QPointF start = canvas->viewPoint(QPointF(60, 150)), middle = canvas->viewPoint(QPointF(200, 150)),
+                      end = canvas->viewPoint(QPointF(340, 150));
+        QTest::mousePress(canvas, Qt::LeftButton, {}, start.toPoint());
+        QTest::mouseMove(canvas, middle.toPoint());
+        QTest::mouseMove(canvas, end.toPoint());
+        // On the canvas before the stroke is committed.
+        const QImage shown = canvas->grab().toImage();
+        const QColor painted = shown.pixelColor(canvas->viewPoint(QPointF(130, 150)).toPoint() * shown.devicePixelRatio());
+        QVERIFY2(painted.red() > 200 && painted.green() < 60, qPrintable(painted.name()));
+        shoot(window_.get(), "brush-painting");
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, end.toPoint());
+        QCOMPARE(session().history().undoLabel(), QString("Brush Stroke"));
+        QVERIFY(!session().document()->layer(id)->image.isNull());
+        // E is the same tool, erasing; the bar says so.
+        QTest::keyClick(window_.get(), Qt::Key_E);
+        QVERIFY(session().brushErasing());
+        auto* title = window_->toolHeader()->findChild<QLabel*>(QStringLiteral("ToolHeaderTitle"));
+        QCOMPARE(title->text(), QString("Eraser"));
+        QTest::mousePress(canvas, Qt::LeftButton, {}, middle.toPoint());
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, middle.toPoint());
+        QCOMPARE(session().history().undoLabel(), QString("Erase"));
+        QTest::keyClick(window_.get(), Qt::Key_B);
+        QVERIFY(!session().brushErasing());
+        QCOMPARE(title->text(), QString("Brush"));
+        shoot(window_.get(), "brush-done");
+    }
+
+    void bracketsSizeTheBrushAndTheBarFollows() {
+        window_->selectTool(Tool::Brush);
+        CanvasView* canvas = window_->canvas();
+        canvas->setFocus();
+        QTest::keyClick(canvas, Qt::Key_BracketRight);
+        QCOMPARE(session().brushSettings().diameter, 48.0);
+        QLineEdit* size = nullptr;
+        for (QLineEdit* field : window_->toolHeader()->findChildren<QLineEdit*>(QStringLiteral("ToolHeaderField")))
+            if (field->text() == QLatin1String("48")) size = field;
+        QVERIFY(size);
+        // Typed into the bar, it reaches the brush.
+        size->setFocus();
+        size->selectAll();
+        QTest::keyClicks(size, QStringLiteral("100"));
+        QTest::keyClick(size, Qt::Key_Return);
+        QCOMPARE(session().brushSettings().diameter, 100.0);
+        QTest::mouseMove(canvas, canvas->rect().center());
+        QVERIFY(canvas->brushCircle());
+        QVERIFY(std::abs(canvas->brushCircle()->width() - 100 * canvas->viewport().zoom()) < 1e-6);
+        shoot(window_.get(), "brush-cursor");
+    }
+
+    void paintingAHiddenLayerExplainsWhy() {
+        session().addBlankLayer();
+        session().toggleLayerVisibility(session().activeLayer()->id);
+        window_->selectTool(Tool::Brush);
+        CanvasView* canvas = window_->canvas();
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, canvas->rect().center());
+        QMessageBox* box = nullptr;
+        QTRY_VERIFY((box = window_->findChild<QMessageBox*>()) != nullptr);
+        QVERIFY(box->text().contains(QStringLiteral("hidden")));
+        shoot(window_.get(), "brush-refused");
+        box->accept();
     }
 
 private:

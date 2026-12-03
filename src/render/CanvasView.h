@@ -40,10 +40,15 @@ public:
     // no box), snap lines, and the size or angle label beside the pointer while dragging.
     QList<QPointF> transformHandles() const;
     QString dragLabel() const { return dragLabel_; }
+    // The Brush's circle under the pointer, in view coordinates, and while hardness is being dragged (Shift with the
+    // right button) the share of it painted at full strength.
+    std::optional<QRectF> brushCircle() const;
+    std::optional<double> brushHardnessShown() const;
     QPointF dragLabelPoint() const { return dragLabelPoint_; }
 
 signals:
     void viewportChanged();
+    void penSeen(); // A tablet pen touched or hovered the canvas.
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -56,6 +61,7 @@ protected:
     void keyReleaseEvent(QKeyEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    void tabletEvent(QTabletEvent* event) override;
 
 private:
     void documentChanged();
@@ -77,6 +83,13 @@ private:
     void dragTransform(QPointF point, Qt::KeyboardModifiers modifiers);
     void finishTransformDrag(bool commit);
     QCursor transformCursor(QPointF point) const;
+    // Brush.
+    void brushPainted(const QRectF& documentRect);
+    void beginBrush(QPointF point, Qt::KeyboardModifiers modifiers, double pressure);
+    void continueBrush(QPointF point, double pressure);
+    void finishBrush();
+    void beginTipDrag(QPointF point, Qt::KeyboardModifiers modifiers);
+    void dragTip(QPointF point, Qt::KeyboardModifiers modifiers);
     QCursor resizeCursor(int handle) const;
     static QCursor rotationCursor(double angle);
 
@@ -96,6 +109,15 @@ private:
     QString dragLabel_;
     QPointF dragLabelPoint_;
     QPointF hoverPoint_;
+    bool painting_ = false;
+    bool penSeen_ = false;
+    struct TipDrag {
+        QPointF start;
+        double diameter;
+        double hardness;
+        bool hardnessShown;
+    };
+    std::optional<TipDrag> tipDrag_;
 };
 
 } // namespace pe

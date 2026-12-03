@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QImage>
+#include <QRect>
 #include <QRectF>
 #include <QRhiWidget>
 #include <memory>
@@ -28,6 +29,8 @@ public:
     ~GpuCanvasSurface() override;
 
     void setDocumentImage(const QImage& image);
+    // Replaces part of the picture (a brush stroke's latest dabs): only that part goes up to the GPU.
+    void patchDocumentImage(const QImage& patch, QPoint topLeft);
     void setFrame(const Frame& frame);
     QString description() const;
 
@@ -41,6 +44,7 @@ private:
 
     QImage image_;
     bool imageDirty_ = true;
+    QRect dirtyRegion_;
     Frame frame_;
     std::unique_ptr<QRhiBuffer> uniforms_;
     std::unique_ptr<QRhiTexture> texture_;

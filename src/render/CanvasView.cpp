@@ -10,6 +10,7 @@
 
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QTabletEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QWheelEvent>
@@ -17,6 +18,7 @@
 #include <QLineF>
 #include <QPolygonF>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 
 namespace pe {
@@ -55,6 +57,27 @@ protected:
             for (const QPointF& point : handles)
                 painter.drawRect(QRectF(std::round(point.x() - side / 2), std::round(point.y() - side / 2), side, side));
             painter.setRenderHint(QPainter::Antialiasing);
+        }
+        // The brush circle: white under black, so it shows on any picture.
+        if (const auto circle = canvas_->brushCircle()) {
+            painter.setBrush(Qt::NoBrush);
+            const auto ring = [&](const QRectF& rect, bool dashed) {
+                QPen outer(Theme::color(QStringLiteral("color.brushCursor.outer")), token("size.brushCursor.outerWidth"));
+                QPen inner(Theme::color(QStringLiteral("color.brushCursor.inner")), token("size.brushCursor.innerWidth"));
+                if (dashed) {
+                    outer.setDashPattern({4 / outer.widthF(), 3 / outer.widthF()});
+                    inner.setDashPattern({4, 3});
+                }
+                painter.setPen(outer);
+                painter.drawEllipse(rect);
+                painter.setPen(inner);
+                painter.drawEllipse(rect);
+            };
+            ring(*circle, false);
+            if (const auto hardness = canvas_->brushHardnessShown(); hardness && *hardness > 0) {
+                const double inset = circle->width() * (1 - *hardness) / 2;
+                ring(circle->adjusted(inset, inset, -inset, -inset), true);
+            }
         }
         // Snap lines across the canvas.
         const QSizeF size = QSizeF(session->document()->size());
@@ -111,6 +134,8 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
 
 void CanvasView::setTool(Tool tool) {
     if (drag_) finishTransformDrag(true);
+    if (painting_) finishBrush();
+    tipDrag_.reset();
     tool_ = tool;
     updateCursor();
     overlay_->update();
@@ -152,6 +177,8 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::canvasPreviewChanged, this, &CanvasView::documentChanged);
         connect(session_, &EditorSession::overlayChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::activeLayerChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::brushPainted, this, &CanvasView::brushPainted);
+        connect(session_, &EditorSession::brushSettingsChanged, overlay_, qOverload<>(&QWidget::update));
     }
     static_cast<CanvasOverlay*>(overlay_)->session = session;
     documentChanged();
@@ -308,6 +335,8 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         return;
     }
     if (event->button() == Qt::LeftButton && tool_ == Tool::Move) beginTransformDrag(event->position(), event->modifiers());
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Brush && !tipDrag_) beginBrush(event->position(), event->modifiers(), 1);
+    if (event->button() == Qt::RightButton && tool_ == Tool::Brush && !painting_) beginTipDrag(event->position(), event->modifiers());
 }
 
 void CanvasView::mouseMoveEvent(QMouseEvent* event) {
@@ -323,11 +352,26 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         dragTransform(event->position(), event->modifiers());
         return;
     }
+    if (painting_) {
+        continueBrush(event->position(), 1);
+        return;
+    }
+    if (tipDrag_) {
+        dragTip(event->position(), event->modifiers());
+        return;
+    }
+    if (tool_ == Tool::Brush) overlay_->update();
     updateCursor();
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
     if (drag_ && event->button() == Qt::LeftButton) finishTransformDrag(true);
+    if (painting_ && event->button() == Qt::LeftButton) finishBrush();
+    if (tipDrag_ && event->button() == Qt::RightButton) {
+        tipDrag_.reset();
+        hoverPoint_ = event->position();
+        overlay_->update();
+    }
     panning_ = false;
     updateCursor();
 }
@@ -342,6 +386,11 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         finishTransformDrag(false);
         return;
     }
+    if (event->key() == Qt::Key_Escape && painting_) {
+        painting_ = false;
+        if (session_) session_->cancelBrushStroke();
+        return;
+    }
     const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
     // Arrow keys nudge the layer a pixel, ten with Shift; Alt moves a copy, leaving the layer where it was.
     const int key = event->key();
@@ -353,6 +402,18 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         if (modifiers & Qt::AltModifier) session_->duplicateAndNudgeLayer(dx, dy);
         else session_->nudgeLayer(dx, dy);
         return;
+    }
+    // [ and ] size the brush, { and } (Shift) its hardness.
+    if (session_ && tool_ == Tool::Brush && !(modifiers & (Qt::ControlModifier | Qt::AltModifier))) {
+        if (key == Qt::Key_BracketLeft || key == Qt::Key_BracketRight) {
+            if (modifiers & Qt::ShiftModifier) session_->changeBrushHardness(key == Qt::Key_BracketRight);
+            else session_->changeBrushSize(key == Qt::Key_BracketRight);
+            return;
+        }
+        if (key == Qt::Key_BraceLeft || key == Qt::Key_BraceRight) {
+            session_->changeBrushHardness(key == Qt::Key_BraceRight);
+            return;
+        }
     }
     // Digits set the selected layers' opacity: 5 is 50%, 0 is 100%, 4 then 5 quickly is 45%.
     if (session_ && key >= Qt::Key_0 && key <= Qt::Key_9 && !(modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier))) {
@@ -375,12 +436,15 @@ void CanvasView::focusOutEvent(QFocusEvent* event) {
     spaceHeld_ = false;
     panning_ = false;
     if (drag_) finishTransformDrag(true);
+    if (painting_) finishBrush();
+    tipDrag_.reset();
     updateCursor();
     QWidget::focusOutEvent(event);
 }
 
 void CanvasView::leaveEvent(QEvent* event) {
     hoverPoint_ = QPointF(-1e9, -1e9);
+    overlay_->update();
     QWidget::leaveEvent(event);
 }
 
@@ -602,8 +666,130 @@ void CanvasView::updateCursor() {
     if (panning_) setCursor(Qt::ClosedHandCursor);
     else if (spaceHeld_ || tool_ == Tool::Hand) setCursor(Qt::OpenHandCursor);
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
+    else if (tool_ == Tool::Brush) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Move && !drag_ && rect().contains(hoverPoint_.toPoint())) setCursor(transformCursor(hoverPoint_));
     else if (!drag_) unsetCursor();
+}
+
+// MARK: - Brush
+
+std::optional<QRectF> CanvasView::brushCircle() const {
+    if (!session_ || tool_ != Tool::Brush || documentSize().isEmpty() || spaceHeld_ || panning_) return std::nullopt;
+    const QPointF center = tipDrag_ ? tipDrag_->start : hoverPoint_;
+    if (!tipDrag_ && !rect().contains(center.toPoint())) return std::nullopt;
+    const double diameter = std::max(1.0, session_->brushSettings().diameter * viewport_.zoom());
+    return QRectF(center.x() - diameter / 2, center.y() - diameter / 2, diameter, diameter);
+}
+
+std::optional<double> CanvasView::brushHardnessShown() const {
+    if (!session_ || !tipDrag_ || !tipDrag_->hardnessShown) return std::nullopt;
+    return session_->brushSettings().hardness;
+}
+
+void CanvasView::beginBrush(QPointF point, Qt::KeyboardModifiers modifiers, double pressure) {
+    if (!session_) return;
+    const QPointF at = documentPoint(point);
+    // Shift-click paints a straight line from where the last stroke ended.
+    const auto from = (modifiers & Qt::ShiftModifier) ? session_->shiftLineStart() : std::nullopt;
+    painting_ = session_->beginBrushStroke(from ? *from : at, pressure, viewport_.zoom());
+    if (painting_ && from) session_->continueBrushStroke(at, pressure, viewport_.zoom());
+    hoverPoint_ = point;
+    overlay_->update();
+}
+
+void CanvasView::continueBrush(QPointF point, double pressure) {
+    hoverPoint_ = point;
+    if (session_) session_->continueBrushStroke(documentPoint(point), pressure, viewport_.zoom());
+    overlay_->update();
+}
+
+void CanvasView::finishBrush() {
+    painting_ = false;
+    if (session_) session_->endBrushStroke();
+}
+
+// Only the part of the canvas the latest dabs touched is flattened again and sent to the screen.
+void CanvasView::brushPainted(const QRectF& documentRect) {
+    if (!session_ || flattened_.isNull()) return;
+    const QRect region = documentRect.toAlignedRect().adjusted(-1, -1, 1, 1).intersected(flattened_.rect());
+    if (region.isEmpty()) return;
+    const QImage patch = flattenDocument(session_->displayDocument(), region);
+    if (patch.isNull()) return;
+    if (flattened_.format() != patch.format()) flattened_ = flattened_.convertToFormat(patch.format());
+    for (int y = 0; y < patch.height(); ++y)
+        memcpy(flattened_.scanLine(region.top() + y) + size_t(region.left()) * 4, patch.constScanLine(y), size_t(region.width()) * 4);
+#ifdef PE_HAS_RHI
+    if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) {
+        surface->patchDocumentImage(patch, region.topLeft());
+        return;
+    }
+#endif
+    const QRectF shown = QRectF(viewPoint(region.topLeft()), viewPoint(region.bottomRight() + QPoint(1, 1))).normalized();
+    update(shown.toAlignedRect().adjusted(-2, -2, 2, 2));
+}
+
+// Right-drag: sideways resizes the brush from its size at the press, or with Shift changes its hardness; the circle
+// stays where the press was.
+void CanvasView::beginTipDrag(QPointF point, Qt::KeyboardModifiers modifiers) {
+    if (!session_) return;
+    const BrushSettings& settings = session_->brushSettings();
+    tipDrag_ = TipDrag{point, settings.diameter, settings.hardness, bool(modifiers & Qt::ShiftModifier)};
+    overlay_->update();
+}
+
+void CanvasView::dragTip(QPointF point, Qt::KeyboardModifiers modifiers) {
+    if (!session_ || !tipDrag_) return;
+    tipDrag_->hardnessShown = modifiers & Qt::ShiftModifier;
+    const double dx = point.x() - tipDrag_->start.x();
+    BrushSettings settings = session_->brushSettings();
+    if (tipDrag_->hardnessShown) {
+        // The full range across 200 points.
+        settings.hardness = std::clamp(tipDrag_->hardness + dx / 200, 0.0, 1.0);
+        settings.diameter = tipDrag_->diameter;
+    } else {
+        // The circle's edge follows the pointer.
+        settings.diameter = std::clamp(std::round(tipDrag_->diameter + 2 * dx / std::max(0.0001, viewport_.zoom())), 1.0, 2000.0);
+        settings.hardness = tipDrag_->hardness;
+    }
+    session_->setBrushSettings(settings);
+    overlay_->update();
+}
+
+// A pen: its pressure goes to the stroke. Accepting the event keeps Qt from sending the same touch again as a mouse.
+void CanvasView::tabletEvent(QTabletEvent* event) {
+    if (!penSeen_) {
+        penSeen_ = true;
+        emit penSeen();
+    }
+    if (tool_ != Tool::Brush || !session_ || spaceHeld_ || documentSize().isEmpty()) {
+        event->ignore();
+        return;
+    }
+    const double pressure = std::clamp(double(event->pressure()), 0.0, 1.0);
+    switch (event->type()) {
+    case QEvent::TabletPress:
+        if (event->button() != Qt::LeftButton) {
+            event->ignore();
+            return;
+        }
+        setFocus(Qt::MouseFocusReason);
+        beginBrush(event->position(), event->modifiers(), pressure);
+        break;
+    case QEvent::TabletMove:
+        if (painting_) continueBrush(event->position(), pressure);
+        else {
+            hoverPoint_ = event->position();
+            overlay_->update();
+        }
+        break;
+    case QEvent::TabletRelease:
+        if (painting_) finishBrush();
+        break;
+    default:
+        event->ignore();
+        return;
+    }
+    event->accept();
 }
 
 } // namespace pe

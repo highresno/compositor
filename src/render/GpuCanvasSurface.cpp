@@ -56,6 +56,20 @@ GpuCanvasSurface::~GpuCanvasSurface() = default;
 void GpuCanvasSurface::setDocumentImage(const QImage& image) {
     image_ = image;
     imageDirty_ = true;
+    dirtyRegion_ = QRect();
+    update();
+}
+
+void GpuCanvasSurface::patchDocumentImage(const QImage& patch, QPoint topLeft) {
+    if (image_.isNull() || patch.isNull()) return;
+    const QRect rect = QRect(topLeft, patch.size()).intersected(image_.rect());
+    if (rect.isEmpty()) return;
+    if (image_.format() != QImage::Format_RGBA8888_Premultiplied) image_ = image_.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    const QImage source = patch.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    for (int y = rect.top(); y <= rect.bottom(); ++y)
+        memcpy(image_.scanLine(y) + size_t(rect.left()) * 4, source.constScanLine(y - topLeft.y()) + size_t(rect.left() - topLeft.x()) * 4,
+               size_t(rect.width()) * 4);
+    dirtyRegion_ = dirtyRegion_.united(rect);
     update();
 }
 
@@ -138,6 +152,18 @@ void GpuCanvasSurface::render(QRhiCommandBuffer* cb) {
         }
         updates->uploadTexture(texture_.get(), upload);
         updates->generateMips(texture_.get());
+        dirtyRegion_ = QRect();
+    } else if (!dirtyRegion_.isEmpty() && texture_ && texture_->pixelSize() == image_.size()) {
+        QRhiTextureSubresourceUploadDescription part(image_.copy(dirtyRegion_));
+        part.setDestinationTopLeft(dirtyRegion_.topLeft());
+        updates->uploadTexture(texture_.get(), QRhiTextureUploadDescription({0, 0, part}));
+        updates->generateMips(texture_.get());
+        dirtyRegion_ = QRect();
+    } else if (!dirtyRegion_.isEmpty()) {
+        // Shown scaled down (larger than the GPU allows): the whole picture goes up again.
+        dirtyRegion_ = QRect();
+        imageDirty_ = true;
+        update();
     }
 
     const QSize size = renderTarget()->pixelSize();

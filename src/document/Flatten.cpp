@@ -40,23 +40,24 @@ QImage maskAlpha(const QImage& mask) {
     return alpha;
 }
 
-void drawPlaced(QPainter& painter, const QImage& image, const LayerTransform& transform) {
+// `toDocument` maps the image's pixels onto the document; `origin` is the document point at the surface's top-left.
+void drawPlaced(QPainter& painter, const QImage& image, const QTransform& toDocument, const LayerTransform& transform, QPoint origin) {
     painter.save();
     painter.setRenderHint(QPainter::SmoothPixmapTransform, transform.sampling != Sampling::Nearest);
     painter.setRenderHint(QPainter::Antialiasing, transform.rotation != 0);
-    painter.setTransform(layerToDocument(transform, image.size()));
+    painter.setTransform(toDocument * QTransform::fromTranslate(-origin.x(), -origin.y()));
     painter.drawImage(QPointF(0, 0), image);
     painter.restore();
 }
 
 class Flattener {
 public:
-    explicit Flattener(const Document& doc) : doc_(doc) {
+    Flattener(const Document& doc, QRect region) : doc_(doc), region_(region) {
         for (const Layer& layer : doc.layers) byID_.insert(layer.id, &layer);
     }
 
     QImage run() {
-        Surface canvas = blankSurface(doc_.size());
+        Surface canvas = blankSurface(region_.size());
         drawChildren(QUuid(), canvas, 1.0, {});
         return canvas.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
     }
@@ -66,17 +67,24 @@ private:
     Surface placedLayer(const Layer& layer) {
         if (layer.image.isNull() || layer.isGroup || layer.hasAdjustment()) return {};
         if (auto it = placed_.constFind(layer.id); it != placed_.constEnd()) return *it;
-        QImage pixels = layer.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        const QTransform toDocument = layerToDocument(layer.transform, layer.image.size());
+        // Only the pixels that land in the region (with a margin for smooth sampling).
+        const QRect crop = toDocument.inverted().mapRect(QRectF(region_)).toAlignedRect().adjusted(-2, -2, 2, 2).intersected(layer.image.rect());
+        Surface surface = blankSurface(region_.size());
+        if (crop.isEmpty()) {
+            placed_.insert(layer.id, surface);
+            return surface;
+        }
+        QImage pixels = (crop == layer.image.rect() ? layer.image : layer.image.copy(crop)).convertToFormat(QImage::Format_ARGB32_Premultiplied);
         if (layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull()) {
             QPainter p(&pixels);
             p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
             p.setRenderHint(QPainter::SmoothPixmapTransform);
             // A mask covers the layer's own pixels; a 1x1 mask stretches over all of them.
-            p.drawImage(QRectF(QPointF(0, 0), QSizeF(pixels.size())), maskAlpha(layer.mask->pixels));
+            p.drawImage(QRectF(QPointF(-crop.x(), -crop.y()), QSizeF(layer.image.size())), maskAlpha(layer.mask->pixels));
         }
-        Surface surface = blankSurface(doc_.size());
         QPainter p(&surface);
-        drawPlaced(p, pixels, layer.transform);
+        drawPlaced(p, pixels, QTransform::fromTranslate(crop.x(), crop.y()) * toDocument, layer.transform, region_.topLeft());
         p.end();
         placed_.insert(layer.id, surface);
         return surface;
@@ -85,7 +93,7 @@ private:
     // What a clipping base contributes as alpha: its own coverage, itself clipped to its base in turn.
     Surface clipCoverage(const Layer& base, int depth) {
         Surface coverage = placedLayer(base);
-        if (coverage.isNull()) return blankSurface(doc_.size());
+        if (coverage.isNull()) return blankSurface(region_.size());
         if (!base.maskSourceID.isNull() && depth < 256) {
             if (const Layer* next = byID_.value(base.maskSourceID)) {
                 QPainter p(&coverage);
@@ -98,10 +106,10 @@ private:
 
     // A folder's raster mask placed on the document through the folder's transform.
     Surface folderMask(const Layer& folder) {
-        Surface surface = blankSurface(doc_.size());
+        Surface surface = blankSurface(region_.size());
         QPainter p(&surface);
         QImage alpha = maskAlpha(folder.mask->pixels).convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        drawPlaced(p, alpha, folder.transform);
+        drawPlaced(p, alpha, layerToDocument(folder.transform, alpha.size()), folder.transform, region_.topLeft());
         return surface;
     }
 
@@ -155,6 +163,7 @@ private:
     }
 
     const Document& doc_;
+    QRect region_;
     QHash<QUuid, const Layer*> byID_;
     QHash<QUuid, Surface> placed_;
 };
@@ -163,7 +172,13 @@ private:
 
 QImage flattenDocument(const Document& document) {
     if (document.width <= 0 || document.height <= 0) return {};
-    return Flattener(document).run();
+    return Flattener(document, QRect(QPoint(0, 0), document.size())).run();
+}
+
+QImage flattenDocument(const Document& document, const QRect& region) {
+    const QRect clipped = region.intersected(QRect(QPoint(0, 0), document.size()));
+    if (clipped.isEmpty()) return {};
+    return Flattener(document, clipped).run();
 }
 
 } // namespace pe

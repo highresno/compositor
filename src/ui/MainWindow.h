@@ -30,6 +30,7 @@ public:
     EditorSession* session() const { return session_; }
     CanvasView* canvas() const { return canvas_; }
     LayersPanel* layersPanel() const { return layers_; }
+    ToolHeaderBar* toolHeader() const { return header_; }
     void selectTool(Tool tool);
     // Opens a project folder or imports image files, as dropping them on the window does.
     void openPaths(const QStringList& paths);

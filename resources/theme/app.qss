@@ -241,3 +241,42 @@ QToolTip {
     color: {{color.ink}};
     border: 1px solid {{color.divider}};
 }
+
+/* Tool bar controls (brush options and the like). */
+#ToolHeaderLabel, #ToolHeaderUnit {
+    color: {{color.ink}};
+}
+
+QLineEdit#ToolHeaderField {
+    padding: 2px 4px;
+}
+
+#SegmentedControl {
+    background: {{color.control.pill}};
+    border-radius: {{size.radius.button}}px;
+}
+
+QPushButton#SegmentButton {
+    background: transparent;
+    border: none;
+    border-radius: {{size.radius.control}}px;
+    padding: 2px 12px;
+    min-height: {{size.toolHeader.segmentHeight}}px;
+    max-height: {{size.toolHeader.segmentHeight}}px;
+}
+
+QPushButton#SegmentButton:checked {
+    background: {{color.control.selected}};
+}
+
+QToolButton#PressureButton {
+    border: none;
+    border-radius: {{size.radius.control}}px;
+    background: {{color.control.pill}};
+    min-width: {{size.toolHeader.pressureButton}}px;
+    min-height: {{size.toolHeader.pressureButton}}px;
+}
+
+QToolButton#PressureButton:checked {
+    background: {{color.accent}};
+}
