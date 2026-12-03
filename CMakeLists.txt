@@ -62,6 +62,7 @@ set(UI_SOURCES
     src/ui/StatusBar.cpp
     src/ui/Tools.cpp
     src/ui/NewCanvasPanel.cpp
+    src/ui/ProjectTabs.cpp
     src/render/CanvasView.cpp
     src/render/CanvasRulers.cpp
     src/render/Navigator.cpp

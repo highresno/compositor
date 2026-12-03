@@ -12,6 +12,7 @@
 #include "ui/Controls.h"
 #include "ui/LayersPanel.h"
 #include "ui/NewCanvasPanel.h"
+#include "ui/ProjectTabs.h"
 #include "ui/StatusBar.h"
 #include "ui/ToolHeaderBar.h"
 #include "ui/ToolRail.h"
@@ -35,7 +36,9 @@
 #include <QMimeData>
 #include <QPushButton>
 #include <QSettings>
+#include <QSet>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStandardPaths>
 #include <QKeyEvent>
 #include <QToolBar>
@@ -67,122 +70,257 @@ void rememberFolder(const QString& path) {
 
 } // namespace
 
-MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new EditorSession(this)) {
+MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setMinimumSize(Theme::size(QStringLiteral("size.window.minWidth")), Theme::size(QStringLiteral("size.window.minHeight")));
     setAcceptDrops(true);
+    pages_ = new QStackedWidget(this);
+    pages_->setObjectName(QStringLiteral("ProjectPages"));
+    setCentralWidget(pages_);
 
-    auto* root = new QWidget(this);
+    QSettings settings;
+    if (!restoreGeometry(settings.value(QStringLiteral("window/geometry")).toByteArray())) resize(1180, 760);
+    showPage(createPage(untitledName()));
+    buildToolbar();
+    buildMenus();
+    selectTool(Tool::Move);
+    refresh();
+    welcome_->focusWidth();
+}
+
+// Each project tab is a page of its own: its session, and the panels showing it. The menus, the toolbar and the tab
+// strip stay and act on the page showing.
+MainWindow::Page* MainWindow::createPage(const QString& name) {
+    auto* page = new Page;
+    page->id = QUuid::createUuid();
+    page->defaultName = name;
+    page->session = new EditorSession(this);
+    EditorSession* session = page->session;
+
+    auto* root = new QWidget(pages_);
     root->setObjectName(QStringLiteral("EditorRoot"));
+    page->root = root;
     auto* column = new QVBoxLayout(root);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
 
-    header_ = new ToolHeaderBar(root);
-    column->addWidget(header_);
+    page->header = new ToolHeaderBar(root);
+    column->addWidget(page->header);
     QWidget* headerDivider = divider(Qt::Horizontal);
     column->addWidget(headerDivider);
 
     auto* row = new QHBoxLayout;
     row->setSpacing(0);
-    rail_ = new ToolRail(root);
-    row->addWidget(rail_);
+    page->rail = new ToolRail(root);
+    row->addWidget(page->rail);
     QWidget* railDivider = divider(Qt::Vertical);
     row->addWidget(railDivider);
 
-    splitter_ = new QSplitter(Qt::Horizontal, root);
-    splitter_->setHandleWidth(Theme::size(QStringLiteral("size.divider")));
-    splitter_->setChildrenCollapsible(false);
+    page->splitter = new QSplitter(Qt::Horizontal, root);
+    page->splitter->setHandleWidth(Theme::size(QStringLiteral("size.divider")));
+    page->splitter->setChildrenCollapsible(false);
 
     // The canvas, with New Canvas over its middle while nothing is open.
-    auto* canvasArea = new QWidget(splitter_);
+    auto* canvasArea = new QWidget(page->splitter);
     auto* stack = new QGridLayout(canvasArea);
     stack->setContentsMargins(0, 0, 0, 0);
     stack->setSpacing(0);
-    canvas_ = new CanvasView(canvasArea);
-    welcome_ = new NewCanvasPanel(canvasArea);
+    page->canvas = new CanvasView(canvasArea);
+    page->welcome = new NewCanvasPanel(canvasArea);
     // View › Rulers: along the top and left of the canvas.
     auto* corner = new CanvasRulerCorner(canvasArea);
-    auto* topRuler = new CanvasRuler(Qt::Horizontal, canvas_, canvasArea);
-    auto* leftRuler = new CanvasRuler(Qt::Vertical, canvas_, canvasArea);
-    rulers_ = {corner, topRuler, leftRuler};
+    auto* topRuler = new CanvasRuler(Qt::Horizontal, page->canvas, canvasArea);
+    auto* leftRuler = new CanvasRuler(Qt::Vertical, page->canvas, canvasArea);
+    page->rulers = {corner, topRuler, leftRuler};
     stack->addWidget(corner, 0, 0);
     stack->addWidget(topRuler, 0, 1);
     stack->addWidget(leftRuler, 1, 0);
-    stack->addWidget(canvas_, 1, 1);
-    stack->addWidget(welcome_, 0, 0, 2, 2, Qt::AlignCenter);
+    stack->addWidget(page->canvas, 1, 1);
+    stack->addWidget(page->welcome, 0, 0, 2, 2, Qt::AlignCenter);
     stack->setRowStretch(1, 1);
     stack->setColumnStretch(1, 1);
 
-    layers_ = new LayersPanel(session_, splitter_);
-    splitter_->addWidget(canvasArea);
-    splitter_->addWidget(layers_);
-    splitter_->setStretchFactor(0, 1);
-    splitter_->setStretchFactor(1, 0);
-    row->addWidget(splitter_, 1);
+    page->layers = new LayersPanel(session, page->splitter);
+    page->splitter->addWidget(canvasArea);
+    page->splitter->addWidget(page->layers);
+    page->splitter->setStretchFactor(0, 1);
+    page->splitter->setStretchFactor(1, 0);
+    row->addWidget(page->splitter, 1);
     column->addLayout(row, 1);
 
     column->addWidget(divider(Qt::Horizontal));
-    status_ = new StatusBar(root);
-    chrome_ = {header_, headerDivider, rail_, railDivider, status_, layers_};
-    column->addWidget(status_);
-    setCentralWidget(root);
+    page->status = new StatusBar(root);
+    page->chrome = {page->header, headerDivider, page->rail, railDivider, page->status, page->layers};
+    column->addWidget(page->status);
+    pages_->addWidget(root);
 
-    canvas_->setSession(session_);
-    topRuler->setSession(session_);
-    leftRuler->setSession(session_);
-    header_->setSession(session_);
-    loadViewOptions();
-    connect(session_, &EditorSession::viewOptionsChanged, this, &MainWindow::refreshViewOptions);
-    rail_->setPalette(new PaletteSwatches(session_, rail_));
+    page->canvas->setSession(session);
+    topRuler->setSession(session);
+    leftRuler->setSession(session);
+    page->header->setSession(session);
+    page->rail->setPalette(new PaletteSwatches(session, page->rail));
+    // The Layers panel as wide as on the page showing, or as it was left.
+    if (current_) {
+        page->splitter->setSizes(current_->splitter->sizes());
+    } else {
+        const int layersWidth = QSettings().value(QStringLiteral("window/layersPanelWidth"),
+                                                  Theme::size(QStringLiteral("size.layersPanel.minWidth"))).toInt();
+        page->splitter->setSizes({width() - layersWidth, layersWidth});
+    }
+
+    const auto showing = [this, page] { return current_ == page; };
+    connect(session, &EditorSession::viewOptionsChanged, this, [this, showing] { if (showing()) refreshViewOptions(); });
     // The Color Picker floats beside the window, first centered on the canvas, then wherever it was left.
-    connect(session_, &EditorSession::colorPickerChanged, this, [this] {
-        if (!session_->colorPicker()) return;
-        if (!picker_) {
-            picker_ = new ColorPickerPanel(session_, this);
-            picker_->adjustSize();
-            const QPoint center = canvas_->mapToGlobal(canvas_->rect().center());
-            picker_->move(center - QPoint(picker_->width() / 2, picker_->height() / 2));
+    connect(session, &EditorSession::colorPickerChanged, this, [this, page] {
+        if (!page->session->colorPicker()) return;
+        if (!page->picker) {
+            page->picker = new ColorPickerPanel(page->session, this);
+            page->picker->adjustSize();
+            const QPoint center = page->canvas->mapToGlobal(page->canvas->rect().center());
+            page->picker->move(center - QPoint(page->picker->width() / 2, page->picker->height() / 2));
+            if (current_ == page) picker_ = page->picker;
         }
-        picker_->sync();
-        if (!picker_->isVisible()) {
-            picker_->show();
-            picker_->raise();
+        page->picker->sync();
+        if (!page->picker->isVisible()) {
+            page->picker->show();
+            page->picker->raise();
         }
+        refreshTabs();
     });
-    connect(canvas_, &CanvasView::penSeen, header_, [this] { header_->setPenSeen(true); });
+    connect(page->canvas, &CanvasView::penSeen, page->header, [page] { page->header->setPenSeen(true); });
     // A stroke the active layer can't take: explained in a sheet, as the original's alert. Not modal to the app, so
     // painting simply stops.
-    connect(session_, &EditorSession::paintRefused, this, [this](const QString& message) {
+    connect(session, &EditorSession::paintRefused, this, [this](const QString& message) {
         auto* box = new QMessageBox(QMessageBox::Information, tr("Can’t Paint Here"), message, QMessageBox::Ok, this);
         box->setAttribute(Qt::WA_DeleteOnClose);
         box->setWindowModality(Qt::WindowModal);
         box->open();
     });
-    buildToolbar();
-    buildMenus();
-    connect(rail_, &ToolRail::toolSelected, this, &MainWindow::selectTool);
-    connect(header_, &ToolHeaderBar::selectionShapesChanged, this, [this] {
-        rail_->setToolIcon(Tool::Marquee, session_->marqueeKind == OutlineKind::Ellipse ? Icon::ToolMarqueeEllipse : Icon::ToolMarquee);
-        rail_->setToolIcon(Tool::Lasso, session_->lassoKind == OutlineKind::Polygonal ? Icon::ToolLassoPolygon : Icon::ToolLasso);
+    connect(page->rail, &ToolRail::toolSelected, this, &MainWindow::selectTool);
+    connect(page->header, &ToolHeaderBar::selectionShapesChanged, this, [page] {
+        page->rail->setToolIcon(Tool::Marquee, page->session->marqueeKind == OutlineKind::Ellipse ? Icon::ToolMarqueeEllipse : Icon::ToolMarquee);
+        page->rail->setToolIcon(Tool::Lasso, page->session->lassoKind == OutlineKind::Polygonal ? Icon::ToolLassoPolygon : Icon::ToolLasso);
     });
-    connect(session_, &EditorSession::documentChanged, this, &MainWindow::refresh);
-    connect(session_, &EditorSession::fileChanged, this, &MainWindow::refresh);
-    connect(session_, &EditorSession::activeLayerChanged, this, &MainWindow::refresh);
-    connect(canvas_, &CanvasView::viewportChanged, this, &MainWindow::refreshStatus);
-    connect(welcome_, &NewCanvasPanel::createRequested, this,
-            [this](int w, int h, double resolution, std::optional<QColor> background) { session_->newDocument(w, h, resolution, background); });
-    connect(welcome_, &NewCanvasPanel::openRequested, this, &MainWindow::openProject);
-    connect(welcome_, &NewCanvasPanel::importRequested, this, &MainWindow::importImages);
+    for (auto signal : {&EditorSession::documentChanged, &EditorSession::fileChanged, &EditorSession::activeLayerChanged})
+        connect(session, signal, this, [this, showing] {
+            if (showing()) refresh();
+            else refreshTabs();
+        });
+    connect(page->canvas, &CanvasView::viewportChanged, this, [this, showing] { if (showing()) refreshStatus(); });
+    connect(page->welcome, &NewCanvasPanel::createRequested, this,
+            [session](int w, int h, double resolution, std::optional<QColor> background) { session->newDocument(w, h, resolution, background); });
+    connect(page->welcome, &NewCanvasPanel::openRequested, this, &MainWindow::openProject);
+    connect(page->welcome, &NewCanvasPanel::importRequested, this, &MainWindow::importImages);
+    projects_.append(page);
+    return page;
+}
 
-    QSettings settings;
-    if (!restoreGeometry(settings.value(QStringLiteral("window/geometry")).toByteArray())) resize(1180, 760);
-    const int layersWidth = settings.value(QStringLiteral("window/layersPanelWidth"),
-                                           Theme::size(QStringLiteral("size.layersPanel.minWidth"))).toInt();
-    splitter_->setSizes({width() - layersWidth, layersWidth});
+void MainWindow::showPage(Page* page) {
+    if (!page || page == current_) return;
+    if (canvasOnly_) toggleCanvasOnly();
+    if (current_) {
+        // What's being dragged or typed on the page left is finished first, as switching tools does.
+        if (current_->session->transformEdit()) current_->session->commitTransform();
+    }
+    const QList<int> sizes = current_ ? current_->splitter->sizes() : QList<int>{};
+    current_ = page;
+    session_ = page->session;
+    header_ = page->header;
+    rail_ = page->rail;
+    canvas_ = page->canvas;
+    welcome_ = page->welcome;
+    layers_ = page->layers;
+    status_ = page->status;
+    splitter_ = page->splitter;
+    rulers_ = page->rulers;
+    chrome_ = page->chrome;
+    picker_ = page->picker;
+    // View options are the app's, not a project's: the page takes them as they were last set.
+    loadViewOptions();
+    pages_->setCurrentWidget(page->root);
+    if (!sizes.isEmpty()) splitter_->setSizes(sizes);
+    if (undo_) { // Once the menus are there.
+        selectTool(tool_);
+        refresh();
+    }
+    canvas_->setFocus();
+}
 
-    selectTool(Tool::Move);
+QString MainWindow::untitledName() const {
+    const QString base = Brand::current().untitledDocument;
+    QSet<QString> taken;
+    for (const Page* page : projects_) taken.insert(pageTitle(page));
+    if (!taken.contains(base)) return base;
+    for (int number = 2;; ++number)
+        if (const QString name = QStringLiteral("%1 %2").arg(base).arg(number); !taken.contains(name)) return name;
+}
+
+QString MainWindow::pageTitle(const Page* page) const {
+    const QString path = page->session->filePath();
+    return path.isEmpty() ? page->defaultName : QFileInfo(path).completeBaseName();
+}
+
+// Not the only tab while it's blank: the empty start it would only be replaced with.
+bool MainWindow::canClose(const Page* page) const {
+    return !(projects_.size() == 1 && !page->session->document() && page->session->filePath().isEmpty());
+}
+
+// Busy with something that has to be finished or cancelled where it is: the Color Picker.
+bool MainWindow::canSwitch() const { return !session_ || !session_->colorPicker(); }
+
+MainWindow::Page* MainWindow::addProject(bool reuseEmpty) {
+    if (reuseEmpty && projects_.size() == 1 && !session_->document() && session_->filePath().isEmpty()) return current_;
+    Page* page = createPage(untitledName());
+    showPage(page);
+    return page;
+}
+
+void MainWindow::selectProject(const QUuid& id) {
+    if (!canSwitch()) return;
+    for (Page* page : projects_)
+        if (page->id == id) showPage(page);
+}
+
+void MainWindow::moveProject(const QUuid& id, int index) {
+    const auto it = std::find_if(projects_.begin(), projects_.end(), [&](const Page* page) { return page->id == id; });
+    if (it == projects_.end()) return;
+    const qsizetype from = it - projects_.begin();
+    projects_.move(from, std::clamp<qsizetype>(index, 0, projects_.size() - 1));
+    refreshTabs();
+}
+
+bool MainWindow::closeProjectTab(const QUuid& id) {
+    if (!canSwitch()) return false;
+    const auto it = std::find_if(projects_.begin(), projects_.end(), [&](const Page* page) { return page->id == id; });
+    if (it == projects_.end() || !canClose(*it)) return false;
+    Page* page = *it;
+    // Asked about on screen, so it's clear which project the question is about.
+    showPage(page);
+    if (!confirmDiscard()) return false;
+    const qsizetype index = projects_.indexOf(page);
+    projects_.removeAt(index);
+    if (projects_.isEmpty()) {
+        current_ = nullptr;
+        showPage(createPage(untitledName()));
+    } else {
+        current_ = nullptr;
+        showPage(projects_[std::min(index, projects_.size() - 1)]);
+    }
+    disconnect(page->session, nullptr, this, nullptr);
+    if (page->picker) page->picker->deleteLater();
+    pages_->removeWidget(page->root);
+    page->root->deleteLater();
+    page->session->deleteLater();
+    delete page;
     refresh();
-    welcome_->focusWidth();
+    return true;
+}
+
+void MainWindow::refreshTabs() {
+    if (!tabs_) return;
+    QList<ProjectTabStrip::Tab> tabs;
+    for (const Page* page : projects_) tabs.append({page->id, pageTitle(page), page->session->isModified(), canClose(page)});
+    tabs_->setTabs(tabs, current_ ? current_->id : QUuid());
+    tabs_->setSwitchingEnabled(canSwitch());
 }
 
 namespace {
@@ -326,6 +464,8 @@ void MainWindow::refresh() {
     setWindowTitle(open ? QStringLiteral("%1[*] — %2").arg(name, Brand::current().displayName) : Brand::current().displayName);
     setWindowModified(session_->isModified());
     refreshStatus();
+    refreshTabs();
+    if (closeAction_) closeAction_->setEnabled(current_ && canClose(current_));
 }
 
 void MainWindow::refreshStatus() {
@@ -356,9 +496,10 @@ bool MainWindow::confirmDiscard() {
     return true;
 }
 
+// A new tab with New Canvas in it; the project showing stays as it is in its own.
 void MainWindow::newCanvas() {
-    if (!confirmDiscard()) return;
-    session_->close();
+    if (!canSwitch()) return;
+    addProject(false);
     welcome_->focusWidth();
 }
 
@@ -379,12 +520,42 @@ void MainWindow::openPaths(const QStringList& paths) {
     for (const QString& path : paths) {
         rememberFolder(path);
         if (isProjectFolder(path)) {
-            if (!confirmDiscard()) return;
+            // In a tab of its own; one already open is just shown.
+            const QString canonical = QFileInfo(path).canonicalFilePath();
+            const auto open = std::find_if(projects_.begin(), projects_.end(), [&](const Page* page) {
+                return !page->session->filePath().isEmpty() && QFileInfo(page->session->filePath()).canonicalFilePath() == canonical;
+            });
+            if (open != projects_.end()) {
+                selectProject((*open)->id);
+                continue;
+            }
+            if (!canSwitch()) return;
+            Page* previous = current_;
+            Page* page = addProject(true);
             const QString error = session_->open(path);
-            if (!error.isEmpty()) failures << QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error);
+            if (!error.isEmpty()) {
+                failures << QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error);
+                // A failed open leaves no broken tab behind.
+                if (page != previous && !session_->document()) {
+                    projects_.removeAll(page);
+                    disconnect(page->session, nullptr, this, nullptr);
+                    pages_->removeWidget(page->root);
+                    page->root->deleteLater();
+                    page->session->deleteLater();
+                    delete page;
+                    current_ = nullptr;
+                    showPage(previous);
+                }
+            }
         } else {
+            const bool begins = !session_->document() && session_->filePath().isEmpty();
             const QString error = session_->importImage(path);
             if (!error.isEmpty()) failures << error;
+            // A document begun from an image is named after it until it's saved, as an opened project is.
+            else if (begins && session_->document()) {
+                current_->defaultName = QFileInfo(path).completeBaseName();
+                refreshTabs();
+            }
         }
     }
     if (!failures.isEmpty()) showError(tr("Import couldn’t finish"), failures.join(QStringLiteral("\n\n")));
@@ -422,9 +593,9 @@ void MainWindow::exportPng() {
     if (!error.isEmpty()) showError(tr("Export couldn’t finish"), error);
 }
 
+// File › Close Project: the tab showing; the last one leaves a blank tab behind.
 void MainWindow::closeProject() {
-    if (!confirmDiscard()) return;
-    session_->close();
+    if (current_) closeProjectTab(current_->id);
 }
 
 void MainWindow::buildToolbar() {
@@ -451,9 +622,12 @@ void MainWindow::buildToolbar() {
     QPushButton* add = pill(QString(), tr("New canvas (Ctrl+N)"), Icon::Add);
     connect(add, &QPushButton::clicked, this, &MainWindow::newCanvas);
     bar->addWidget(add);
-    auto* spacer = new QWidget(bar);
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    bar->addWidget(spacer);
+    // The project tabs take the room between New and the zoom buttons; they never push those aside.
+    tabs_ = new ProjectTabStrip(bar);
+    connect(tabs_, &ProjectTabStrip::selectRequested, this, &MainWindow::selectProject);
+    connect(tabs_, &ProjectTabStrip::closeRequested, this, [this](const QUuid& id) { closeProjectTab(id); });
+    connect(tabs_, &ProjectTabStrip::moveRequested, this, &MainWindow::moveProject);
+    bar->addWidget(tabs_);
 
     QPushButton* fit = pill(tr("Fit"), tr("Fit canvas in window (Ctrl+0)"), std::nullopt);
     QPushButton* actual = pill(tr("100%"), tr("Actual pixels (Ctrl+1)"), std::nullopt);
@@ -488,7 +662,7 @@ void MainWindow::buildMenus() {
     file->addSeparator();
     add(file, tr("&Export PNG…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E)}, &MainWindow::exportPng, true);
     file->addSeparator();
-    add(file, tr("&Close Project"), {QKeySequence(Qt::CTRL | Qt::Key_W)}, &MainWindow::closeProject, true);
+    closeAction_ = add(file, tr("&Close Project"), {QKeySequence(Qt::CTRL | Qt::Key_W)}, &MainWindow::closeProject, false);
     file->addSeparator();
     add(file, tr("E&xit"), {QKeySequence(Qt::CTRL | Qt::Key_Q)}, &QWidget::close, false);
 
@@ -731,7 +905,16 @@ void MainWindow::buildMenus() {
     addMode(tr("Dark"), ThemeMode::Dark);
     addMode(tr("Light"), ThemeMode::Light);
 
-    menuBar()->addMenu(tr("&Window"));
+    QMenu* window = menuBar()->addMenu(tr("&Window"));
+    // Windows' keys for the next and previous tab.
+    const auto step = [this](int by) {
+        if (projects_.size() < 2 || !canSwitch()) return;
+        const qsizetype index = (projects_.indexOf(current_) + by + projects_.size()) % projects_.size();
+        selectProject(projects_[index]->id);
+    };
+    add(window, tr("Show &Next Tab"), {QKeySequence(Qt::CTRL | Qt::Key_Tab)}, [step] { step(1); }, false);
+    add(window, tr("Show &Previous Tab"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_Backtab)},
+        [step] { step(-1); }, false);
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     QAction* renderer = help->addAction(QString());
     renderer->setEnabled(false);
@@ -757,11 +940,11 @@ void MainWindow::buildMenus() {
     // D and X: default colors and swap.
     auto* resetColors = new QAction(this);
     resetColors->setShortcut(QKeySequence(Qt::Key_D));
-    connect(resetColors, &QAction::triggered, session_, &EditorSession::resetPaletteColors);
+    connect(resetColors, &QAction::triggered, this, [this] { session_->resetPaletteColors(); });
     addAction(resetColors);
     auto* swapColors = new QAction(this);
     swapColors->setShortcut(QKeySequence(Qt::Key_X));
-    connect(swapColors, &QAction::triggered, session_, &EditorSession::swapPaletteColors);
+    connect(swapColors, &QAction::triggered, this, [this] { session_->swapPaletteColors(); });
     addAction(swapColors);
     auto* eraser = new QAction(this);
     eraser->setShortcut(QKeySequence(Qt::Key_E));
@@ -911,13 +1094,38 @@ void MainWindow::dropEvent(QDropEvent* event) {
         if (url.isLocalFile()) paths << url.toLocalFile();
     if (paths.isEmpty()) return;
     event->acceptProposedAction();
+    dropPaths(paths, event->position().toPoint());
+}
+
+void MainWindow::dropPaths(const QStringList& paths, QPoint at) {
+    // On the tab strip: onto a tab, into that project; anywhere else on it, each image in a new project.
+    const QPoint onStrip = tabs_->mapFrom(this, at);
+    if (tabs_->isVisible() && tabs_->rect().contains(onStrip) && canSwitch()) {
+        if (const auto id = tabs_->tabAt(onStrip)) {
+            selectProject(*id);
+            openPaths(paths);
+        } else {
+            for (const QString& path : paths) {
+                if (!isProjectFolder(path)) addProject(true);
+                openPaths({path});
+            }
+        }
+        return;
+    }
     openPaths(paths);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (!confirmDiscard()) {
-        event->ignore();
-        return;
+    // Each project with unsaved changes is asked about: the one showing first, then the rest left to right.
+    QList<Page*> order = projects_;
+    if (current_) order.move(order.indexOf(current_), 0);
+    for (Page* page : order) {
+        if (!page->session->isModified()) continue;
+        showPage(page);
+        if (!confirmDiscard()) {
+            event->ignore();
+            return;
+        }
     }
     QSettings settings;
     settings.setValue(QStringLiteral("window/geometry"), saveGeometry());

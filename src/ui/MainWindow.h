@@ -7,10 +7,12 @@
 
 #include <QImage>
 #include <QMainWindow>
+#include <QUuid>
 
 class QAction;
 class QPushButton;
 class QSplitter;
+class QStackedWidget;
 
 class QToolBar;
 
@@ -25,6 +27,7 @@ class StatusBar;
 class ToolHeaderBar;
 class ColorPickerPanel;
 class ToolRail;
+class ProjectTabStrip;
 
 // The editor window, laid out as the original (ContentView.swift): tool options across the top, tools down the
 // left, the canvas, the Layers panel on the right and the status bar along the bottom.
@@ -42,6 +45,14 @@ public:
     void selectTool(Tool tool);
     // Opens a project folder or imports image files, as dropping them on the window does.
     void openPaths(const QStringList& paths);
+    // Files dropped at a point in the window: on a tab into that project, elsewhere on the tab strip each in a new one,
+    // anywhere else into the project showing.
+    void dropPaths(const QStringList& paths, QPoint at);
+    // Project tabs (ProjectWorkspace.swift): each its own session and panels; the menus act on the one showing.
+    int projectCount() const { return int(projects_.size()); }
+    ProjectTabStrip* projectTabs() const { return tabs_; }
+    void selectProject(const QUuid& id);
+    bool closeProjectTab(const QUuid& id);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -68,6 +79,36 @@ private:
     void exportPng();
     void closeProject();
 
+    struct Page {
+        QUuid id;
+        QString defaultName; // Shown until saved: Untitled, Untitled 2, …
+        EditorSession* session = nullptr;
+        QWidget* root = nullptr;
+        ToolHeaderBar* header = nullptr;
+        ToolRail* rail = nullptr;
+        CanvasView* canvas = nullptr;
+        NewCanvasPanel* welcome = nullptr;
+        LayersPanel* layers = nullptr;
+        StatusBar* status = nullptr;
+        QSplitter* splitter = nullptr;
+        ColorPickerPanel* picker = nullptr;
+        QList<QWidget*> rulers, chrome;
+    };
+    Page* createPage(const QString& name);
+    void showPage(Page* page);
+    Page* addProject(bool reuseEmpty);
+    void moveProject(const QUuid& id, int index);
+    void refreshTabs();
+    QString untitledName() const;
+    QString pageTitle(const Page* page) const;
+    bool canClose(const Page* page) const;
+    bool canSwitch() const;
+    QList<Page*> projects_;
+    Page* current_ = nullptr;
+    QStackedWidget* pages_ = nullptr;
+    ProjectTabStrip* tabs_ = nullptr;
+    QAction* closeAction_ = nullptr;
+    // The page showing's session and panels.
     EditorSession* session_ = nullptr;
     ToolHeaderBar* header_ = nullptr;
     ColorPickerPanel* picker_ = nullptr;

@@ -12,10 +12,14 @@
 #include "ui/CommandPalette.h"
 #include "ui/LayersPanel.h"
 #include "ui/MainWindow.h"
+#include "ui/ProjectTabs.h"
 #include "ui/ToolHeaderBar.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QTemporaryDir>
 #include <QSettings>
 #include <QDialog>
 #include <QLabel>
@@ -846,6 +850,100 @@ private slots:
         QVERIFY(session().showsSelectionEdges() && session().guidesShown());
         QTest::keyClick(window_.get(), Qt::Key_V);
         QCOMPARE(canvas->transformHandles().size(), 8);
+    }
+
+    void projectTabLayoutOverflows() {
+        const QUuid a = QUuid::createUuid(), b = QUuid::createUuid(), c = QUuid::createUuid();
+        const QHash<QUuid, double> widths{{a, 100}, {b, 100}, {c, 100}};
+        const auto pill = [](int) { return 80.0; };
+        // Everything fits: no pill.
+        ProjectTabOverflow all = projectTabOverflow({a, b, c}, widths, c, 400, pill, 6);
+        QCOMPARE(all.visible.size(), 3);
+        QVERIFY(!all.pill);
+        QCOMPARE(all.visible[2].x, 212.0);
+        // Too narrow: the oldest go behind the pill.
+        ProjectTabOverflow narrow = projectTabOverflow({a, b, c}, widths, c, 300, pill, 6);
+        QCOMPARE(narrow.hidden, (QList<QUuid>{a}));
+        QCOMPARE(narrow.visible[0].x, 86.0);
+        // The selected one is never hidden: it takes the first slot.
+        ProjectTabOverflow selected = projectTabOverflow({a, b, c}, widths, a, 300, pill, 6);
+        QCOMPARE(selected.visible[0].id, a);
+        QCOMPARE(selected.hidden, (QList<QUuid>{b}));
+        QCOMPARE(projectTabOverflowLabel(1), QString("1 more tab"));
+        QCOMPARE(projectTabOverflowLabel(3), QString("3 more tabs"));
+    }
+
+    void projectsOpenInTabs() {
+        ProjectTabStrip* strip = window_->projectTabs();
+        QVERIFY(strip && strip->isVisible());
+        QCOMPARE(strip->tabs().size(), 1);
+        QCOMPARE(strip->tabs()[0].title, QString("Untitled"));
+        EditorSession* first = window_->session();
+        addPixels(*first, "Red", QRectF(10, 10, 50, 50), Qt::red);
+        QVERIFY(strip->tabs()[0].modified);
+        // New Canvas opens a tab of its own, beside the one with work in it.
+        QTest::keyClick(window_.get(), Qt::Key_N, Qt::ControlModifier);
+        QCOMPARE(window_->projectCount(), 2);
+        EditorSession* second = window_->session();
+        QVERIFY(second != first && !second->document());
+        QCOMPARE(strip->tabs()[1].title, QString("Untitled 2"));
+        QVERIFY(!strip->tabs()[1].modified);
+        second->newDocument(200, 100, 72, QColor(Qt::white));
+        QTest::qWait(20);
+        shoot(window_.get(), "tabs");
+        // Clicking a tab shows its project; the menus act on it.
+        const QRectF firstTab = *strip->tabRect(strip->tabs()[0].id);
+        QTest::mouseClick(strip, Qt::LeftButton, {}, firstTab.center().toPoint());
+        QCOMPARE(window_->session(), first);
+        QCOMPARE(window_->session()->document()->width, 400);
+        QTest::keyClick(window_.get(), Qt::Key_Tab, Qt::ControlModifier);
+        QCOMPARE(window_->session(), second);
+        // Dragging the second tab to the left puts it first.
+        const QUuid secondID = strip->tabs()[1].id;
+        const QPoint grab = strip->tabRect(secondID)->center().toPoint();
+        QTest::mousePress(strip, Qt::LeftButton, {}, grab);
+        QTest::mouseMove(strip, grab - QPoint(20, 0));
+        QTest::mouseMove(strip, grab - QPoint(150, 0));
+        QTest::mouseRelease(strip, Qt::LeftButton, {}, grab - QPoint(150, 0));
+        QCOMPARE(strip->tabs()[0].id, secondID);
+        QCOMPARE(window_->session(), second);
+        // Closing a tab with nothing unsaved needs no question; the next one shows.
+        second->close();
+        QVERIFY(window_->closeProjectTab(secondID));
+        QCOMPARE(window_->projectCount(), 1);
+        QCOMPARE(window_->session(), first);
+        // An image dropped on the strip beside the tabs opens in a new project named after it.
+        {
+            QTemporaryDir folder;
+            QImage picture(30, 20, QImage::Format_ARGB32);
+            picture.fill(Qt::blue);
+            const QString path = folder.filePath("Sky.png");
+            QVERIFY(picture.save(path));
+            const int before = window_->projectCount();
+            window_->dropPaths({path}, strip->mapTo(window_.get(), QPoint(int(strip->layout().contentWidth()) + 40, strip->height() / 2)));
+            QCOMPARE(window_->projectCount(), before + 1);
+            QCOMPARE(strip->tabs().last().title, QString("Sky"));
+            QCOMPARE(window_->session()->document()->width, 30);
+        }
+        // Many tabs: the oldest go behind "N more tabs"; the one showing stays in view.
+        for (int i = 0; i < 12; ++i) QTest::keyClick(window_.get(), Qt::Key_N, Qt::ControlModifier);
+        QCOMPARE(window_->projectCount(), 14);
+        QVERIFY(strip->overflowRect());
+        QVERIFY(strip->tabRect(strip->tabs().last().id));
+        QVERIFY(!strip->tabRect(strip->tabs().first().id));
+        shoot(window_.get(), "tabs-overflow");
+        // The only blank tab has no close button.
+        window_->session()->close();
+        while (window_->projectCount() > 1) {
+            window_->session()->close(); // Nothing to ask about.
+            QVERIFY(window_->closeProjectTab(window_->projectTabs()->tabs().last().id));
+        }
+        first->close();
+        QCOMPARE(window_->projectCount(), 1);
+        QVERIFY(!window_->session()->document());
+        QVERIFY(!strip->tabs()[0].closable);
+        QVERIFY(!strip->closeRect(strip->tabs()[0].id));
+        session().newDocument(400, 300, 72, QColor(Qt::white)); // As init() left it, for cleanup().
     }
 
 private:

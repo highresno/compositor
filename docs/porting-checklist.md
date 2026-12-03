@@ -80,7 +80,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 
 ### Canvas and files
 
-- [ ] Multiple projects in tabs
+- [x] Multiple projects in tabs: New Canvas opens a tab, Open Project its own (or shows it if open), a dot for unsaved changes, close buttons (not on the only blank tab), drag to reorder, "N more tabs" when they don't fit, Ctrl+Tab and Ctrl+Shift+Tab, Close Project (Ctrl+W) closes the tab, quitting asks about each unsaved project; images dropped on the strip open in new tabs or in the tab under them. Still to do: dragging layers between tabs, tool settings shared across tabs
 - [x] Search Commands (Ctrl+F): find every menu command and tool by name, as in Raycast or Obsidian, and run it with Return
 - [x] Toggle Fullscreen (F): the canvas alone on black over the whole screen, with every panel put away; F or Esc brings them back
 - [x] Rulers (Ctrl+R), guides dragged from them, a layout grid with adjustable spacing and subdivisions, and Snap To for guides, grid, layers and document bounds (Grid Settings… with color, style and opacity, previewed live; Lock Guides, Clear Guides)
