@@ -207,6 +207,27 @@ private slots:
         QCOMPARE(session.activeLayer()->maskSourceID, idOf(session, "Layer 1"));
     }
 
+    void movedAndGroupedLayersSaveAndOpen() {
+        EditorSession session;
+        session.newDocument(10, 10, 72, QColor(Qt::white));
+        session.addBlankLayer();
+        session.addBlankLayer();
+        session.selectLayers({idOf(session, "Layer 1"), idOf(session, "Layer 2")}, idOf(session, "Layer 2"));
+        session.groupSelectedLayers();
+        QCOMPARE(listed(session), (QStringList{"Folder 1", "  Layer 2", "  Layer 1", "Background"}));
+        QVERIFY(session.placeLayer(idOf(session, "Folder 1"), QUuid(), QUuid(), true));
+        QTemporaryDir dir;
+        const QString path = dir.filePath("Moved.comp");
+        QCOMPARE(session.save(path), QString());
+        EditorSession reopened;
+        QCOMPARE(reopened.open(path), QString());
+        QCOMPARE(listed(reopened), listed(session));
+        reopened.setActiveLayer(idOf(reopened, "Folder 1"));
+        reopened.ungroupLayers();
+        QCOMPARE(listed(reopened), (QStringList{"Background", "Layer 2", "Layer 1"}));
+        QCOMPARE(reopened.selectedLayerIDs().size(), 2);
+    }
+
     void renaming() {
         EditorSession session;
         session.newDocument(10, 10, 72, QColor(Qt::white));
