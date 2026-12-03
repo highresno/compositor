@@ -107,7 +107,7 @@ QByteArray gray(const QImage& image) {
         const uchar* row = opaque.constScanLine(y);
         for (int x = 0; x < opaque.width(); ++x) {
             const double value = 0.2126 * row[x * 4] + 0.7152 * row[x * 4 + 1] + 0.0722 * row[x * 4 + 2];
-            plane[qsizetype(y) * opaque.width() + x] = char(std::min(255.0, std::round(value)));
+            plane[qsizetype(y) * opaque.width() + x] = char(quint8(std::min(255, int(std::lround(value)))));
         }
     }
     return plane;
