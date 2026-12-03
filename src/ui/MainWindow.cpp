@@ -2,6 +2,7 @@
 
 #include "app/Brand.h"
 #include "document/EditorSession.h"
+#include "render/CanvasRulers.h"
 #include "render/CanvasView.h"
 #include "theme/Theme.h"
 #include "ui/ColorPalette.h"
@@ -92,10 +93,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new Edit
     auto* canvasArea = new QWidget(splitter_);
     auto* stack = new QGridLayout(canvasArea);
     stack->setContentsMargins(0, 0, 0, 0);
+    stack->setSpacing(0);
     canvas_ = new CanvasView(canvasArea);
     welcome_ = new NewCanvasPanel(canvasArea);
-    stack->addWidget(canvas_, 0, 0);
-    stack->addWidget(welcome_, 0, 0, Qt::AlignCenter);
+    // View › Rulers: along the top and left of the canvas.
+    auto* corner = new CanvasRulerCorner(canvasArea);
+    auto* topRuler = new CanvasRuler(Qt::Horizontal, canvas_, canvasArea);
+    auto* leftRuler = new CanvasRuler(Qt::Vertical, canvas_, canvasArea);
+    rulers_ = {corner, topRuler, leftRuler};
+    stack->addWidget(corner, 0, 0);
+    stack->addWidget(topRuler, 0, 1);
+    stack->addWidget(leftRuler, 1, 0);
+    stack->addWidget(canvas_, 1, 1);
+    stack->addWidget(welcome_, 0, 0, 2, 2, Qt::AlignCenter);
+    stack->setRowStretch(1, 1);
+    stack->setColumnStretch(1, 1);
 
     layers_ = new LayersPanel(session_, splitter_);
     splitter_->addWidget(canvasArea);
@@ -111,7 +123,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new Edit
     setCentralWidget(root);
 
     canvas_->setSession(session_);
+    topRuler->setSession(session_);
+    leftRuler->setSession(session_);
     header_->setSession(session_);
+    loadViewOptions();
+    connect(session_, &EditorSession::viewOptionsChanged, this, &MainWindow::refreshViewOptions);
     rail_->setPalette(new PaletteSwatches(session_, rail_));
     // The Color Picker floats beside the window, first centered on the canvas, then wherever it was left.
     connect(session_, &EditorSession::colorPickerChanged, this, [this] {
@@ -164,6 +180,64 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new Edit
     welcome_->focusWidth();
 }
 
+namespace {
+// Where each View option is kept between launches, with its first value.
+struct ViewSetting {
+    EditorSession::ViewOption option;
+    const char* key;
+    bool initial;
+};
+constexpr ViewSetting viewSettings[] = {
+    {EditorSession::ViewOption::Grid, "view/grid", false},
+    {EditorSession::ViewOption::Guides, "view/guides", true},
+    {EditorSession::ViewOption::Rulers, "view/rulers", false},
+    {EditorSession::ViewOption::Snap, "view/snap", true},
+    {EditorSession::ViewOption::SnapToGuides, "view/snapGuides", true},
+    {EditorSession::ViewOption::SnapToGrid, "view/snapGrid", false},
+    {EditorSession::ViewOption::SnapToLayers, "view/snapLayers", true},
+    {EditorSession::ViewOption::SnapToDocumentBounds, "view/snapBounds", true},
+    {EditorSession::ViewOption::LockGuides, "view/lockGuides", false},
+};
+} // namespace
+
+void MainWindow::loadViewOptions() {
+    QSettings settings;
+    for (const ViewSetting& setting : viewSettings)
+        session_->setViewOption(setting.option, settings.value(QString::fromLatin1(setting.key), setting.initial).toBool());
+    GridAppearance appearance;
+    const int preset = GridAppearance::presetNames().indexOf(settings.value(QStringLiteral("view/gridColor")).toString());
+    if (preset >= 0) appearance.preset = GridAppearance::Preset(preset);
+    if (const QColor custom(settings.value(QStringLiteral("view/gridCustomColor")).toString()); custom.isValid()) appearance.customColor = custom;
+    const int style = GridAppearance::styleNames().indexOf(settings.value(QStringLiteral("view/gridStyle")).toString());
+    if (style >= 0) appearance.style = GridAppearance::Style(style);
+    appearance.opacity = std::clamp(settings.value(QStringLiteral("view/gridOpacity"), appearance.opacity).toInt(),
+                                    GridAppearance::minOpacity, GridAppearance::maxOpacity);
+    session_->setLayoutGrid(LayoutGrid(settings.value(QStringLiteral("view/gridSpacing"), 64).toInt(),
+                                       settings.value(QStringLiteral("view/gridSubdivisions"), 8).toInt()),
+                            appearance);
+}
+
+void MainWindow::saveViewOptions() {
+    QSettings settings;
+    for (const ViewSetting& setting : viewSettings) settings.setValue(QString::fromLatin1(setting.key), session_->viewOption(setting.option));
+    const GridAppearance& appearance = session_->gridAppearance();
+    settings.setValue(QStringLiteral("view/gridColor"), GridAppearance::presetNames().value(int(appearance.preset)));
+    settings.setValue(QStringLiteral("view/gridCustomColor"), appearance.customColor.name());
+    settings.setValue(QStringLiteral("view/gridStyle"), GridAppearance::styleNames().value(int(appearance.style)));
+    settings.setValue(QStringLiteral("view/gridOpacity"), appearance.opacity);
+    settings.setValue(QStringLiteral("view/gridSpacing"), session_->layoutGrid().spacing());
+    settings.setValue(QStringLiteral("view/gridSubdivisions"), session_->layoutGrid().subdivisions());
+}
+
+void MainWindow::refreshViewOptions() {
+    for (const auto& [action, option] : viewToggles_) {
+        const QSignalBlocker blocker(action);
+        action->setChecked(session_->viewOption(EditorSession::ViewOption(option)));
+    }
+    const bool rulers = session_->document() && session_->viewOption(EditorSession::ViewOption::Rulers);
+    for (QWidget* ruler : rulers_) ruler->setVisible(rulers);
+}
+
 QWidget* MainWindow::divider(Qt::Orientation orientation) {
     auto* line = new QFrame(this);
     line->setObjectName(QStringLiteral("Divider"));
@@ -186,6 +260,7 @@ void MainWindow::refresh() {
     welcome_->setVisible(!open);
     for (QAction* action : documentActions_) action->setEnabled(open);
     for (QPushButton* button : zoomButtons_) button->setEnabled(open);
+    refreshViewOptions();
     const History& history = session_->history();
     for (const auto& [action, enabled] : layerActions_) action->setEnabled(enabled());
     for (const auto& [action, title] : titledActions_) action->setText(title());
@@ -513,6 +588,39 @@ void MainWindow::buildMenus() {
     add(view, tr("Zoom &In"), {QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)},
         [this] { canvas_->zoomByStep(1); }, true);
     add(view, tr("Zoom &Out"), {QKeySequence(Qt::CTRL | Qt::Key_Minus)}, [this] { canvas_->zoomByStep(-1); }, true);
+    view->addSeparator();
+    {
+        using Option = EditorSession::ViewOption;
+        const auto toggle = [&](QMenu* menu, const QString& text, Option option, const QList<QKeySequence>& keys) {
+            QAction* action = add(menu, text, keys, [this, option](bool on) {
+                session_->setViewOption(option, on);
+                saveViewOptions();
+            }, true);
+            action->setCheckable(true);
+            viewToggles_.append({action, int(option)});
+            return action;
+        };
+        QMenu* show = view->addMenu(tr("S&how"));
+        toggle(show, tr("&Grid"), Option::Grid, {QKeySequence(Qt::CTRL | Qt::Key_Apostrophe)});
+        toggle(show, tr("G&uides"), Option::Guides, {QKeySequence(Qt::CTRL | Qt::Key_Semicolon)});
+        add(view, tr("Grid &Settings…"), {}, [this] {
+            showGridSettingsDialog(this, session_, [this] { saveViewOptions(); });
+        }, true);
+        toggle(view, tr("&Rulers"), Option::Rulers, {QKeySequence(Qt::CTRL | Qt::Key_R)});
+        view->addSeparator();
+        // Shift with ; types : on most layouts, so both are listened for.
+        toggle(view, tr("S&nap"), Option::Snap,
+               {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Semicolon), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Colon)});
+        QMenu* snapTo = view->addMenu(tr("Snap &To"));
+        toggle(snapTo, tr("&Guides"), Option::SnapToGuides, {});
+        toggle(snapTo, tr("G&rid"), Option::SnapToGrid, {});
+        toggle(snapTo, tr("&Layers"), Option::SnapToLayers, {});
+        toggle(snapTo, tr("&Document Bounds"), Option::SnapToDocumentBounds, {});
+        view->addSeparator();
+        toggle(view, tr("&Lock Guides"), Option::LockGuides, {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Semicolon)});
+        QAction* clear = add(view, tr("&Clear Guides"), {}, [this] { session_->clearGuides(); }, false);
+        layerActions_.append({clear, [this] { return session_->canClearGuides(); }});
+    }
     view->addSeparator();
     QMenu* appearance = view->addMenu(tr("Appearance"));
     auto* group = new QActionGroup(this);

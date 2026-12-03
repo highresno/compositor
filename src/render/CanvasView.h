@@ -56,6 +56,11 @@ public:
     // The Crop tool's frame in view coordinates, and where its handles and edges can be grabbed: corners first, then
     // the whole top and bottom edges, then the sides (EditorCanvas.swift, TransformOverlay.swift).
     std::optional<QRectF> cropViewRect() const;
+    // Guides: the one under a view point, if any; how far guides snap, in document pixels; whether a view point is on
+    // the rulers along the top and left, where letting go of a guide deletes it.
+    std::optional<Guide> hitGuide(QPointF viewPoint) const;
+    double guideSnapTolerance() const;
+    bool isOverRuler(QPointF viewPoint) const;
     QList<QPointF> cropHandles() const;
     QList<std::pair<int, QRectF>> cropResizeRegions() const;
 
@@ -118,6 +123,7 @@ private:
     void dragCrop(QPointF point, Qt::KeyboardModifiers modifiers);
     bool handleCropKey(int key);
     std::optional<CropMath::Drag> cropDrag_;
+    bool guideDragging_ = false;
     std::optional<CropMath::Snap> cropSnap_;
     static QCursor rotationCursor(double angle);
 

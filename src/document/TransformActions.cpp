@@ -231,7 +231,7 @@ LayerTransform EditorSession::snappedMove(const LayerTransform& draft, double to
         return draft;
     }
     QList<double> xs, ys;
-    snapTargets(*document_, movingLayerIDs(), xs, ys);
+    alignmentSnapTargets(movingLayerIDs(), true, xs, ys);
     const Snap snap = snapOffset(bounds(draft), xs, ys, tolerance);
     snapX_ = snap.x ? QList<double>{*snap.x} : QList<double>{};
     snapY_ = snap.y ? QList<double>{*snap.y} : QList<double>{};
@@ -249,7 +249,7 @@ QPointF EditorSession::snappedResizePoint(QPointF point, const Drag& drag, bool 
     }
     const QPointF handle = handles()[size_t(drag.handle)];
     QList<double> xs, ys;
-    snapTargets(*document_, movingLayerIDs(), xs, ys);
+    alignmentSnapTargets(movingLayerIDs(), true, xs, ys);
     const QPointF grab = TransformMath::point(drag.original, handle);
     // Where the dragged handle is, to tell its edge from the one across from it.
     const QPointF at(grab.x() + point.x() - drag.start.x(), grab.y() + point.y() - drag.start.y());

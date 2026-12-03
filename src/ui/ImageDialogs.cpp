@@ -4,6 +4,11 @@
 #include "theme/Theme.h"
 
 #include <QButtonGroup>
+#include <QColorDialog>
+#include <QSlider>
+#include <QStyle>
+#include <QFrame>
+#include <QIntValidator>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -443,6 +448,159 @@ void showTrimDialog(QWidget* parent, EditorSession* session) {
         session->trim(options);
         dialog->accept();
     });
+    dialog->open();
+}
+
+void showGridSettingsDialog(QWidget* parent, EditorSession* session, std::function<void()> saved) {
+    if (!session || !session->document()) return;
+    struct State {
+        int spacing;
+        int subdivisions;
+        GridAppearance appearance;
+    };
+    auto state = std::make_shared<State>(State{session->layoutGrid().spacing(), session->layoutGrid().subdivisions(), session->gridAppearance()});
+    Frame frame = makeFrame(parent, QObject::tr("Grid Settings"), QObject::tr("OK"));
+    QDialog* dialog = frame.dialog;
+    dialog->setObjectName(QStringLiteral("GridSettingsDialog"));
+    dialog->setFixedWidth(token("size.gridSettings.width"));
+    const int labelWidth = token("size.gridSettings.labelWidth");
+    const auto row = [&](const QString& title) {
+        auto* layout = new QHBoxLayout;
+        auto* label = new QLabel(title, dialog);
+        label->setFixedWidth(labelWidth);
+        layout->addWidget(label);
+        frame.body->addLayout(layout);
+        return layout;
+    };
+    auto* color = new QComboBox(dialog);
+    color->setObjectName(QStringLiteral("GridColor"));
+    color->addItems(GridAppearance::presetNames());
+    auto* swatch = new QToolButton(dialog);
+    swatch->setObjectName(QStringLiteral("GridSwatch"));
+    swatch->setToolTip(QObject::tr("Choose a custom grid color"));
+    auto* colorRow = row(QObject::tr("Color"));
+    colorRow->addWidget(color, 1);
+    colorRow->addWidget(swatch);
+    auto* style = new QComboBox(dialog);
+    style->setObjectName(QStringLiteral("GridStyle"));
+    style->addItems(GridAppearance::styleNames());
+    row(QObject::tr("Style"))->addWidget(style, 1);
+    auto* opacitySlider = new QSlider(Qt::Horizontal, dialog);
+    opacitySlider->setRange(GridAppearance::minOpacity, GridAppearance::maxOpacity);
+    auto* opacityField = new QLineEdit(dialog);
+    opacityField->setObjectName(QStringLiteral("GridOpacityField"));
+    opacityField->setValidator(new QIntValidator(GridAppearance::minOpacity, GridAppearance::maxOpacity, opacityField));
+    opacityField->setAlignment(Qt::AlignRight);
+    opacityField->setFixedWidth(48);
+    auto* opacityRow = row(QObject::tr("Opacity"));
+    opacityRow->addWidget(opacitySlider, 1);
+    opacityRow->addWidget(opacityField);
+    opacityRow->addWidget(new QLabel(QStringLiteral("%"), dialog));
+    auto* line = new QFrame(dialog);
+    line->setObjectName(QStringLiteral("Divider"));
+    line->setFixedHeight(1);
+    frame.body->addWidget(line);
+    auto* spacing = new QLineEdit(dialog);
+    spacing->setObjectName(QStringLiteral("GridSpacingField"));
+    spacing->setValidator(new QIntValidator(0, 99999, spacing));
+    auto* spacingRow = row(QObject::tr("Gridline every"));
+    spacingRow->addWidget(spacing, 1);
+    spacingRow->addWidget(note(dialog, QObject::tr("pixels")));
+    auto* subdivisions = new QLineEdit(dialog);
+    subdivisions->setObjectName(QStringLiteral("GridSubdivisionsField"));
+    subdivisions->setValidator(new QIntValidator(0, 999, subdivisions));
+    row(QObject::tr("Subdivisions"))->addWidget(subdivisions, 1);
+    QLabel* summary = note(dialog);
+    frame.body->addWidget(summary);
+    auto* restore = new QPushButton(QObject::tr("Restore Defaults"), dialog);
+    // Between Cancel and the stretch, as in the original.
+    if (auto* buttons = qobject_cast<QHBoxLayout*>(static_cast<QVBoxLayout*>(dialog->layout())->itemAt(dialog->layout()->count() - 1)->layout()))
+        buttons->insertWidget(1, restore);
+
+    const auto valid = [state] {
+        return state->spacing >= LayoutGrid::minSpacing && state->spacing <= LayoutGrid::maxSpacing &&
+               state->subdivisions >= LayoutGrid::minSubdivisions && state->subdivisions <= LayoutGrid::maxSubdivisions &&
+               state->subdivisions <= state->spacing;
+    };
+    auto syncing = std::make_shared<bool>(false);
+    const auto sync = [=] {
+        *syncing = true;
+        color->setCurrentIndex(int(state->appearance.preset));
+        style->setCurrentIndex(int(state->appearance.style));
+        opacitySlider->setValue(state->appearance.opacity);
+        if (opacityField->text().toInt() != state->appearance.opacity) opacityField->setText(QString::number(state->appearance.opacity));
+        if (spacing->text().toInt() != state->spacing || spacing->text().isEmpty()) spacing->setText(QString::number(state->spacing));
+        if (subdivisions->text().toInt() != state->subdivisions || subdivisions->text().isEmpty())
+            subdivisions->setText(QString::number(state->subdivisions));
+        swatch->setStyleSheet(QStringLiteral("QToolButton#GridSwatch { background: %1; }").arg(state->appearance.color().name()));
+        const bool ok = valid();
+        const LayoutGrid grid(state->spacing, state->subdivisions);
+        summary->setObjectName(ok ? QStringLiteral("ToolHeaderNote") : QStringLiteral("Warning"));
+        summary->style()->unpolish(summary);
+        summary->style()->polish(summary);
+        summary->setText(ok ? QObject::tr("A subdivision every %1 pixels.").arg(QLocale::system().toString(std::round(grid.step() * 100) / 100, 'g', 6))
+                            : QObject::tr("Use gridlines every %1–%2 pixels and %3–%4 subdivisions, no more than the pixels between gridlines.")
+                                  .arg(LayoutGrid::minSpacing).arg(QLocale::system().toString(LayoutGrid::maxSpacing))
+                                  .arg(LayoutGrid::minSubdivisions).arg(LayoutGrid::maxSubdivisions));
+        frame.ok->setEnabled(ok);
+        if (ok) session->previewGrid(std::pair{grid, state->appearance});
+        *syncing = false;
+    };
+    sync();
+    QObject::connect(color, &QComboBox::currentIndexChanged, dialog, [=](int index) {
+        if (*syncing) return;
+        state->appearance.preset = GridAppearance::Preset(index);
+        sync();
+    });
+    QObject::connect(swatch, &QToolButton::clicked, dialog, [=] {
+        const QColor picked = QColorDialog::getColor(state->appearance.color(), dialog, QObject::tr("Grid Color"));
+        if (!picked.isValid() || picked == state->appearance.color()) return;
+        state->appearance.customColor = picked;
+        state->appearance.preset = GridAppearance::Preset::Custom;
+        sync();
+    });
+    QObject::connect(style, &QComboBox::currentIndexChanged, dialog, [=](int index) {
+        if (*syncing) return;
+        state->appearance.style = GridAppearance::Style(index);
+        sync();
+    });
+    QObject::connect(opacitySlider, &QSlider::valueChanged, dialog, [=](int value) {
+        if (*syncing) return;
+        state->appearance.opacity = value;
+        sync();
+    });
+    QObject::connect(opacityField, &QLineEdit::textEdited, dialog, [=](const QString& text) {
+        if (text.isEmpty()) return;
+        state->appearance.opacity = std::clamp(text.toInt(), GridAppearance::minOpacity, GridAppearance::maxOpacity);
+        sync();
+    });
+    QObject::connect(spacing, &QLineEdit::textEdited, dialog, [=](const QString& text) {
+        state->spacing = text.toInt();
+        sync();
+    });
+    QObject::connect(subdivisions, &QLineEdit::textEdited, dialog, [=](const QString& text) {
+        state->subdivisions = text.toInt();
+        sync();
+    });
+    QObject::connect(restore, &QPushButton::clicked, dialog, [=] {
+        // The Custom color is kept, so it's still there if Custom is chosen again.
+        const LayoutGrid defaults;
+        const GridAppearance appearance;
+        state->spacing = defaults.spacing();
+        state->subdivisions = defaults.subdivisions();
+        state->appearance.preset = appearance.preset;
+        state->appearance.style = appearance.style;
+        state->appearance.opacity = appearance.opacity;
+        sync();
+    });
+    QObject::connect(frame.ok, &QPushButton::clicked, dialog, [=] {
+        if (!valid()) return;
+        session->previewGrid(std::nullopt);
+        session->setLayoutGrid(LayoutGrid(state->spacing, state->subdivisions), state->appearance);
+        if (saved) saved();
+        dialog->accept();
+    });
+    QObject::connect(dialog, &QDialog::rejected, dialog, [session] { session->previewGrid(std::nullopt); });
     dialog->open();
 }
 

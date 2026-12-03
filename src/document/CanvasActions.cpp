@@ -236,9 +236,7 @@ bool EditorSession::commitCrop() {
 }
 
 void EditorSession::cropSnapTargets(QList<double>& xs, QList<double>& ys) const {
-    xs.clear();
-    ys.clear();
-    if (document_) TransformMath::snapTargets(*document_, {}, xs, ys, false);
+    alignmentSnapTargets({}, false, xs, ys);
 }
 
 } // namespace pe

@@ -189,6 +189,7 @@ void EditorSession::resetEditing() {
     lassoDraft_.reset();
     selectionMoveOrigin_.reset();
     cropRect_.reset();
+    guideDrag_.reset();
     brushAnchor_.reset();
     brushPointer_.reset();
     lastBrushPoint_.reset();

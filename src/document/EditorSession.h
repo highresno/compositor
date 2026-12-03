@@ -3,6 +3,7 @@
 #include "document/BrushStroke.h"
 #include "document/ColorPicker.h"
 #include "document/Document.h"
+#include "document/Guides.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
 
@@ -308,6 +309,35 @@ public:
     QRect trimRect(const TrimOptions& options) const;
     bool trim(const TrimOptions& options);
 
+    // MARK: Guides, the layout grid, rulers and View › Snap To (Guides.swift). The view options are the person's,
+    // not the project's: the window keeps them in its settings.
+    enum class ViewOption { Grid, Guides, Rulers, Snap, SnapToGuides, SnapToGrid, SnapToLayers, SnapToDocumentBounds, LockGuides };
+    bool viewOption(ViewOption option) const;
+    void setViewOption(ViewOption option, bool on);
+    const LayoutGrid& layoutGrid() const { return layoutGrid_; }
+    const GridAppearance& gridAppearance() const { return gridAppearance_; }
+    void setLayoutGrid(const LayoutGrid& grid, const GridAppearance& appearance);
+    // Grid Settings… shows its choices on the canvas before OK, with the grid on or off.
+    void previewGrid(std::optional<std::pair<LayoutGrid, GridAppearance>> preview);
+    std::optional<std::pair<LayoutGrid, GridAppearance>> visibleGrid() const;
+    bool canEditGuides() const;
+    bool canClearGuides() const;
+    // The guides as shown, with a drag in progress.
+    QList<Guide> displayedGuides() const;
+    const std::optional<GuideDrag>& guideDrag() const { return guideDrag_; }
+    // Guides snap to the grid, other guides, the canvas and layers within `tolerance` document pixels.
+    void beginGuideCreation(Qt::Orientation axis, double position, double tolerance); // From a ruler.
+    void beginGuideMove(const Guide& guide);
+    void moveGuideDrag(double position, double tolerance);
+    // `remove`: let go over a ruler, which drops a new guide and deletes a moved one.
+    void finishGuideDrag(bool remove);
+    void cancelGuideDrag();
+    void clearGuides();
+    void addGuide(Qt::Orientation axis, double position);
+    // What moves, crops and guides snap to, as View › Snap and Snap To say.
+    void alignmentSnapTargets(const QSet<QUuid>& moving, bool includeCenters, QList<double>& xs, QList<double>& ys) const;
+    double snappedGuidePosition(double position, Qt::Orientation axis, const QUuid& excluding, double tolerance) const;
+
     // MARK: Crop tool (Crop.swift)
     // The frame while the Crop tool is chosen: it starts at the selection's bounds, or else the whole canvas. Without
     // one (after Cancel) the tool shows the canvas.
@@ -357,6 +387,7 @@ signals:
     void colorPickerChanged(); // Opened, closed, or its color moved.
     void selectionDraftChanged(); // The outline being drawn changed.
     void cropChanged();           // The crop frame or its ratio changed.
+    void viewOptionsChanged();    // Grid, guides, rulers or snapping switched, or the grid's settings.
 
 private:
     std::optional<Document> document_;
@@ -387,6 +418,13 @@ private:
     std::optional<LassoDraft> lassoDraft_;
     std::optional<QRectF> cropRect_;
     QString cropRatioChoice_ = QStringLiteral("Free");
+    bool showsGrid_ = false, showsGuides_ = true, showsRulers_ = false;
+    bool snapToGuides_ = true, snapToGrid_ = false, snapToLayers_ = true, snapToDocumentBounds_ = true;
+    bool locksGuides_ = false;
+    LayoutGrid layoutGrid_;
+    GridAppearance gridAppearance_;
+    std::optional<std::pair<LayoutGrid, GridAppearance>> gridPreview_;
+    std::optional<GuideDrag> guideDrag_;
     std::optional<PixelClipboard> pixelClipboard_;
     QList<QUuid> copiedLayers_;
     QList<QUuid> wholeLayerIDs() const; // Selected layers, leaving out any inside a selected folder.

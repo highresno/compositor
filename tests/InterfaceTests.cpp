@@ -22,6 +22,7 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QComboBox>
+#include <QSettings>
 #include <QtTest>
 
 using namespace pe;
@@ -55,9 +56,13 @@ private slots:
     void initTestCase() {
         Icons::install(std::make_unique<SvgIconProvider>(QStringLiteral(":/icons/tabler")));
         Theme::instance().apply(*qApp, ThemeMode::Dark);
+        // Settings of their own, cleared before each test, so View options don't carry over.
+        QCoreApplication::setOrganizationName(QStringLiteral("PhotoEditorTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("InterfaceTests"));
     }
 
     void init() {
+        QSettings().clear();
         window_ = std::make_unique<MainWindow>();
         window_->resize(1180, 760);
         window_->show();
@@ -539,7 +544,7 @@ private slots:
         QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(198, 140));
         const QRectF frame = *session().cropRect();
         QCOMPARE(frame.right(), 200.0);
-        QVERIFY2(std::abs(frame.left() - 40) <= 1 && std::abs(frame.bottom() - 140) <= 1, qPrintable(QString::number(frame.bottom())));
+        QVERIFY2(std::abs(frame.left() - 40) <= 1 && std::abs(frame.bottom() - 140) <= 1, qPrintable(QStringLiteral("%1 %2 %3 %4 zoom %5").arg(frame.left()).arg(frame.top()).arg(frame.right()).arg(frame.bottom()).arg(canvas->viewport().zoom())));
         auto* size = window_->toolHeader()->findChild<QLabel*>(QStringLiteral("CropSize"));
         QVERIFY(size && size->text().contains(QString::number(int(frame.width()))));
         shoot(window_.get(), "crop");
@@ -561,6 +566,98 @@ private slots:
         QVERIFY(!session().cropRect());
     }
 
+
+    void rulersGuidesAndGrid() {
+        addPixels(session(), "Red", QRectF(100, 50, 200, 150), Qt::red);
+        CanvasView* canvas = window_->canvas();
+        auto* top = window_->findChild<QWidget*>(QStringLiteral("HorizontalRuler"));
+        auto* left = window_->findChild<QWidget*>(QStringLiteral("VerticalRuler"));
+        QVERIFY(top && left && !top->isVisible());
+        QTest::keyClick(window_.get(), Qt::Key_R, Qt::ControlModifier);
+        QVERIFY(top->isVisible() && left->isVisible());
+        QVERIFY(session().viewOption(EditorSession::ViewOption::Rulers));
+        QCOMPARE(QSettings().value("view/rulers").toBool(), true);
+        canvas->fit(true);
+        QTest::qWait(20);
+        canvas->fit(true);
+        const auto at = [&](double x, double y) { return canvas->viewPoint(QPointF(x, y)).toPoint(); };
+        // Out of the left ruler: a vertical guide, which snaps to the red layer's left edge.
+        const QPoint start = left->mapFromGlobal(canvas->mapToGlobal(QPoint(-5, at(0, 150).y())));
+        QTest::mousePress(left, Qt::LeftButton, {}, start);
+        const auto moveTo = [&](QWidget* from, QPoint canvasPoint) {
+            QMouseEvent move(QEvent::MouseMove, QPointF(from->mapFromGlobal(canvas->mapToGlobal(canvasPoint))), QPointF(canvas->mapToGlobal(canvasPoint)),
+                             Qt::NoButton, Qt::LeftButton, {});
+            QApplication::sendEvent(from, &move);
+        };
+        moveTo(left, at(60, 150));
+        moveTo(left, at(98, 150));
+        QVERIFY(session().guideDrag());
+        QCOMPARE(session().guideDrag()->position, 100.0);
+        const QPoint end = at(98, 150);
+        QMouseEvent release(QEvent::MouseButtonRelease, QPointF(left->mapFromGlobal(canvas->mapToGlobal(end))), QPointF(canvas->mapToGlobal(end)),
+                            Qt::LeftButton, Qt::NoButton, {});
+        QApplication::sendEvent(left, &release);
+        QCOMPARE(session().history().undoLabel(), QString("New Guide"));
+        QCOMPARE(session().document()->guides.size(), 1);
+        QCOMPARE(session().document()->guides.first().axis, Qt::Vertical);
+        // A horizontal one from the top ruler, and the grid.
+        session().addGuide(Qt::Horizontal, 120);
+        QTest::keyClick(window_.get(), Qt::Key_Apostrophe, Qt::ControlModifier);
+        QVERIFY(session().visibleGrid().has_value());
+        shoot(window_.get(), "rulers-guides-grid");
+        // The Move tool drags a guide; letting go on the ruler deletes it.
+        QTest::keyClick(window_.get(), Qt::Key_V);
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(100, 250));
+        QTest::mouseMove(canvas, at(150, 250));
+        QTest::mouseMove(canvas, at(160, 250));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(160, 250));
+        QCOMPARE(session().history().undoLabel(), QString("Move Guide"));
+        QVERIFY(std::abs(session().document()->guides.first().position - 160) <= 1);
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(160, 250));
+        QTest::mouseMove(canvas, QPoint(-5, at(160, 250).y()));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, QPoint(-5, at(160, 250).y()));
+        QCOMPARE(session().history().undoLabel(), QString("Delete Guide"));
+        QCOMPARE(session().document()->guides.size(), 1);
+        // Locked guides stay put and the Move tool moves the layer instead; Clear Guides removes them all.
+        session().setViewOption(EditorSession::ViewOption::LockGuides, true);
+        QVERIFY(!canvas->hitGuide(at(200, 120)));
+        session().setViewOption(EditorSession::ViewOption::LockGuides, false);
+        QVERIFY(canvas->hitGuide(at(200, 120)));
+        session().clearGuides();
+        QCOMPARE(session().history().undoLabel(), QString("Clear Guides"));
+    }
+
+    void gridSettingsPreviewsAndSaves() {
+        QAction* settings = nullptr;
+        for (QAction* a : window_->findChildren<QAction*>())
+            if (a->text().remove(QLatin1Char('&')).startsWith(QLatin1String("Grid Settings"))) settings = a;
+        QVERIFY(settings);
+        settings->trigger();
+        auto* dialog = window_->findChild<QDialog*>(QStringLiteral("GridSettingsDialog"));
+        QVERIFY(dialog && dialog->isVisible());
+        // Shown while it's open, even with the grid off, and gone again on Cancel.
+        QVERIFY(session().visibleGrid().has_value());
+        auto* spacing = dialog->findChild<QLineEdit*>(QStringLiteral("GridSpacingField"));
+        spacing->selectAll();
+        QTest::keyClicks(spacing, "100");
+        QCOMPARE(session().visibleGrid()->first.spacing(), 100);
+        shoot(dialog, "grid-settings");
+        dialog->reject();
+        QVERIFY(!session().visibleGrid().has_value());
+        QCOMPARE(session().layoutGrid().spacing(), 64);
+        // OK keeps it, in the settings too.
+        settings->trigger();
+        dialog = window_->findChild<QDialog*>(QStringLiteral("GridSettingsDialog"));
+        spacing = dialog->findChild<QLineEdit*>(QStringLiteral("GridSpacingField"));
+        spacing->selectAll();
+        QTest::keyClicks(spacing, "32");
+        dialog->findChild<QComboBox*>(QStringLiteral("GridStyle"))->setCurrentIndex(1);
+        for (QPushButton* button : dialog->findChildren<QPushButton*>())
+            if (button->text() == QLatin1String("OK")) button->click();
+        QCOMPARE(session().layoutGrid().spacing(), 32);
+        QCOMPARE(session().gridAppearance().style, GridAppearance::Style::DashedLines);
+        QCOMPARE(QSettings().value("view/gridSpacing").toInt(), 32);
+    }
 
 private:
     EditorSession& session() { return *window_->session(); }

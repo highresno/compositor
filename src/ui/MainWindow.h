@@ -72,6 +72,11 @@ private:
     LayersPanel* layers_ = nullptr;
     StatusBar* status_ = nullptr;
     QSplitter* splitter_ = nullptr;
+    QList<QWidget*> rulers_; // Both rulers and their corner.
+    QList<std::pair<QAction*, int>> viewToggles_; // Checkable View items and the EditorSession::ViewOption each shows.
+    void loadViewOptions();
+    void saveViewOptions();
+    void refreshViewOptions();
     QList<QAction*> documentActions_;
     enum class SelectionAmount { Expand, Contract, Feather };
     void askSelectionAmount(SelectionAmount operation);

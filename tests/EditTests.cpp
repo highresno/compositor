@@ -295,6 +295,74 @@ private slots:
         session.undo();
         QCOMPARE(session.document()->width, 100);
     }
+
+    void layoutGridLines() {
+        const LayoutGrid grid(64, 8);
+        QCOMPARE(grid.step(), 8.0);
+        QCOMPARE(grid.lines(20), (QList<double>{0, 8, 16}));
+        QVERIFY(grid.isMajor(128) && !grid.isMajor(136));
+        // An uneven step counts from the origin instead of adding up.
+        const LayoutGrid uneven(10, 3);
+        QCOMPARE(uneven.lines(10), (QList<double>{0, 3, 7, 10}));
+        // Subdivisions never finer than a pixel; spacing within its range.
+        QCOMPARE(LayoutGrid(4, 64).subdivisions(), 4);
+        QCOMPARE(LayoutGrid(1, 1).spacing(), 2);
+        GridAppearance appearance;
+        QCOMPARE(appearance.subdivisionAlpha(), 0.28);
+        appearance.preset = GridAppearance::Preset::Custom;
+        appearance.customColor = Qt::green;
+        QCOMPARE(appearance.color(), QColor(Qt::green));
+    }
+
+    void guidesAndSnapTo() {
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        addPixels(session, QRectF(20, 10, 30, 40), Qt::red);
+        session.beginGuideCreation(Qt::Vertical, 48, 3); // Snaps to the layer's right edge.
+        QCOMPARE(session.displayedGuides().size(), 1);
+        session.moveGuideDrag(61, 3);
+        QCOMPARE(session.guideDrag()->position, 61.0);
+        session.finishGuideDrag(false);
+        QCOMPARE(session.history().undoLabel(), QString("New Guide"));
+        // Letting go of a new one over a ruler makes nothing.
+        session.beginGuideCreation(Qt::Horizontal, 30, 3);
+        session.finishGuideDrag(true);
+        QCOMPARE(session.document()->guides.size(), 1);
+        QCOMPARE(session.history().undoLabel(), QString("New Guide"));
+        // What moves snap to follows View › Snap To.
+        QList<double> xs, ys;
+        session.alignmentSnapTargets({}, false, xs, ys);
+        QVERIFY(xs.contains(61) && xs.contains(0) && xs.contains(20));
+        session.setViewOption(EditorSession::ViewOption::SnapToGuides, false);
+        session.setViewOption(EditorSession::ViewOption::SnapToDocumentBounds, false);
+        session.alignmentSnapTargets({}, false, xs, ys);
+        QCOMPARE(xs, (QList<double>{0, 100, 20, 50})); // The background layer's edges and the red one's.
+        session.setViewOption(EditorSession::ViewOption::SnapToGrid, true); // The grid is hidden: no snapping to it.
+        session.alignmentSnapTargets({}, false, xs, ys);
+        QCOMPARE(xs.size(), 4);
+        session.setViewOption(EditorSession::ViewOption::Grid, true);
+        session.alignmentSnapTargets({}, false, xs, ys);
+        QVERIFY(xs.contains(64));
+        session.setViewOption(EditorSession::ViewOption::Snap, false);
+        session.alignmentSnapTargets({}, false, xs, ys);
+        QVERIFY(xs.isEmpty());
+        // Moving, then deleting by letting go on a ruler; both undo.
+        const Guide guide = session.document()->guides.first();
+        session.beginGuideMove(guide);
+        session.moveGuideDrag(70, 3);
+        session.finishGuideDrag(false);
+        QCOMPARE(session.history().undoLabel(), QString("Move Guide"));
+        session.beginGuideMove(session.document()->guides.first());
+        session.finishGuideDrag(true);
+        QCOMPARE(session.history().undoLabel(), QString("Delete Guide"));
+        QVERIFY(session.document()->guides.isEmpty());
+        session.undo();
+        QCOMPARE(session.document()->guides.first().position, 70.0);
+        // Locked guides can't be picked up.
+        session.setViewOption(EditorSession::ViewOption::LockGuides, true);
+        QVERIFY(!session.canEditGuides());
+    }
+
 };
 
 QTEST_GUILESS_MAIN(EditTests)

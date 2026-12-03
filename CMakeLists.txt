@@ -31,6 +31,7 @@ add_library(pe_core STATIC
     src/document/EditActions.cpp
     src/document/CanvasActions.cpp
     src/document/CropMath.cpp
+    src/document/Guides.cpp
     src/document/Viewport.cpp
 )
 target_include_directories(pe_core PUBLIC src)
@@ -59,6 +60,7 @@ set(UI_SOURCES
     src/ui/Tools.cpp
     src/ui/NewCanvasPanel.cpp
     src/render/CanvasView.cpp
+    src/render/CanvasRulers.cpp
 )
 
 add_library(pe_ui STATIC ${UI_SOURCES})

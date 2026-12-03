@@ -44,6 +44,8 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         const QColor accent = Theme::color(QStringLiteral("color.accent"));
+        paintGrid(painter);
+        paintGuides(painter);
         paintSelection(painter);
         paintLassoDraft(painter);
         paintCrop(painter);
@@ -111,6 +113,56 @@ protected:
     }
 
 private:
+    // The layout grid over the document: majors in the chosen style, dotted subdivisions, both in the chosen color.
+    void paintGrid(QPainter& painter) {
+        const auto grid = session->visibleGrid();
+        if (!grid) return;
+        const auto& [layout, appearance] = *grid;
+        const QSizeF size(session->document()->size());
+        const QTransform toView = canvas_->documentToView();
+        const double scale = toView.m11();
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        QColor color = appearance.color();
+        const auto lines = [&](bool majors) {
+            QList<QLineF> result;
+            for (double x : layout.lines(size.width()))
+                if (layout.isMajor(x) == majors) result.append(toView.map(QLineF(x, 0, x, size.height())));
+            for (double y : layout.lines(size.height()))
+                if (layout.isMajor(y) == majors) result.append(toView.map(QLineF(0, y, size.width(), y)));
+            return result;
+        };
+        if (layout.step() * scale >= 4) {
+            color.setAlphaF(float(appearance.subdivisionAlpha()));
+            QPen dotted(color, 0);
+            dotted.setDashPattern({1, 2});
+            painter.setPen(dotted);
+            painter.drawLines(lines(false));
+        }
+        color.setAlphaF(float(appearance.majorAlpha()));
+        QPen major(color, 0);
+        if (const QList<double> dashes = appearance.dashes(); !dashes.isEmpty()) major.setDashPattern(QList<qreal>(dashes.begin(), dashes.end()));
+        painter.setPen(major);
+        painter.drawLines(lines(true));
+        painter.restore();
+    }
+
+    // Guides span the whole view, past the canvas.
+    void paintGuides(QPainter& painter) {
+        if (!session->viewOption(EditorSession::ViewOption::Guides)) return;
+        const QList<Guide> guides = session->displayedGuides();
+        if (guides.isEmpty()) return;
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.guide")), 0));
+        for (const Guide& guide : guides) {
+            const QPointF at = canvas_->viewPoint(QPointF(guide.position, guide.position));
+            if (guide.axis == Qt::Vertical) painter.drawLine(QPointF(at.x(), 0), QPointF(at.x(), height()));
+            else painter.drawLine(QPointF(0, at.y()), QPointF(width(), at.y()));
+        }
+        painter.restore();
+    }
+
     // The crop frame: everything outside it shaded, a white edge, thirds, and square handles.
     void paintCrop(QPainter& painter) {
         const auto frame = canvas_->cropViewRect();
@@ -228,6 +280,8 @@ void CanvasView::setTool(Tool tool) {
     if (drag_) finishTransformDrag(true);
     if (painting_) finishBrush();
     tipDrag_.reset();
+    if (guideDragging_ && session_) session_->cancelGuideDrag();
+    guideDragging_ = false;
     if (session_) {
         if (selectionDragStart_) finishSelectionDrag();
         session_->cancelLasso();
@@ -281,6 +335,7 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::brushPainted, this, &CanvasView::brushPainted);
         connect(session_, &EditorSession::selectionDraftChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::cropChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::viewOptionsChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushSettingsChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::colorPickerChanged, this, [this] {
             updateCursor();
@@ -456,6 +511,14 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         emit viewportChanged();
         return;
     }
+    // The Move tool picks up a guide under the pointer before the layer.
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Move && session_ && session_->canEditGuides())
+        if (const auto guide = hitGuide(event->position())) {
+            session_->beginGuideMove(*guide);
+            guideDragging_ = true;
+            setCursor(guide->axis == Qt::Vertical ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+            return;
+        }
     if (event->button() == Qt::LeftButton && tool_ == Tool::Move) beginTransformDrag(event->position(), event->modifiers());
     if (event->button() == Qt::LeftButton && tool_ == Tool::Brush && !tipDrag_) beginBrush(event->position(), event->modifiers(), 1);
     if (event->button() == Qt::RightButton && tool_ == Tool::Brush && !painting_) beginTipDrag(event->position(), event->modifiers());
@@ -480,6 +543,11 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         lastPointer_ = event->position();
         refreshView();
         emit viewportChanged();
+        return;
+    }
+    if (guideDragging_ && session_ && session_->guideDrag()) {
+        const QPointF pixel = documentPoint(event->position());
+        session_->moveGuideDrag(session_->guideDrag()->axis == Qt::Vertical ? pixel.x() : pixel.y(), guideSnapTolerance());
         return;
     }
     if (drag_) {
@@ -524,6 +592,10 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    if (guideDragging_ && event->button() == Qt::LeftButton) {
+        guideDragging_ = false;
+        if (session_) session_->finishGuideDrag(isOverRuler(event->position()));
+    }
     if (drag_ && event->button() == Qt::LeftButton) finishTransformDrag(true);
     if (painting_ && event->button() == Qt::LeftButton) finishBrush();
     if (event->button() == Qt::LeftButton) sampling_ = false;
@@ -553,6 +625,12 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
     }
     if (event->key() == Qt::Key_Escape && drag_) {
         finishTransformDrag(false);
+        return;
+    }
+    if (event->key() == Qt::Key_Escape && guideDragging_) {
+        guideDragging_ = false;
+        if (session_) session_->cancelGuideDrag();
+        updateCursor();
         return;
     }
     if (event->key() == Qt::Key_Escape && painting_) {
@@ -868,6 +946,10 @@ void CanvasView::updateCursor() {
         const auto regions = cropResizeRegions();
         const auto hit = std::find_if(regions.begin(), regions.end(), [&](const auto& region) { return region.second.contains(hoverPoint_); });
         setCursor(hit != regions.end() ? shapes[hit->first] : Qt::CrossCursor);
+    } else if (guideDragging_) {
+        return;
+    } else if (tool_ == Tool::Move && !drag_ && session_ && session_->canEditGuides() && hitGuide(hoverPoint_)) {
+        setCursor(hitGuide(hoverPoint_)->axis == Qt::Vertical ? Qt::SizeHorCursor : Qt::SizeVerCursor);
     } else if (tool_ == Tool::Move && !drag_ && rect().contains(hoverPoint_.toPoint())) setCursor(transformCursor(hoverPoint_));
     else if (!drag_) unsetCursor();
 }
@@ -1142,6 +1224,32 @@ void CanvasView::tabletEvent(QTabletEvent* event) {
 
 namespace pe {
 
+std::optional<Guide> CanvasView::hitGuide(QPointF point) const {
+    if (!session_ || !session_->document() || !session_->viewOption(EditorSession::ViewOption::Guides) ||
+        session_->viewOption(EditorSession::ViewOption::LockGuides))
+        return std::nullopt;
+    const double tolerance = Theme::size(QStringLiteral("size.guide.hitDistance"));
+    std::optional<Guide> best;
+    double bestDistance = 0;
+    for (const Guide& guide : session_->displayedGuides()) {
+        const QPointF at = viewPoint(QPointF(guide.position, guide.position));
+        const double distance = guide.axis == Qt::Vertical ? std::abs(point.x() - at.x()) : std::abs(point.y() - at.y());
+        if (distance <= tolerance && (!best || distance < bestDistance)) {
+            best = guide;
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
+double CanvasView::guideSnapTolerance() const {
+    return Theme::size(QStringLiteral("size.transform.snapDistance")) / std::max(viewport_.pointsPerPixel(), 0.0001);
+}
+
+bool CanvasView::isOverRuler(QPointF point) const {
+    return session_ && session_->viewOption(EditorSession::ViewOption::Rulers) && (point.x() < 0 || point.y() < 0);
+}
+
 std::optional<QRectF> CanvasView::cropViewRect() const {
     if (tool_ != Tool::Crop || !session_ || !session_->document()) return std::nullopt;
     const QRectF rect = session_->visibleCropRect();
@@ -1195,7 +1303,7 @@ void CanvasView::beginCropDrag(QPointF point) {
     cropDrag_ = drag;
     CropMath::Snap snap;
     session_->cropSnapTargets(snap.xs, snap.ys);
-    snap.tolerance = Theme::size(QStringLiteral("size.crop.snapDistance")) / std::max(viewport_.zoom(), 0.0001);
+    snap.tolerance = Theme::size(QStringLiteral("size.crop.snapDistance")) / std::max(viewport_.pointsPerPixel(), 0.0001);
     cropSnap_ = snap;
     if (drag.mode == CropMath::Drag::Mode::Move) setCursor(Qt::ClosedHandCursor);
 }
