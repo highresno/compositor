@@ -479,6 +479,8 @@ QWidget* MainWindow::divider(Qt::Orientation orientation) {
 }
 
 void MainWindow::selectTool(Tool tool) {
+    // Switching tools applies a pending gradient, as in Photoshop.
+    if (tool != tool_ && session_) session_->resolveGradient();
     tool_ = tool;
     rail_->setCurrentTool(tool);
     header_->setTool(tool);

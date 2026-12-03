@@ -10,7 +10,10 @@
 
 namespace pe {
 
-EditorSession::EditorSession(QObject* parent) : QObject(parent) {}
+EditorSession::EditorSession(QObject* parent) : QObject(parent) {
+    // A pending gradient follows the palette.
+    connect(this, &EditorSession::paletteChanged, this, &EditorSession::refreshGradient);
+}
 
 void EditorSession::newDocument(int width, int height, double resolution, std::optional<QColor> background) {
     Document doc;

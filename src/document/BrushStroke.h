@@ -63,6 +63,10 @@ public:
 
     // Covers the whole canvas (within the selection, when there is one) at once: Fill and Clear.
     void fillCanvas();
+    // Lays a gradient over the layer's own pixels across the canvas (within the selection), from `from` at `start` to
+    // `to` at `end`, colors mixed unpremultiplied as Core Graphics does; radial spreads out from `start` with `end` on
+    // its rim. Each call starts again from the layer's pixels, so the line can be dragged.
+    void fillGradient(bool radial, QPointF start, QPointF end, const QColor& from, const QColor& to, double opacity);
 
     void append(QPointF documentPoint, double pressure = 1);
     // Replaces the provisional straight end with the stroke's final curve piece.

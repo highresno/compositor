@@ -357,6 +357,92 @@ private slots:
         QCOMPARE(qAlpha(pixelAt(*session.document(), 58, 50)), 255);
         QCOMPARE(session.shiftLineStart(), std::optional<QPointF>(QPointF(60, 50)));
     }
+
+    // MARK: Gradient
+
+    void gradientFillsLinearlyAndStaysPendingUntilApplied() {
+        EditorSession session;
+        session.newDocument(200, 100, 72, std::nullopt);
+        blankLayer(session);
+        session.setPaletteColor(QColor(255, 0, 0), false);
+        session.setPaletteColor(QColor(0, 0, 255), true);
+        GradientSettings settings;
+        settings.style = GradientStyle::ForegroundToBackground;
+        session.setGradientSettings(settings);
+        QVERIFY(session.beginGradient(QPointF(0, 50)));
+        session.moveGradient(std::nullopt, QPointF(200, 50));
+        session.endGradientDrag();
+        QVERIFY(session.gradientEdit().has_value());
+        // Pending: shown, not yet in the document.
+        QCOMPARE(qAlpha(pixelAt(*session.document(), 5, 50)), 0);
+        const QImage shown = flattenDocument(session.displayDocument());
+        QVERIFY(qRed(shown.pixel(2, 50)) > 240 && qBlue(shown.pixel(2, 50)) < 15);
+        QVERIFY(qBlue(shown.pixel(197, 50)) > 240 && qRed(shown.pixel(197, 50)) < 15);
+        QVERIFY(std::abs(qRed(shown.pixel(100, 50)) - 128) < 6);
+        // The palette and settings change it while pending.
+        session.setPaletteColor(QColor(0, 255, 0), false);
+        QVERIFY(qGreen(flattenDocument(session.displayDocument()).pixel(2, 50)) > 240);
+        session.commitGradient();
+        QVERIFY(!session.gradientEdit());
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Gradient"));
+        const QRgb done = pixelAt(*session.document(), 2, 50);
+        QVERIFY(qGreen(done) > 240 && qAlpha(done) == 255);
+    }
+
+    void gradientRadialTransparentAndReversed() {
+        EditorSession session;
+        session.newDocument(100, 100, 72, std::nullopt);
+        blankLayer(session);
+        session.setPaletteColor(QColor(0, 0, 0), false);
+        GradientSettings settings;
+        settings.shape = GradientShape::Radial;
+        session.setGradientSettings(settings);
+        QVERIFY(session.beginGradient(QPointF(50, 50)));
+        session.moveGradient(std::nullopt, QPointF(90, 50));
+        const auto alphaAt = [&](int x, int y) { return qAlpha(flattenDocument(session.displayDocument()).pixel(x, y)); };
+        QVERIFY(alphaAt(50, 50) > 245);
+        QCOMPARE(alphaAt(2, 2), 0);  // Past the rim.
+        QVERIFY(std::abs(alphaAt(70, 50) - 128) < 8);
+        settings.reversed = true;
+        session.setGradientSettings(settings);
+        QVERIFY(alphaAt(50, 50) < 10);
+        QCOMPARE(alphaAt(2, 2), 255);
+        // Escape drops it; nothing was recorded.
+        const QString before = session.history().undoLabel();
+        session.cancelGradient();
+        QCOMPARE(session.history().undoLabel(), before);
+        QCOMPARE(qAlpha(pixelAt(*session.document(), 2, 2)), 0);
+    }
+
+    void gradientOnAMaskAndAppliedBySwitchingLayers() {
+        EditorSession session;
+        session.newDocument(100, 100, 72, QColor(Qt::white));
+        const QUuid first = blankLayer(session);
+        session.addLayerMask(true);
+        session.selectLayerTarget(first, true);
+        QVERIFY(session.isMaskSelected());
+        QVERIFY(session.beginGradient(QPointF(0, 0)));
+        session.moveGradient(std::nullopt, QPointF(100, 0));
+        // Selecting another layer applies it.
+        const QUuid background = session.document()->layers.first().id;
+        session.selectLayerTarget(background, false);
+        QVERIFY(!session.gradientEdit());
+        const Layer* layer = session.document()->layer(first);
+        QVERIFY(layer->mask.has_value());
+        const QImage mask = layer->mask->pixels;
+        QVERIFY(qGray(mask.pixel(1, 50)) < 10);  // Foreground black on a mask hides.
+        QVERIFY(qGray(mask.pixel(mask.width() - 2, 50)) > 245); // Transparent end keeps the mask white.
+    }
+
+    void gradientClickWithoutALineLeavesNothing() {
+        EditorSession session;
+        session.newDocument(50, 50, 72, std::nullopt);
+        blankLayer(session);
+        QVERIFY(session.beginGradient(QPointF(10, 10)));
+        session.endGradientDrag();
+        QVERIFY(!session.gradientEdit());
+        QVERIFY(session.canEditPalette());
+    }
 };
 
 QTEST_GUILESS_MAIN(BrushTests)

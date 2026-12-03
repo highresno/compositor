@@ -16,6 +16,7 @@ bool EditorSession::isMaskSelected() const {
 }
 
 void EditorSession::selectLayerTarget(const QUuid& id, bool mask) {
+    resolveGradient();
     if (!document_ || !document_->layer(id) || brush_) return;
     const bool before = isMaskSelected();
     selectLayers({id}, id);

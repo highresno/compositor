@@ -10,6 +10,7 @@
 #include "document/LayerDistances.h"
 #include "document/LayerEffects.h"
 #include "document/MagicWand.h"
+#include "document/Gradient.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
 
@@ -210,7 +211,22 @@ public:
     void continueBrushStroke(QPointF point, double pressure = 1, double zoom = 1);
     void endBrushStroke();   // "Brush Stroke" or "Erase", one undo step.
     void cancelBrushStroke();
-    const BrushStroke* brushStroke() const { return brush_.get(); }
+    const BrushStroke* brushStroke() const { return gradient_ ? nullptr : brush_.get(); }
+
+    // MARK: Gradient (Gradient.swift): a line dragged on the canvas fills the layer or mask, pending (its ends still
+    // draggable) until Apply, Enter, or switching tools, layers or targets; Escape or Cancel drops it.
+    const GradientSettings& gradientSettings() const { return gradientSettings_; }
+    void setGradientSettings(const GradientSettings& settings); // gradientChanged; re-fills a pending gradient.
+    const std::optional<GradientLine>& gradientEdit() const { return gradient_; }
+    // Starts a new line at `point`; on the pending gradient's own target it replaces that one's line. False when refused.
+    bool beginGradient(QPointF point);
+    void moveGradient(std::optional<QPointF> start, std::optional<QPointF> end);
+    void endGradientDrag(); // A click without a line leaves nothing pending.
+    void cancelGradient();
+    void commitGradient(); // "Gradient" or "Gradient Mask", one undo step.
+    void resolveGradient() { if (gradient_) commitGradient(); }
+    // The colors it runs between, for the target (black and white on a mask) and the swatch.
+    std::pair<QColor, QColor> gradientColors() const;
     // Where a Shift-click paints a straight line from: the end of the last stroke on the same layer.
     std::optional<QPointF> shiftLineStart() const;
 
@@ -543,7 +559,7 @@ public:
     // MARK: Colors (ColorPalette.swift). The foreground color is the Brush's.
     QColor foregroundColor() const { return brushSettings_.color; }
     QColor backgroundColor() const { return backgroundColor_; }
-    bool canEditPalette() const { return !brush_; }
+    bool canEditPalette() const { return !brush_ || gradient_; }
     void setPaletteColor(const QColor& color, bool background);
     void swapPaletteColors();  // X
     void resetPaletteColors(); // D: black and white
@@ -577,6 +593,7 @@ signals:
     void subjectSelected();
     void objectSelected();
     void wandModeChanged();
+    void gradientChanged(); // The settings, or a gradient started, moved or ended.
     void cameraRawReadoutChanged();
     void brushSettingsChanged();
     void paletteChanged();
@@ -633,6 +650,10 @@ private:
     std::unique_ptr<ColorPickerState> colorPicker_;
     bool brushErasing_ = false;
     std::shared_ptr<BrushStroke> brush_;
+    // A pending gradient paints into brush_.
+    std::optional<GradientLine> gradient_;
+    GradientSettings gradientSettings_;
+    void refreshGradient();
     std::optional<QPointF> brushAnchor_, brushPointer_;
     double brushPressure_ = 1;
     std::optional<std::pair<QPointF, QUuid>> lastBrushPoint_;

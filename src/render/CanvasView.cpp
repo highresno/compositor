@@ -54,6 +54,7 @@ protected:
         paintCrop(painter);
         paintDistances(painter);
         paintFilterHandles(painter);
+        paintGradientLine(painter);
         paintSampleRing(painter);
         const QList<QPointF> handles = canvas_->transformHandles();
         if (handles.size() == 8) {
@@ -258,6 +259,46 @@ private:
     // The crop frame: everything outside it shaded, a white edge, thirds, and square handles.
     // Progressive Blur's line, sharp end solid and blurred end a soft ring, with Radial's circle; RGB Split's Radial
     // center as a crosshair (TransformOverlay.swift drawProgressiveLine, drawRGBSplitCenter).
+    // The pending gradient's line, its ends filled with their colors over gray; radial, a faint rim where it ends.
+    void paintGradientLine(QPainter& painter) {
+        const auto& line = session->gradientEdit();
+        if (!line || !line->hasLine()) return;
+        const QPointF start = canvas_->viewPoint(line->start), end = canvas_->viewPoint(line->end);
+        painter.save();
+        painter.setBrush(Qt::NoBrush);
+        if (session->gradientSettings().shape == GradientShape::Radial) {
+            const double radius = std::hypot(end.x() - start.x(), end.y() - start.y());
+            QPen pen(QColor(0, 0, 0, 128), 2);
+            pen.setDashPattern({2, 2});
+            painter.setPen(pen);
+            painter.drawEllipse(start, radius, radius);
+            pen = QPen(QColor(255, 255, 255, 204), 1);
+            pen.setDashPattern({4, 4});
+            painter.setPen(pen);
+            painter.drawEllipse(start, radius, radius);
+        }
+        painter.setPen(QPen(QColor(0, 0, 0, 178), 3));
+        painter.drawLine(start, end);
+        painter.setPen(QPen(Qt::white, 1));
+        painter.drawLine(start, end);
+        // The palette's colors, not a mask's black and white.
+        QColor first = session->foregroundColor(), last = first;
+        if (session->gradientSettings().style == GradientStyle::ForegroundToBackground) last = session->backgroundColor();
+        else last.setAlphaF(0);
+        if (session->gradientSettings().reversed) std::swap(first, last);
+        for (const auto& [point, color] : {std::pair{start, first}, std::pair{end, last}}) {
+            painter.setPen(QPen(Qt::black, 1));
+            painter.setBrush(Qt::white);
+            painter.drawEllipse(point, 6, 6);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(191, 191, 191));
+            painter.drawEllipse(point, 3.5, 3.5);
+            painter.setBrush(color);
+            painter.drawEllipse(point, 3.5, 3.5);
+        }
+        painter.restore();
+    }
+
     void paintFilterHandles(QPainter& painter) {
         const auto* edit = session->adjustmentEdit();
         if (!edit) return;
@@ -486,6 +527,7 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::activeLayerChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushPainted, this, &CanvasView::brushPainted);
         connect(session_, &EditorSession::selectionDraftChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::gradientChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::cropChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::viewOptionsChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushSettingsChanged, overlay_, qOverload<>(&QWidget::update));
@@ -757,6 +799,26 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::RightButton && tool_ == Tool::Brush && !painting_) beginTipDrag(event->position(), event->modifiers());
     if (event->button() == Qt::LeftButton && isSelectionTool()) selectionMouseDown(event->position(), event->modifiers(), 1);
     if (event->button() == Qt::LeftButton && tool_ == Tool::Crop) beginCropDrag(event->position());
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Gradient && session_) beginGradientDrag(event->position());
+}
+
+// Grabs an end of the pending line, or starts a new line at the pointer.
+void CanvasView::beginGradientDrag(QPointF point) {
+    if (const auto& line = session_->gradientEdit(); line && line->hasLine()) {
+        const auto near = [&](QPointF end) {
+            const QPointF view = viewPoint(end);
+            return std::hypot(view.x() - point.x(), view.y() - point.y()) <= 10;
+        };
+        if (near(line->end)) {
+            gradientDrag_ = true;
+            return;
+        }
+        if (near(line->start)) {
+            gradientDrag_ = false;
+            return;
+        }
+    }
+    if (session_->beginGradient(documentPoint(point))) gradientDrag_ = true;
 }
 
 void CanvasView::mouseDoubleClickEvent(QMouseEvent* event) {
@@ -807,6 +869,20 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         if (*progressiveDrag_) session_->moveProgressiveBlur(std::nullopt, point);
         else session_->moveProgressiveBlur(point, std::nullopt);
         overlay_->update();
+        return;
+    }
+    if (gradientDrag_ && session_ && session_->gradientEdit()) {
+        QPointF point = documentPoint(event->position());
+        // Shift keeps the line at a multiple of 45°.
+        if (event->modifiers() & Qt::ShiftModifier) {
+            const QPointF anchor = *gradientDrag_ ? session_->gradientEdit()->start : session_->gradientEdit()->end;
+            const QPointF d = point - anchor;
+            const double length = std::hypot(d.x(), d.y());
+            const double angle = std::round(std::atan2(d.y(), d.x()) / (std::numbers::pi / 4)) * (std::numbers::pi / 4);
+            point = anchor + QPointF(std::cos(angle), std::sin(angle)) * length;
+        }
+        if (*gradientDrag_) session_->moveGradient(std::nullopt, point);
+        else session_->moveGradient(point, std::nullopt);
         return;
     }
     if (hueTargetStart_ && session_) {
@@ -890,6 +966,11 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
         rgbSplitDrag_ = false;
         return;
     }
+    if (gradientDrag_ && event->button() == Qt::LeftButton) {
+        gradientDrag_.reset();
+        if (session_) session_->endGradientDrag();
+        return;
+    }
     if (hueTargetStart_ && event->button() == Qt::LeftButton) {
         hueTargetStart_.reset();
         if (session_) session_->endHueTargeting();
@@ -968,6 +1049,17 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         if (session_) session_->cancelGuideDrag();
         updateCursor();
         return;
+    }
+    // A pending gradient: Enter applies it, Escape drops it.
+    if (session_ && session_->gradientEdit() && !gradientDrag_) {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            session_->commitGradient();
+            return;
+        }
+        if (event->key() == Qt::Key_Escape) {
+            session_->cancelGradient();
+            return;
+        }
     }
     if (event->key() == Qt::Key_Escape && painting_) {
         painting_ = false;
@@ -1351,7 +1443,7 @@ void CanvasView::updateCursor() {
     else if (cameraRawToolArmed()) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Eyedropper) setCursor(eyedropperCursor());
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
-    else if (tool_ == Tool::Brush) setCursor(Qt::CrossCursor);
+    else if (tool_ == Tool::Brush || tool_ == Tool::Gradient) setCursor(Qt::CrossCursor);
     else if (isSelectionTool()) {
         // Inside the selection in New mode, a drag moves the outline.
         const Qt::KeyboardModifiers held = QGuiApplication::queryKeyboardModifiers();

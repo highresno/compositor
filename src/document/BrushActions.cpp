@@ -77,6 +77,10 @@ void EditorSession::appendToBrush(QPointF point, double pressure) {
 }
 
 void EditorSession::endBrushStroke() {
+    if (gradient_) {
+        commitGradient(); // Switching layers applies a pending gradient, as in Photoshop.
+        return;
+    }
     if (!brush_) return;
     const std::shared_ptr<BrushStroke> stroke = brush_;
     // Smoothing leaves the brush short of the pointer; the stroke ends where the hand did.
@@ -116,6 +120,10 @@ void EditorSession::endBrushStroke() {
 }
 
 void EditorSession::cancelBrushStroke() {
+    if (gradient_) {
+        cancelGradient();
+        return;
+    }
     if (!brush_) return;
     brush_.reset();
     brushAnchor_.reset();

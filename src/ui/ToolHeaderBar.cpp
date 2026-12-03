@@ -18,6 +18,8 @@
 #include <QScrollArea>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
 #include <QStackedWidget>
 #include <QToolButton>
 #include <cmath>
@@ -64,6 +66,8 @@ ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
         });
     }
     pages_->addWidget(eyedropper_);
+    gradient_ = makeGradientControls();
+    pages_->addWidget(gradient_);
     layout->addWidget(pages_, 1);
     // The Mode picker shows Shift (add) and Alt (subtract) while they're held.
     qApp->installEventFilter(this);
@@ -98,6 +102,10 @@ void ToolHeaderBar::setSession(EditorSession* session) {
         connect(session_, &EditorSession::viewOptionsChanged, this, &ToolHeaderBar::syncMove);
         connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncMove);
         connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncCrop);
+        connect(session_, &EditorSession::gradientChanged, this, &ToolHeaderBar::syncGradient);
+        connect(session_, &EditorSession::paletteChanged, this, &ToolHeaderBar::syncGradient);
+        connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncGradient);
+        connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncGradient);
         connect(session_, &EditorSession::viewOptionsChanged, this, [this] {
             const QSignalBlocker block(sampleRing_);
             sampleRing_->setChecked(session_->showsSampleRing());
@@ -109,6 +117,7 @@ void ToolHeaderBar::setSession(EditorSession* session) {
     syncSelection();
     syncCrop();
     syncMove();
+    syncGradient();
 }
 
 void ToolHeaderBar::setTool(Tool tool) {
@@ -116,8 +125,10 @@ void ToolHeaderBar::setTool(Tool tool) {
     const bool selecting = tool == Tool::Marquee || tool == Tool::Lasso || tool == Tool::Wand;
     pages_->setCurrentWidget(tool == Tool::Brush ? brush_ : selecting ? selection_ : tool == Tool::Crop ? crop_
                                                                               : tool == Tool::Move ? move_
-                                                                              : tool == Tool::Eyedropper ? eyedropper_ : empty_);
+                                                                              : tool == Tool::Eyedropper ? eyedropper_
+                                                                              : tool == Tool::Gradient   ? gradient_ : empty_);
     syncBrush();
+    syncGradient();
     syncSelection();
     syncCrop();
     syncMove();
@@ -845,6 +856,129 @@ void ToolHeaderBar::syncBrush() {
     pressureSize_->setVisible(penSeen_);
     maskNote_->setVisible(session_->isMaskSelected());
     pressureOpacity_->setVisible(penSeen_);
+}
+
+namespace {
+
+// The gradient's current colors over a checkerboard, so transparency reads as transparency.
+class GradientSwatch : public QWidget {
+public:
+    using QWidget::QWidget;
+    std::pair<QColor, QColor> colors{Qt::black, Qt::white};
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath shape;
+        shape.addRoundedRect(frame, 3, 3);
+        painter.setClipPath(shape);
+        painter.fillRect(rect(), Qt::white);
+        const int tile = 4;
+        for (int y = 0; y < height(); y += tile)
+            for (int x = 0; x < width(); x += tile)
+                if ((x / tile + y / tile) % 2 == 0) painter.fillRect(x, y, tile, tile, QColor(128, 128, 128, 115));
+        QLinearGradient fill(frame.topLeft(), frame.topRight());
+        fill.setColorAt(0, colors.first);
+        fill.setColorAt(1, colors.second);
+        painter.fillRect(rect(), fill);
+        painter.setClipping(false);
+        painter.setPen(QPen(QColor(0, 0, 0, 128), 1));
+        painter.drawPath(shape);
+    }
+};
+
+} // namespace
+
+// The Gradient's bar (GradientControls.swift): shape, a swatch of its colors, which colors, Reverse and Opacity; while
+// one is pending, Cancel and Apply.
+QWidget* ToolHeaderBar::makeGradientControls() {
+    auto* page = new QWidget(pages_);
+    page->setObjectName(QStringLiteral("GradientControls"));
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(token("size.toolHeader.groupSpacing"));
+    const auto change = [this](auto&& edit) {
+        if (!session_) return;
+        GradientSettings settings = session_->gradientSettings();
+        edit(settings);
+        session_->setGradientSettings(settings);
+    };
+    gradientShape_ = new SegmentedControl({tr("Linear"), tr("Radial")}, page);
+    gradientShape_->setObjectName(QStringLiteral("GradientShape"));
+    gradientShape_->setToolTip(tr("Linear runs along the line; Radial spreads out from the start point"));
+    connect(gradientShape_, &SegmentedControl::picked, this,
+            [change](int index) { change([&](GradientSettings& s) { s.shape = index == 1 ? GradientShape::Radial : GradientShape::Linear; }); });
+    row->addWidget(gradientShape_, 0, Qt::AlignVCenter);
+    auto* swatch = new GradientSwatch(page);
+    swatch->setObjectName(QStringLiteral("GradientSwatch"));
+    swatch->setFixedSize(token("size.toolHeader.gradientSwatchWidth"), token("size.toolHeader.gradientSwatchHeight"));
+    gradientSwatch_ = swatch;
+    row->addWidget(swatch, 0, Qt::AlignVCenter);
+    gradientStyle_ = new QComboBox(page);
+    gradientStyle_->setObjectName(QStringLiteral("GradientStyle"));
+    gradientStyle_->addItem(tr("Foreground to Background"));
+    gradientStyle_->addItem(tr("Foreground to Transparent"));
+    gradientStyle_->setAccessibleName(tr("Colors"));
+    connect(gradientStyle_, qOverload<int>(&QComboBox::activated), this, [change](int index) {
+        change([&](GradientSettings& s) { s.style = index == 0 ? GradientStyle::ForegroundToBackground : GradientStyle::ForegroundToTransparent; });
+    });
+    row->addWidget(gradientStyle_, 0, Qt::AlignVCenter);
+    gradientReverse_ = new QCheckBox(tr("Reverse"), page);
+    gradientReverse_->setObjectName(QStringLiteral("GradientReverse"));
+    gradientReverse_->setFocusPolicy(Qt::NoFocus);
+    connect(gradientReverse_, &QCheckBox::toggled, this, [change](bool on) { change([&](GradientSettings& s) { s.reversed = on; }); });
+    row->addWidget(gradientReverse_);
+    gradientOpacity_ = new NumberControl(tr("Opacity"), 1, 100, true, QStringLiteral("%"), page);
+    gradientOpacity_->setObjectName(QStringLiteral("GradientOpacity"));
+    gradientOpacity_->setFieldToolTip(tr("Press 1–9 for 10–90%, 0 for 100%"));
+    connect(gradientOpacity_, &NumberControl::valueEdited, this,
+            [change](int value) { change([&](GradientSettings& s) { s.opacity = value / 100.0; }); });
+    row->addWidget(gradientOpacity_);
+    row->addStretch(1);
+    gradientMask_ = new QLabel(tr("Mask"), page);
+    gradientMask_->setObjectName(QStringLiteral("ToolHeaderNote"));
+    row->addWidget(gradientMask_);
+    gradientPending_ = new QWidget(page);
+    auto* buttons = new QHBoxLayout(gradientPending_);
+    buttons->setContentsMargins(0, 0, 0, 0);
+    buttons->setSpacing(token("size.toolHeader.controlSpacing"));
+    auto* cancel = new QPushButton(tr("Cancel"), gradientPending_);
+    cancel->setObjectName(QStringLiteral("ToolHeaderButton"));
+    auto* apply = new QPushButton(tr("Apply"), gradientPending_);
+    apply->setObjectName(QStringLiteral("ToolHeaderButton"));
+    apply->setAccessibleName(tr("Apply Gradient"));
+    buttons->addWidget(cancel);
+    buttons->addWidget(apply);
+    connect(cancel, &QPushButton::clicked, this, [this] { if (session_) session_->cancelGradient(); });
+    connect(apply, &QPushButton::clicked, this, [this] { if (session_) session_->commitGradient(); });
+    row->addWidget(gradientPending_);
+    return page;
+}
+
+void ToolHeaderBar::syncGradient() {
+    if (!gradient_ || !session_) return;
+    const GradientSettings& s = session_->gradientSettings();
+    gradientShape_->setCurrent(s.shape == GradientShape::Radial ? 1 : 0);
+    gradientStyle_->setCurrentIndex(s.style == GradientStyle::ForegroundToBackground ? 0 : 1);
+    {
+        const QSignalBlocker block(gradientReverse_);
+        gradientReverse_->setChecked(s.reversed);
+    }
+    gradientOpacity_->setValue(int(std::lround(s.opacity * 100)));
+    // The swatch shows the palette's colors, not the mask's black and white.
+    std::pair<QColor, QColor> colors{session_->foregroundColor(), session_->backgroundColor()};
+    if (s.style == GradientStyle::ForegroundToTransparent) {
+        colors.second = colors.first;
+        colors.second.setAlphaF(0);
+    }
+    if (s.reversed) std::swap(colors.first, colors.second);
+    static_cast<GradientSwatch*>(gradientSwatch_)->colors = colors;
+    gradientSwatch_->update();
+    gradientMask_->setVisible(session_->isMaskSelected());
+    gradientPending_->setVisible(session_->gradientEdit().has_value());
+    gradient_->setEnabled(session_->document().has_value());
 }
 
 } // namespace pe

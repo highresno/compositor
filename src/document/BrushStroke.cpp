@@ -160,6 +160,52 @@ void BrushStroke::fillCanvas() {
     publish();
 }
 
+void BrushStroke::fillGradient(bool radial, QPointF start, QPointF end, const QColor& from, const QColor& to, double opacity) {
+    if (!valid_) return;
+    const QRect area = gridRect(canvas_).intersected(QRect(QPoint(0, 0), gridSize_));
+    const QPointF line = end - start;
+    const double lengthSquared = line.x() * line.x() + line.y() * line.y();
+    if (area.isEmpty() || lengthSquared <= 0) return;
+    const double length = std::sqrt(lengthSquared);
+    const QColor a = from.toRgb(), b = to.toRgb();
+    const double ca[4] = {a.redF(), a.greenF(), a.blueF(), a.alphaF()}, cb[4] = {b.redF(), b.greenF(), b.blueF(), b.alphaF()};
+    // Document points step evenly across a row of the grid, so each row is walked by adding.
+    const QPointF stepX = pixelToDocument_.map(QPointF(1.5, 0.5)) - pixelToDocument_.map(QPointF(0.5, 0.5));
+    const bool deep = !mask_ && image_.format() != QImage::Format_ARGB32_Premultiplied;
+    for (int y = area.top(); y <= area.bottom(); ++y) {
+        QPointF p = pixelToDocument_.map(QPointF(area.left() + 0.5, y + 0.5));
+        for (int x = area.left(); x <= area.right(); ++x, p += stepX) {
+            double t = 0;
+            if (radial) {
+                t = std::hypot(p.x() - start.x(), p.y() - start.y()) / length;
+            } else {
+                t = ((p.x() - start.x()) * line.x() + (p.y() - start.y()) * line.y()) / lengthSquared;
+            }
+            t = std::clamp(t, 0.0, 1.0);
+            double c[4];
+            for (int i = 0; i < 4; ++i) c[i] = ca[i] + (cb[i] - ca[i]) * t;
+            const bool inside = canvas_.contains(p);
+            const double alpha = inside ? c[3] * opacity * selectionAt(x, y) : 0.0;
+            const double keep = 1 - alpha;
+            if (mask_) {
+                const uchar s = base_.constScanLine(y)[x];
+                const double gray = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+                image_.scanLine(y)[x] = uchar(std::lround(std::clamp(gray * 255 * alpha + s * keep, 0.0, 255.0)));
+            } else if (deep) {
+                const QRgba64 s = reinterpret_cast<const QRgba64*>(base_.constScanLine(y))[x];
+                const auto mix = [&](double paint, quint16 own) { return quint16(std::lround(std::clamp(paint * 65535 * alpha + own * keep, 0.0, 65535.0))); };
+                reinterpret_cast<QRgba64*>(image_.scanLine(y))[x] =
+                    QRgba64::fromRgba64(mix(c[0], s.red()), mix(c[1], s.green()), mix(c[2], s.blue()), mix(1, s.alpha()));
+            } else {
+                const QRgb s = reinterpret_cast<const QRgb*>(base_.constScanLine(y))[x];
+                const auto mix = [&](double paint, int own) { return int(std::lround(std::clamp(paint * 255 * alpha + own * keep, 0.0, 255.0))); };
+                reinterpret_cast<QRgb*>(image_.scanLine(y))[x] = qRgba(mix(c[0], qRed(s)), mix(c[1], qGreen(s)), mix(c[2], qBlue(s)), mix(1, qAlpha(s)));
+            }
+        }
+    }
+    dirtyCanvas_ = dirtyCanvas_.united(documentRect(area).toAlignedRect().intersected(canvas_.toRect()));
+}
+
 void BrushStroke::flush() {
     if (!valid_) return;
     removeTail();

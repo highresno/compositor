@@ -37,6 +37,8 @@ private:
     QWidget* makeSelectionControls();
     QWidget* makeCropControls();
     QWidget* makeMoveControls();
+    QWidget* makeGradientControls();
+    void syncGradient();
     void syncMove();
     void showAlignPopup();
     void syncBrush();
@@ -84,6 +86,15 @@ private:
     // Crop.
     QWidget* crop_ = nullptr;
     QWidget* eyedropper_ = nullptr;
+    // The Gradient's bar.
+    QWidget* gradient_ = nullptr;
+    class SegmentedControl* gradientShape_ = nullptr;
+    QWidget* gradientSwatch_ = nullptr;
+    QComboBox* gradientStyle_ = nullptr;
+    QCheckBox* gradientReverse_ = nullptr;
+    class NumberControl* gradientOpacity_ = nullptr;
+    QLabel* gradientMask_ = nullptr;
+    QWidget* gradientPending_ = nullptr;
     class QCheckBox* sampleRing_ = nullptr;
     QComboBox* cropRatio_ = nullptr;
     QLabel* cropSize_ = nullptr;

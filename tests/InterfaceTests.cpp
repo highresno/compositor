@@ -1331,6 +1331,40 @@ private slots:
         QCOMPARE(session().wandMode(), WandMode::Wand);
     }
 
+    void gradientToolDragsAndApplies() {
+        session().addBlankLayer();
+        window_->canvas()->fit(true);
+        window_->selectTool(Tool::Gradient);
+        session().setPaletteColor(QColor(40, 90, 200), false);
+        auto* bar = window_->findChild<QWidget*>(QStringLiteral("GradientControls"));
+        QVERIFY(bar && bar->isVisible());
+        CanvasView* canvas = window_->canvas();
+        const QPoint from = canvas->viewPoint(QPointF(40, 150)).toPoint(), to = canvas->viewPoint(QPointF(360, 150)).toPoint();
+        QTest::mousePress(canvas, Qt::LeftButton, {}, from);
+        QTest::mouseMove(canvas, to);
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, to);
+        QVERIFY(session().gradientEdit().has_value());
+        auto* apply = bar->findChild<QPushButton*>();
+        QVERIFY(apply);
+        // Radial from the bar re-fills it while pending.
+        auto* shape = bar->findChild<SegmentedControl*>(QStringLiteral("GradientShape"));
+        QVERIFY(shape);
+        emit shape->picked(1);
+        QCOMPARE(session().gradientSettings().shape, GradientShape::Radial);
+        shoot(window_.get(), "gradient-window");
+        // Dragging the end moves it.
+        QTest::mousePress(canvas, Qt::LeftButton, {}, to);
+        const QPoint further = canvas->viewPoint(QPointF(200, 280)).toPoint();
+        QTest::mouseMove(canvas, further);
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, further);
+        QVERIFY(std::abs(session().gradientEdit()->end.y() - 280) < 2);
+        QVERIFY(std::abs(session().gradientEdit()->start.x() - 40) < 2);
+        // Switching tools applies it.
+        window_->selectTool(Tool::Move);
+        QVERIFY(!session().gradientEdit());
+        QCOMPARE(session().history().undoLabel(), QStringLiteral("Gradient"));
+    }
+
     void layerEffectsAddEditAndRemove() {
         const QUuid id = addPixels(session(), "Badge", QRectF(0, 0, 400, 300), QColor(0, 0, 0, 0));
         session().edit("Badge", [&](Document& doc) {

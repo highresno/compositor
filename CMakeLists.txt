@@ -42,6 +42,7 @@ add_library(pe_core STATIC
     src/document/MaskActions.cpp
     src/document/Selection.cpp
     src/document/MagicWand.cpp
+    src/document/GradientActions.cpp
     src/document/LayerEffects.cpp
     src/document/EffectActions.cpp
     src/document/SelectionActions.cpp
