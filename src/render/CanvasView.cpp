@@ -3,6 +3,7 @@
 
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
+#include "icons/IconProvider.h"
 #include "theme/Theme.h"
 
 #ifdef PE_HAS_RHI
@@ -53,6 +54,7 @@ protected:
         paintCrop(painter);
         paintDistances(painter);
         paintFilterHandles(painter);
+        paintSampleRing(painter);
         const QList<QPointF> handles = canvas_->transformHandles();
         if (handles.size() == 8) {
             // Just the accent line: a dark line behind it read as a grey halo around the box.
@@ -203,6 +205,25 @@ private:
             painter.drawRoundedRect(label, radius, radius);
             painter.setPen(Theme::color(QStringLiteral("color.distance.text")));
             painter.drawText(label, Qt::AlignCenter, text);
+        }
+        painter.restore();
+    }
+
+    // The Eyedropper's ring: the sampled color over the color before it, on a gray band (SampleRingOverlay.swift).
+    void paintSampleRing(QPainter& painter) {
+        const auto ring = canvas_->sampleRing();
+        if (!ring) return;
+        painter.save();
+        const QRectF box(ring->at - QPointF(43, 43), QSizeF(86, 86));
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(115, 115, 115), 24));
+        painter.drawEllipse(box);
+        for (const auto& [color, top] : {std::pair{ring->sampled, true}, std::pair{ring->original, false}}) {
+            painter.save();
+            painter.setClipRect(QRectF(ring->at.x() - 60, top ? ring->at.y() - 60 : ring->at.y(), 120, 60));
+            painter.setPen(QPen(color, 16));
+            painter.drawEllipse(box);
+            painter.restore();
         }
         painter.restore();
     }
@@ -706,9 +727,11 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         }
         return;
     }
-    // With the Color Picker open, the canvas is a palette to sample from, whatever the tool.
-    if (event->button() == Qt::LeftButton && session_ && session_->colorPicker()) {
+    // With the Color Picker open, the canvas is a palette to sample from, whatever the tool; so it is with the
+    // Eyedropper, and with Alt held on the Brush, Spot Healing and Gradient tools.
+    if (event->button() == Qt::LeftButton && session_ && (session_->colorPicker() || palettePicking(event->modifiers()))) {
         sampling_ = true;
+        samplingOriginal_ = session_->colorPicker() ? session_->colorPicker()->color() : session_->foregroundColor();
         sampleColor(event->position());
         return;
     }
@@ -880,7 +903,11 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
     }
     if (drag_ && event->button() == Qt::LeftButton) finishTransformDrag(true);
     if (painting_ && event->button() == Qt::LeftButton) finishBrush();
-    if (event->button() == Qt::LeftButton) sampling_ = false;
+    if (event->button() == Qt::LeftButton && sampling_) {
+        sampling_ = false;
+        sampleRingAt_.reset();
+        overlay_->update();
+    }
     if (event->button() == Qt::LeftButton && selectionDragStart_) finishSelectionDrag();
     if (event->button() == Qt::LeftButton && cropDrag_) {
         cropDrag_.reset();
@@ -1216,6 +1243,32 @@ void CanvasView::finishTransformDrag(bool commit) {
     updateCursor();
 }
 
+// The Eyedropper's cursor: the icon in white with a dark outline, its tip at the bottom left as the hot spot.
+QCursor CanvasView::eyedropperCursor() {
+    static const QCursor cursor = [] {
+        constexpr int side = 24;
+        const QPixmap icon = Icons::get(Icon::ToolEyedropper).pixmap(side - 2, side - 2);
+        const auto tinted = [&](QColor color) {
+            QPixmap out(icon.size());
+            out.fill(Qt::transparent);
+            QPainter painter(&out);
+            painter.drawPixmap(0, 0, icon);
+            painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            painter.fillRect(out.rect(), color);
+            return out;
+        };
+        const QPixmap dark = tinted(QColor(0, 0, 0, 220)), light = tinted(Qt::white);
+        QPixmap pixmap(side, side);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        for (const QPoint offset : {QPoint(0, 1), QPoint(2, 1), QPoint(1, 0), QPoint(1, 2)}) painter.drawPixmap(offset, dark);
+        painter.drawPixmap(1, 1, light);
+        painter.end();
+        return QCursor(pixmap, 3, side - 4);
+    }();
+    return cursor;
+}
+
 QCursor CanvasView::resizeCursor(int handle) const {
     const QList<QPointF> handles = transformHandles();
     if (handles.size() != 8) return Qt::SizeAllCursor;
@@ -1286,6 +1339,7 @@ void CanvasView::updateCursor() {
     else if (spaceHeld_ || tool_ == Tool::Hand) setCursor(Qt::OpenHandCursor);
     else if (session_ && session_->colorPicker()) setCursor(Qt::CrossCursor);
     else if (cameraRawToolArmed()) setCursor(Qt::CrossCursor);
+    else if (tool_ == Tool::Eyedropper) setCursor(eyedropperCursor());
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Brush) setCursor(Qt::CrossCursor);
     else if (isSelectionTool()) {
@@ -1465,7 +1519,20 @@ void CanvasView::sampleColor(QPointF point) {
     if (!flattened_.rect().contains(pixel)) return;
     const QColor color = QColor::fromRgba(qUnpremultiply(flattened_.pixel(pixel)));
     if (color.alpha() == 0) return;
-    session_->sampleIntoColorPicker(QColor(color.red(), color.green(), color.blue()));
+    session_->sampleForeground(QColor(color.red(), color.green(), color.blue()));
+    sampleRingAt_ = point;
+    overlay_->update();
+}
+
+bool CanvasView::palettePicking(Qt::KeyboardModifiers modifiers) const {
+    if (tool_ == Tool::Eyedropper) return true;
+    return (modifiers & Qt::AltModifier) && !painting_ && (tool_ == Tool::Brush || tool_ == Tool::SpotHealing || tool_ == Tool::Gradient);
+}
+
+std::optional<CanvasView::SampleRing> CanvasView::sampleRing() const {
+    if (!sampleRingAt_ || !session_ || !session_->showsSampleRing()) return std::nullopt;
+    const QColor sampled = session_->colorPicker() ? session_->colorPicker()->color() : session_->foregroundColor();
+    return SampleRing{*sampleRingAt_, sampled, samplingOriginal_};
 }
 
 std::optional<QRectF> CanvasView::brushCircle() const {

@@ -1260,6 +1260,32 @@ private slots:
         QVERIFY(session().isMaskSelected());
     }
 
+    void eyedropperPicksTheForegroundColor() {
+        addPixels(session(), "Swatch", QRectF(0, 0, 400, 300), QColor(40, 160, 90));
+        window_->selectTool(Tool::Eyedropper);
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        auto* ring = window_->findChild<QCheckBox*>(QStringLiteral("EyedropperSampleRing"));
+        QVERIFY(ring && ring->isVisible() && ring->isChecked());
+        const QPoint at = canvas->viewPoint(QPointF(200, 150)).toPoint();
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at);
+        QCOMPARE(session().foregroundColor(), QColor(40, 160, 90));
+        QVERIFY(canvas->sampleRing().has_value());
+        shoot(window_.get(), "eyedropper-sampling");
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at);
+        QVERIFY(!canvas->sampleRing().has_value());
+        // Alt with the Brush samples too, without painting.
+        session().resetPaletteColors();
+        window_->selectTool(Tool::Brush);
+        const auto before = session().history().undoLabel();
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::AltModifier, at);
+        QCOMPARE(session().foregroundColor(), QColor(40, 160, 90));
+        QCOMPARE(session().history().undoLabel(), before);
+        ring->setChecked(false);
+        QVERIFY(!session().showsSampleRing());
+        ring->setChecked(true);
+    }
+
     void cameraRawPanelEditsTheGrade() {
         const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(0, 0, 0, 0));
         session().edit("Photo", [&](Document& doc) {

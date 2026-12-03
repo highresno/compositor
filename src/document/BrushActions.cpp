@@ -247,4 +247,16 @@ void EditorSession::sampleIntoColorPicker(const QColor& color) {
     emit colorPickerChanged();
 }
 
+void EditorSession::sampleForeground(const QColor& color) {
+    if (!color.isValid()) return;
+    if (colorPicker_) sampleIntoColorPicker(color);
+    else if (canEditPalette() && color != foregroundColor()) setPaletteColor(color, false);
+}
+
+void EditorSession::setShowsSampleRing(bool shows) {
+    if (showsSampleRing_ == shows) return;
+    showsSampleRing_ = shows;
+    emit viewOptionsChanged();
+}
+
 } // namespace pe

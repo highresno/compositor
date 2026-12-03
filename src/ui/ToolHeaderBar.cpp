@@ -49,6 +49,21 @@ ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
     pages_->addWidget(crop_);
     move_ = makeMoveControls();
     pages_->addWidget(move_);
+    // The Eyedropper's one option.
+    eyedropper_ = new QWidget(pages_);
+    {
+        auto* row = new QHBoxLayout(eyedropper_);
+        row->setContentsMargins(0, 0, 0, 0);
+        sampleRing_ = new QCheckBox(tr("Sample Ring"), eyedropper_);
+        sampleRing_->setObjectName(QStringLiteral("EyedropperSampleRing"));
+        sampleRing_->setToolTip(tr("Show the sampled color over the previous one around the pointer while sampling."));
+        row->addWidget(sampleRing_);
+        row->addStretch(1);
+        connect(sampleRing_, &QCheckBox::toggled, this, [this](bool on) {
+            if (session_) session_->setShowsSampleRing(on);
+        });
+    }
+    pages_->addWidget(eyedropper_);
     layout->addWidget(pages_, 1);
     // The Mode picker shows Shift (add) and Alt (subtract) while they're held.
     qApp->installEventFilter(this);
@@ -83,6 +98,12 @@ void ToolHeaderBar::setSession(EditorSession* session) {
         connect(session_, &EditorSession::viewOptionsChanged, this, &ToolHeaderBar::syncMove);
         connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncMove);
         connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncCrop);
+        connect(session_, &EditorSession::viewOptionsChanged, this, [this] {
+            const QSignalBlocker block(sampleRing_);
+            sampleRing_->setChecked(session_->showsSampleRing());
+        });
+        const QSignalBlocker block(sampleRing_);
+        sampleRing_->setChecked(session_->showsSampleRing());
     }
     syncBrush();
     syncSelection();
@@ -94,7 +115,8 @@ void ToolHeaderBar::setTool(Tool tool) {
     tool_ = tool;
     const bool selecting = tool == Tool::Marquee || tool == Tool::Lasso;
     pages_->setCurrentWidget(tool == Tool::Brush ? brush_ : selecting ? selection_ : tool == Tool::Crop ? crop_
-                                                                              : tool == Tool::Move ? move_ : empty_);
+                                                                              : tool == Tool::Move ? move_
+                                                                              : tool == Tool::Eyedropper ? eyedropper_ : empty_);
     syncBrush();
     syncSelection();
     syncCrop();
@@ -709,6 +731,9 @@ void ToolHeaderBar::showAlignPopup() {
 void ToolHeaderBar::syncBrush() {
     const bool erasing = session_ && session_->brushErasing();
     title_->setText(tool_ == Tool::Brush && erasing ? tr("Eraser") : toolInfo(tool_).title);
+    // Wide enough for the title in the style sheet's bold font, which the label's own hint can miss.
+    title_->ensurePolished();
+    title_->setMinimumWidth(title_->fontMetrics().horizontalAdvance(title_->text()) + 4);
     if (!session_) return;
     const BrushSettings& s = session_->brushSettings();
     brushMode_->setCurrent(erasing ? 1 : 0);

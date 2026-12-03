@@ -508,6 +508,11 @@ public:
     void openColorPicker(bool background);
     void closeColorPicker(bool commit);
     void sampleIntoColorPicker(const QColor& color);
+    // The Eyedropper (and Alt with the Brush): into the open Color Picker, or else the foreground color.
+    void sampleForeground(const QColor& color);
+    // The Eyedropper's Sample Ring: the new color over the old one around the pointer while sampling.
+    bool showsSampleRing() const { return showsSampleRing_; }
+    void setShowsSampleRing(bool shows);
 
     // Where a new layer goes: just above the active layer, or at the top of an active folder.
     static int newLayerIndex(const Document& document);
@@ -570,6 +575,7 @@ private:
     std::optional<std::pair<int, qint64>> pendingOpacityDigit_;
     BrushSettings brushSettings_;
     QColor backgroundColor_ = Qt::white;
+    bool showsSampleRing_ = true;
     QUuid maskTarget_;
     bool maskPaintWhite_ = false;
     std::unique_ptr<ColorPickerState> colorPicker_;

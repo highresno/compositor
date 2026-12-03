@@ -25,7 +25,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 
 ### Layers
 
-- [ ] Layers and folders, with opacity and Photoshop's full set of blend modes in its order — a folder's opacity dims everything inside it
+- [x] Layers and folders, with opacity and Photoshop's full set of blend modes in its order — a folder's opacity dims everything inside it
 - [ ] Layer masks: paint, fill, invert, blur and feather them anywhere on the canvas, past the layer's own pixels; link or unlink them to transform a mask on its own
 - [ ] Clipping masks and folder masks
 - [x] Adjustment layers: Hue/Saturation, Levels, Curves, Exposure, Gradient Map, Grain, Black & White, Color Balance, Invert (Layer › New Adjustment Layer, the panel footer button, Edit Adjustment… and double-click; mask, opacity, blend mode, folders; saved as the original writes them)
@@ -33,18 +33,18 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Filter layers: Progressive Blur and RGB Split, their line and center on the canvas
 - [x] Filter layers: Lens Effects
 - [ ] Layer effects: Stroke, Drop Shadow, Color Overlay, Inner Shadow, Outer Glow and Inner Glow, rendered on the GPU and editable at any time
-- [ ] Merge Down, Merge Layers and Merge Group (Ctrl+E)
+- [x] Merge Down, Merge Layers and Merge Group (Ctrl+E)
 - [ ] Duplicate, rename inline, reorder and nest by drag and drop; Alt-drag to duplicate; a right-click menu in the Layers panel
 - [ ] Copy and paste whole layers and folders (Ctrl+C/Ctrl+V with no selection), within a project or between projects, or drag them between projects
 
 
 ### Transform
 
-- [ ] Non-destructive move, scale, rotate and flip — images keep their full resolution however small you make them
-- [ ] Free distort (Ctrl-drag a handle), with Shift to lock to an axis
-- [ ] Transform several layers, or a whole folder, together
+- [x] Non-destructive move, scale, rotate and flip — images keep their full resolution however small you make them
+- [x] Free distort (Ctrl-drag a handle), with Shift to lock to an axis
+- [x] Transform several layers, or a whole folder, together
 - [x] Snapping to canvas and layer edges and centers, with guides
-- [ ] Distances (View › Show › Distances): pixel gaps to the canvas edges and nearby layers while moving a layer, and to the layer under the pointer with Ctrl+ held
+- [x] Distances (View › Show › Distances): pixel gaps to the canvas edges and nearby layers while moving a layer, and to the layer under the pointer with Ctrl+ held
 - [x] Exact values for position, size, scale and angle, stepped with the arrow keys
 - [x] Flip Layer and Flip Canvas, horizontal and vertical
 - [x] Align and Distribute layers to each other, the selection or the canvas, from the Move tool's bar or the Layer menu
@@ -68,7 +68,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [ ] Blur tool, on pixels or masks
 - [ ] Gradient tool and Shape tool (rectangles, rounded rectangles, ellipses and lines), which stay editable rather than being rasterized
 - [ ] Type tool (T): inline multiline editing in draggable, resizable paragraph boxes; font, size, color, alignment and spacing in the tool header; transform text and use it as a clipping mask
-- [ ] Eyedropper and a full color picker (the picker is done; the Eyedropper tool is not)
+- [x] Eyedropper and a full color picker
 
 
 ### Adjustments and filters

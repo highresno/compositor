@@ -73,6 +73,8 @@ private:
     QWidget* deselect_ = nullptr;
     // Crop.
     QWidget* crop_ = nullptr;
+    QWidget* eyedropper_ = nullptr;
+    class QCheckBox* sampleRing_ = nullptr;
     QComboBox* cropRatio_ = nullptr;
     QLabel* cropSize_ = nullptr;
     QPushButton* cropCancel_ = nullptr;

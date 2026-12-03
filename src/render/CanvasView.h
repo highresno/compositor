@@ -69,6 +69,12 @@ public:
     double guideSnapTolerance() const;
     bool isOverRuler(QPointF viewPoint) const;
     QList<QPointF> cropHandles() const;
+    // The Eyedropper's Sample Ring while sampling: where (view coordinates), the color sampled and the one before.
+    struct SampleRing {
+        QPointF at;
+        QColor sampled, original;
+    };
+    std::optional<SampleRing> sampleRing() const;
     QList<std::pair<int, QRectF>> cropResizeRegions() const;
 
 signals:
@@ -161,7 +167,11 @@ private:
     QPointF dragLabelPoint_;
     QPointF hoverPoint_;
     bool painting_ = false;
-    bool sampling_ = false; // Dragging on the canvas with the Color Picker open.
+    bool sampling_ = false; // Dragging on the canvas with the Color Picker open, or the Eyedropper.
+    bool palettePicking(Qt::KeyboardModifiers modifiers) const;
+    static QCursor eyedropperCursor();
+    std::optional<QPointF> sampleRingAt_;
+    QColor samplingOriginal_;
     std::optional<QColor> shownColor(QPointF point) const; // What the canvas shows there, opaque.
     std::optional<QPointF> hueTargetStart_;
     std::optional<bool> progressiveDrag_; // Dragging Progressive Blur's line: true for its end, false for its start.
