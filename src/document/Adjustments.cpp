@@ -220,6 +220,7 @@ QString adjustmentName(AdjustmentKind kind) {
     case AdjustmentKind::ReduceNoise: return QObject::tr("Reduce Noise");
     case AdjustmentKind::ProgressiveBlur: return QObject::tr("Progressive Blur");
     case AdjustmentKind::RGBSplit: return QObject::tr("RGB Split");
+    case AdjustmentKind::LensEffects: return QObject::tr("Lens Effects");
     case AdjustmentKind::Dither: return QObject::tr("Dither");
     case AdjustmentKind::Scanlines: return QObject::tr("Scanlines");
     case AdjustmentKind::LensCorrection: return QObject::tr("Lens Correction");
@@ -240,6 +241,7 @@ std::optional<Filters::Kind> filterKind(AdjustmentKind kind) {
     case AdjustmentKind::ReduceNoise: return Filters::Kind::ReduceNoise;
     case AdjustmentKind::ProgressiveBlur: return Filters::Kind::ProgressiveBlur;
     case AdjustmentKind::RGBSplit: return Filters::Kind::RGBSplit;
+    case AdjustmentKind::LensEffects: return Filters::Kind::LensEffects;
     case AdjustmentKind::Dither: return Filters::Kind::Dither;
     case AdjustmentKind::Scanlines: return Filters::Kind::Scanlines;
     case AdjustmentKind::LensCorrection: return Filters::Kind::LensCorrection;

@@ -21,7 +21,7 @@ namespace pe {
 // menu's filters that can also be adjustment layers (filters), then the Filter menu's others, each in its menu's order.
 enum class AdjustmentKind {
     Curves, Levels, HueSaturation, BlackWhite, ColorBalance, Exposure, GradientMap, Grain, Invert,
-    GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, AddNoise, Vignette, BloomGlow, RGBSplit, TonalContrast,
+    GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, AddNoise, Vignette, BloomGlow, RGBSplit, LensEffects, TonalContrast,
     Dither, Scanlines, LensCorrection,
     ContentAwareFill // Edit › Content-Aware Fill…, which runs as a filter on the selection.
 };

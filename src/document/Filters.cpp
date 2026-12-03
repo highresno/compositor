@@ -238,6 +238,7 @@ FilterSettings FilterSettings::normalized() const {
     s.distortion = clampTo(distortion, -100, 100, 0);
     s.dither = dither.normalized();
     s.scanlines = scanlines.normalized();
+    s.lens = lens.normalized();
     return s;
 }
 
@@ -935,6 +936,7 @@ bool isIdentity(Kind kind, const FilterSettings& settings) {
     case Kind::TonalContrast: return s.tonalAmount == 0 || (s.tonalShadows == 0 && s.tonalMidtones == 0 && s.tonalHighlights == 0);
     case Kind::ReduceNoise: return s.reduceNoiseLuminance == 0 && s.reduceNoiseColor == 0;
     case Kind::LensCorrection: return s.distortion == 0;
+    case Kind::LensEffects: return s.lens.isIdentity();
     case Kind::ProgressiveBlur: return std::max(s.progressiveFrom, s.progressiveTo) == 0;
     case Kind::RGBSplit: return s.rgbSplitDistance == 0 && s.rgbSplitBlur == 0;
     default: return false;
@@ -956,7 +958,7 @@ double margin(Kind kind, const FilterSettings& settings) {
 QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const FilterJob& job) {
     if (image.isNull() || isIdentity(kind, settings)) return image;
     const FilterSettings s = settings.normalized();
-    const bool eightBit = kind == Kind::ContentAwareFill || kind == Kind::ReduceNoise || kind == Kind::LensCorrection || kind == Kind::Dither || kind == Kind::Scanlines;
+    const bool eightBit = kind == Kind::LensEffects || kind == Kind::ContentAwareFill || kind == Kind::ReduceNoise || kind == Kind::LensCorrection || kind == Kind::Dither || kind == Kind::Scanlines;
     Buffer buffer = eightBit ? Buffer{} : toBuffer(image);
     switch (kind) {
     case Kind::GaussianBlur: buffer = gaussian(buffer, s, job); break;
@@ -985,6 +987,7 @@ QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const
     case Kind::Dither: return dither(image, s.dither).convertToFormat(image.format());
     case Kind::Scanlines: return scanlines(image, s.scanlines).convertToFormat(image.format());
     case Kind::ContentAwareFill: return contentAwareFill(image, job);
+    case Kind::LensEffects: return LensEffects::apply(image, s.lens, job.side);
     }
     return fromBuffer(buffer, image.format());
 }

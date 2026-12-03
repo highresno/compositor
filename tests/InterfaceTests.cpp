@@ -1105,7 +1105,7 @@ private slots:
         QCOMPARE(last->text().remove(QLatin1Char('&')), QStringLiteral("Last Filter: Gaussian Blur"));
         // Each of the others opens its panel.
         for (AdjustmentKind kind : {AdjustmentKind::MotionBlur, AdjustmentKind::Sharpen, AdjustmentKind::ReduceNoise, AdjustmentKind::AddNoise,
-                                    AdjustmentKind::Vignette, AdjustmentKind::BloomGlow, AdjustmentKind::TonalContrast, AdjustmentKind::Dither,
+                                    AdjustmentKind::Vignette, AdjustmentKind::BloomGlow, AdjustmentKind::LensEffects, AdjustmentKind::TonalContrast, AdjustmentKind::Dither,
                                     AdjustmentKind::Scanlines, AdjustmentKind::LensCorrection}) {
             window_->beginAdjustment(kind);
             AdjustmentPanel* open = window_->adjustmentPanel();
@@ -1124,6 +1124,28 @@ private slots:
                 QTest::qWait(20);
                 shoot(window_.get(), "dither-window");
                 shoot(open, "dither-halftone-panel");
+            }
+            if (kind == AdjustmentKind::LensEffects) {
+                // Each effect shows its own controls: Starburst its points, Bokeh its shape.
+                auto* effect = open->findChild<QComboBox*>(QStringLiteral("LensEffect"));
+                QVERIFY(effect);
+                auto* points = open->findChild<SegmentedControl*>(QStringLiteral("StarPoints"));
+                auto* shape = open->findChild<QComboBox*>(QStringLiteral("BokehShape"));
+                QVERIFY(points && shape);
+                QVERIFY(!points->isVisible() && !shape->isVisible());
+                effect->setCurrentIndex(int(LensEffect::Starburst));
+                emit effect->activated(effect->currentIndex());
+                QCOMPARE(session().adjustmentEdit()->settings.filter.lens.effect, LensEffect::Starburst);
+                QVERIFY(points->isVisible() && !shape->isVisible());
+                emit points->picked(2);
+                QCOMPARE(session().adjustmentEdit()->settings.filter.lens.starPoints, 8);
+                QTest::qWait(20);
+                shoot(window_.get(), "starburst-window");
+                shoot(open, "lenseffects-starburst-panel");
+                effect->setCurrentIndex(int(LensEffect::Bokeh));
+                emit effect->activated(effect->currentIndex());
+                QVERIFY(!points->isVisible() && shape->isVisible());
+                shoot(open, "lenseffects-bokeh-panel");
             }
             open->reject();
             QTest::qWait(10);

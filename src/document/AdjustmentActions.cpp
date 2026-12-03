@@ -207,14 +207,33 @@ void EditorSession::renderAdjustmentPreview() {
         edit.shown = QImage();
     } else {
         growForFilter(edit);
-        QImage result = Adjustments::apply(edit.original, edit.settings, {}, 1, filterJob(edit));
+        // The slow ones preview on a smaller copy, which looks the same since their sizes are proportions of the
+        // picture (Filters.swift previewLimit); OK runs them at full size.
+        const QImage* source = &edit.original;
+        QImage small;
+        FilterJob job = filterJob(edit);
+        QTransform mapping = edit.pixelToDocument;
+        edit.previewScaled = false;
+        if (const auto kind = filterKind(edit.settings.kind); kind && Filters::isSlow(*kind)) {
+            constexpr int previewLimit = 1024;
+            const int side = std::max(edit.original.width(), edit.original.height());
+            if (side > previewLimit) {
+                small = edit.original.scaled(edit.original.size() * (double(previewLimit) / side), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                source = &small;
+                mapping = layerToDocument(edit.transform.value_or(edit.layerTransform), small.size());
+                job.toPixels = mapping.inverted();
+                job.scale = double(small.width()) / edit.original.width();
+                edit.previewScaled = true;
+            }
+        }
+        QImage result = Adjustments::apply(*source, edit.settings, {}, 1, job);
         edit.failed = result.isNull();
         if (edit.failed) {
             edit.shown = QImage();
             emit canvasPreviewChanged();
             return;
         }
-        if (edit.clip) result = Adjustments::blendThroughSelection(result, edit.original, edit.pixelToDocument, *edit.clip);
+        if (edit.clip) result = Adjustments::blendThroughSelection(result, *source, mapping, *edit.clip);
         edit.shown = result;
     }
     emit canvasPreviewChanged();
@@ -269,7 +288,7 @@ void EditorSession::commitAdjustment() {
     const Layer* layer = document_ ? document_->layer(job.layerID) : nullptr;
     // Only onto the pixels the dialog opened on.
     if (layer && layer->image.cacheKey() == job.layerKey && !job.settings.isIdentity() && job.settings.isValid()) {
-        const bool fresh = !job.preview || job.shown.isNull();
+        const bool fresh = !job.preview || job.shown.isNull() || job.previewScaled;
         if (fresh) growForFilter(job);
         QImage result = fresh ? Adjustments::apply(job.original, job.settings, {}, 1, filterJob(job)) : job.shown;
         if (result.isNull()) {

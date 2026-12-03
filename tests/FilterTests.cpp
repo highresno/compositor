@@ -5,7 +5,9 @@
 #include "document/Filters.h"
 #include "document/Flatten.h"
 
+#include <QElapsedTimer>
 #include <QJsonArray>
+#include <QPainter>
 #include <QtTest>
 #include <cmath>
 
@@ -390,6 +392,92 @@ private slots:
         QVERIFY(session.beginAdjustment(AdjustmentKind::GaussianBlur));
         QCOMPARE(session.adjustmentEdit()->settings.filter.radius, 2.0);
         session.cancelAdjustment();
+    }
+
+    void lensEffectsDrawFromThePicturesOwnLight() {
+        // A dark picture with one small, bright light in the middle.
+        QImage night = solid(QColor(20, 20, 30), QSize(200, 200), QImage::Format_RGBA8888_Premultiplied);
+        {
+            QPainter painter(&night);
+            painter.fillRect(QRect(98, 98, 4, 4), Qt::white);
+        }
+        const auto lum = [](const QImage& image, int x, int y) { return qGray(image.pixel(x, y)); };
+        FilterSettings settings;
+        settings.lens.effect = LensEffect::AnamorphicFlare;
+        QElapsedTimer timer;
+        timer.start();
+        const QImage flare = Filters::run(Filters::Kind::LensEffects, night, settings);
+        qInfo() << "flare" << timer.restart() << "ms";
+        QCOMPARE(flare.format(), night.format());
+        // A horizontal streak: lit far to the side, not above or below.
+        QVERIFY(lum(flare, 150, 100) > lum(night, 150, 100) + 15);
+        QVERIFY(lum(flare, 100, 150) < lum(night, 100, 150) + 8);
+        QVERIFY(qBlue(flare.pixel(170, 100)) > qRed(flare.pixel(170, 100))); // Turning blue along it.
+        // Starburst: spikes along its angle (0°, then every 60°), not between.
+        settings.lens.effect = LensEffect::Starburst;
+        settings.lens.starAngle = 0;
+        settings.lens.starAmount = 100;
+        settings.lens.starLength = 20;
+        const QImage star = Filters::run(Filters::Kind::LensEffects, night, settings);
+        qInfo() << "starburst" << timer.restart() << "ms";
+        QVERIFY(lum(star, 112, 100) > lum(night, 112, 100) + 10);
+        QVERIFY(lum(star, 112, 100) > lum(star, 108, 108) + 5);
+        // Mist: the light spills into the dark around it; a flat area stays as it was.
+        settings.lens.effect = LensEffect::Mist;
+        settings.lens.mistStrength = 100;
+        const QImage misty = Filters::run(Filters::Kind::LensEffects, night, settings);
+        QVERIFY(lum(misty, 106, 100) > lum(night, 106, 100) + 5);
+        QVERIFY(std::abs(lum(misty, 5, 5) - lum(night, 5, 5)) <= 3);
+        // Prism: a copy of the light a step to the left (180°).
+        settings.lens.effect = LensEffect::Prism;
+        settings.lens.prismFringe = 0;
+        settings.lens.prismOffset = 10;
+        const QImage echoed = Filters::run(Filters::Kind::LensEffects, night, settings);
+        QVERIFY(lum(echoed, 80, 100) > 150);
+        QCOMPARE(lum(echoed, 120, 100), lum(night, 120, 100));
+        // Bokeh: the light opens into a disc as wide as Size asks, brightest at its rim.
+        settings.lens.effect = LensEffect::Bokeh;
+        settings.lens.bokehRadius = 6; // 12 px.
+        const QImage discs = Filters::run(Filters::Kind::LensEffects, night, settings);
+        qInfo() << "bokeh" << timer.restart() << "ms";
+        QVERIFY(lum(discs, 109, 100) > lum(night, 109, 100) + 20);
+        QVERIFY(lum(discs, 118, 100) < lum(night, 118, 100) + 6);
+        // A clear layer stays clear; 16-bit stays 16-bit.
+        QCOMPARE(qAlpha(Filters::run(Filters::Kind::LensEffects, solid(Qt::transparent, QSize(20, 20)), settings).pixel(5, 5)), 0);
+        QCOMPARE(Filters::run(Filters::Kind::LensEffects, night.convertToFormat(QImage::Format_RGBA64_Premultiplied), settings).format(),
+                 QImage::Format_RGBA64_Premultiplied);
+        // Its settings, as the original saves them on an adjustment layer.
+        AdjustmentSettings layer;
+        layer.kind = AdjustmentKind::LensEffects;
+        layer.filter.lens.effect = LensEffect::Bokeh;
+        layer.filter.lens.bokehShape = BokehShape::CatsEye;
+        layer.filter.lens.starPoints = 8;
+        const QJsonObject record = AdjustmentJson::encode(layer, {});
+        QCOMPARE(record.value("kind").toString(), QStringLiteral("Lens Effects"));
+        QCOMPARE(record.value("filterLayerSettings").toObject().value("lens").toObject().value("bokehShape").toString(), QStringLiteral("Cat's Eye"));
+        const auto decoded = AdjustmentJson::decode(record);
+        QVERIFY(decoded);
+        QCOMPARE(decoded->filter.lens, layer.filter.lens);
+        QVERIFY(isLayerable(AdjustmentKind::LensEffects));
+    }
+
+    void slowFiltersPreviewSmallerAndApplyFull() {
+        EditorSession session;
+        session.newDocument(1500, 1000, 72, QColor(Qt::black));
+        const QUuid id = addLayer(session, QRect(0, 0, 1500, 1000), solid(QColor(30, 30, 30), QSize(1500, 1000), QImage::Format_RGBA8888_Premultiplied));
+        session.edit("Light", [&](Document& doc) {
+            QPainter painter(&doc.layer(id)->image);
+            painter.fillRect(QRect(700, 450, 100, 100), Qt::white);
+        });
+        QVERIFY(session.beginAdjustment(AdjustmentKind::LensEffects));
+        AdjustmentSettings settings = session.adjustmentEdit()->settings;
+        settings.filter.lens.effect = LensEffect::Mist;
+        session.updateAdjustment(settings, true);
+        QVERIFY(session.adjustmentEdit()->previewScaled);
+        QCOMPARE(session.displayDocument().layer(id)->image.width(), 1024);
+        session.commitAdjustment();
+        QCOMPARE(session.document()->layer(id)->image.size(), QSize(1500, 1000));
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Lens Effects"));
     }
 
     void contentAwareFillMakesTheHoleFromItsSurroundings() {

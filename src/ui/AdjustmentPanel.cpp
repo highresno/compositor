@@ -794,6 +794,7 @@ void AdjustmentPanel::buildFilter() {
         break;
     }
     case AdjustmentKind::Dither: buildDither(); break;
+    case AdjustmentKind::LensEffects: buildLensEffects(); break;
     case AdjustmentKind::Scanlines: buildScanlines(); break;
     default:
         break;
@@ -960,6 +961,108 @@ void AdjustmentPanel::buildDither() {
         shape->setCurrentIndex(int(d.pixelShape));
         lightOnDark->setVisible(d.drawsMarks());
         lightOnDark->setChecked(d.lightOnDark);
+        adjustSize();
+    });
+}
+
+// MARK: - Lens Effects (FilterSheet.swift lensEffectsControls)
+
+QWidget* AdjustmentPanel::addSegments(const QString& title, const QStringList& choices, const QString& tip,
+                                      std::function<void(AdjustmentSettings&, int)> set, SegmentedControl** control) {
+    auto* row = new QWidget(this);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+    layout->addWidget(new QLabel(title, row));
+    auto* segments = new SegmentedControl(choices, row);
+    segments->setToolTip(tip);
+    segments->setAccessibleName(title);
+    layout->addWidget(segments);
+    layout->addStretch(1);
+    body_->addWidget(row);
+    connect(segments, &SegmentedControl::picked, this, [this, set](int index) { update([&](AdjustmentSettings& s) { set(s, index); }); });
+    *control = segments;
+    return row;
+}
+
+void AdjustmentPanel::buildLensEffects() {
+    QStringList effects;
+    for (int i = 0; i <= int(LensEffect::Bokeh); ++i) effects << tr(qPrintable(lensEffectName(LensEffect(i))));
+    QComboBox* effect = addChoice(tr("Effect"), effects);
+    effect->setObjectName(QStringLiteral("LensEffect"));
+    connect(effect, &QComboBox::activated, this,
+            [this](int index) { update([index](AdjustmentSettings& s) { s.filter.lens.effect = LensEffect(index); }); });
+    struct Row {
+        LensEffect effect;
+        AdjustmentSlider* slider;
+    };
+    QList<Row> sliders;
+    const auto slider = [&](LensEffect shownFor, const QString& title, double minimum, double maximum, const QString& unit, double LensEffectSettings::*member,
+                            const QString& tip = {}, int decimals = 0) {
+        AdjustmentSlider* s = addSlider(body_, title, minimum, maximum, decimals, unit, false,
+                                        [member](AdjustmentSettings& all) -> double& { return all.filter.lens.*member; });
+        if (!tip.isEmpty()) s->setToolTip(tip);
+        sliders.append({shownFor, s});
+        return s;
+    };
+    const QString percent = QStringLiteral("%"), degrees = QStringLiteral("°");
+    using L = LensEffectSettings;
+    slider(LensEffect::AnamorphicFlare, tr("Amount"), 0, 100, percent, &L::flareAmount);
+    slider(LensEffect::AnamorphicFlare, tr("Length"), 1, 100, percent, &L::flareLength, tr("How far the streaks reach across the picture"));
+    slider(LensEffect::AnamorphicFlare, tr("Threshold"), 50, 100, percent, &L::threshold,
+           tr("How bright a light has to be to flare; near 100, only the biggest, brightest spots"));
+    slider(LensEffect::AnamorphicFlare, tr("Blue"), 0, 100, percent, &L::flareBlue,
+           tr("How far the lens's coatings turn each streak blue along its length; none keeps the light's own color"));
+    slider(LensEffect::Starburst, tr("Amount"), 0, 100, percent, &L::starAmount);
+    slider(LensEffect::Starburst, tr("Length"), 2, 40, percent, &L::starLength, tr("How far the spikes reach"));
+    slider(LensEffect::Starburst, tr("Threshold"), 50, 100, percent, &L::threshold,
+           tr("How bright a light has to be to sparkle; near 100, only the biggest, brightest spots"));
+    slider(LensEffect::Starburst, tr("Angle"), -180, 180, degrees, &L::starAngle);
+    QStringList pointChoices;
+    for (int points : LensEffectSettings::starPointChoices) pointChoices << QString::number(points);
+    SegmentedControl* points = nullptr;
+    QWidget* pointsRow = addSegments(tr("Points"), pointChoices, tr("How many spikes each light has, as the lens's aperture blades make them"),
+                                     [](AdjustmentSettings& s, int index) { s.filter.lens.starPoints = LensEffectSettings::starPointChoices[size_t(index)]; },
+                                     &points);
+    points->setObjectName(QStringLiteral("StarPoints"));
+    slider(LensEffect::Mist, tr("Strength"), 0, 100, percent, &L::mistStrength,
+           tr("How much light scatters: a soft halo around bright areas, and gently lifted shadows"));
+    slider(LensEffect::Mist, tr("Size"), 0, 100, percent, &L::mistSize, tr("How far the light spreads"));
+    slider(LensEffect::Prism, tr("Amount"), 0, 100, percent, &L::prismAmount);
+    slider(LensEffect::Prism, tr("Copies"), 1, 8, {}, &L::prismCopies, tr("How many times the picture echoes, each fainter"));
+    slider(LensEffect::Prism, tr("Offset"), 0, 50, percent, &L::prismOffset, tr("How far apart the copies are"));
+    slider(LensEffect::Prism, tr("Angle"), -180, 180, degrees, &L::prismAngle, tr("Which way the copies step"));
+    slider(LensEffect::Prism, tr("Blur"), 0, 100, percent, &L::prismBlur, tr("Soften the copies, more the farther they're pushed"));
+    slider(LensEffect::Prism, tr("Fringe"), 0, 100, percent, &L::prismFringe,
+           tr("Split each copy's red and blue apart, as glass does; 0 keeps the copies crisp"));
+    SegmentedControl* direction = nullptr;
+    QWidget* directionRow = addSegments(tr("Direction"), {tr("One Way"), tr("Both Ways")}, tr("Copies to one side of the picture, or out to both"),
+                                        [](AdjustmentSettings& s, int index) { s.filter.lens.prismBothWays = index == 1; }, &direction);
+    direction->setObjectName(QStringLiteral("PrismDirection"));
+    slider(LensEffect::Bokeh, tr("Size"), LensEffectSettings::bokehSizeMin, LensEffectSettings::bokehSizeMax, percent, &L::bokehRadius,
+           tr("How far out of focus: the size of each disc"), 1);
+    slider(LensEffect::Bokeh, tr("Brightness"), 0, 100, percent, &L::bokehBrightness, tr("How brightly lights open into discs"));
+    slider(LensEffect::Bokeh, tr("Ring"), 0, 100, percent, &L::bokehRing, tr("Light gathered at each disc's rim, as some lenses draw it"));
+    QStringList shapes;
+    for (int i = 0; i <= int(BokehShape::CatsEye); ++i) shapes << tr(qPrintable(bokehShapeName(BokehShape(i))));
+    QComboBox* shape = addChoice(tr("Shape"), shapes);
+    shape->setObjectName(QStringLiteral("BokehShape"));
+    shape->setToolTip(tr("The aperture's shape: round wide open, a hexagon of blades, an anamorphic oval, or a cat's eye toward the edges"));
+    connect(shape, &QComboBox::activated, this,
+            [this](int index) { update([index](AdjustmentSettings& s) { s.filter.lens.bokehShape = BokehShape(index); }); });
+    syncs_.append([=, this](const AdjustmentSettings& all) {
+        const LensEffectSettings& l = all.filter.lens;
+        effect->setCurrentIndex(int(l.effect));
+        for (const Row& row : sliders) row.slider->setVisible(row.effect == l.effect);
+        pointsRow->setVisible(l.effect == LensEffect::Starburst);
+        const auto* found = std::find(LensEffectSettings::starPointChoices.begin(), LensEffectSettings::starPointChoices.end(), l.starPoints);
+        points->setCurrent(int(found - LensEffectSettings::starPointChoices.begin()));
+        directionRow->setVisible(l.effect == LensEffect::Prism);
+        direction->setCurrent(l.prismBothWays ? 1 : 0);
+        const bool bokeh = l.effect == LensEffect::Bokeh;
+        shape->setVisible(bokeh);
+        if (auto* label = qobject_cast<QWidget*>(shape->property("rowLabel").value<QObject*>())) label->setVisible(bokeh);
+        shape->setCurrentIndex(int(l.bokehShape));
         adjustSize();
     });
 }

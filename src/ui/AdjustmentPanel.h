@@ -42,6 +42,10 @@ private:
     void buildFilter();
     void buildDither();
     void buildScanlines();
+    void buildLensEffects();
+    // A row of a title and a segmented choice, which the panel can show or hide whole.
+    QWidget* addSegments(const QString& title, const QStringList& choices, const QString& tip, std::function<void(AdjustmentSettings&, int)> set,
+                         SegmentedControl** control);
     QComboBox* addChoice(const QString& title, const QStringList& choices, const QList<int>& separatorsBefore = {});
     QWidget* addColorPair();
     SegmentedControl* addShape(const QString& tip, std::function<void(AdjustmentSettings&, bool)> set);

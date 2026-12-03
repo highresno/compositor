@@ -254,6 +254,7 @@ public:
         bool startedEmpty = false;
         std::optional<QRectF> frame;
         bool failed = false; // Content-Aware Fill found nothing to draw from.
+        bool previewScaled = false; // `shown` is a smaller copy, which OK makes again at full size.
     };
     // Layer › New Adjustment Layer: above the active layer, named for its kind ("New Levels Adjustment"); Gradient Map
     // runs from the foreground to the background color, Grain gets a pattern of its own. Returns the new layer.

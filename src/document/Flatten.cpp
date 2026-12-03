@@ -164,6 +164,7 @@ private:
         if (region_.bottom() >= document.bottom()) job.canvasSides |= FilterJob::Bottom;
         job.frame = QRectF(document.translated(-region_.topLeft()));
         job.toPixels = QTransform::fromTranslate(-region_.left(), -region_.top());
+        job.side = std::max(document.width(), document.height());
         QImage changed = Adjustments::apply(canvas, *settings, QPointF(region_.topLeft()), 1, job)
                              .convertToFormat(QImage::Format_ARGB32_Premultiplied);
         if (layer.blendMode != BlendMode::Normal) {

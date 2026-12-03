@@ -113,6 +113,7 @@ QString kindName(AdjustmentKind kind) {
     case AdjustmentKind::ReduceNoise: return QStringLiteral("Reduce Noise");
     case AdjustmentKind::ProgressiveBlur: return QStringLiteral("Progressive Blur");
     case AdjustmentKind::RGBSplit: return QStringLiteral("RGB Split");
+    case AdjustmentKind::LensEffects: return QStringLiteral("Lens Effects");
     case AdjustmentKind::Dither: return QStringLiteral("Dither");
     case AdjustmentKind::Scanlines: return QStringLiteral("Scanlines");
     case AdjustmentKind::LensCorrection: return QStringLiteral("Lens Correction");
@@ -280,6 +281,41 @@ std::optional<AdjustmentSettings> decode(const QJsonObject& record) {
             f.reduceNoiseDetail = number(n, "details", 50);
             f.reduceNoiseColor = number(n, "color", 50);
         }
+        if (const QJsonValue v = o.value(QStringLiteral("lens")); v.isObject()) {
+            const QJsonObject n = v.toObject();
+            LensEffectSettings& l = f.lens;
+            const QString effect = n.value(QStringLiteral("effect")).toString(lensEffectName(l.effect));
+            bool known = false;
+            for (int i = 0; i <= int(LensEffect::Bokeh); ++i)
+                if (lensEffectName(LensEffect(i)) == effect) l.effect = LensEffect(i), known = true;
+            if (!known) return std::nullopt;
+            const QString shape = n.value(QStringLiteral("bokehShape")).toString(bokehShapeName(l.bokehShape));
+            known = false;
+            for (int i = 0; i <= int(BokehShape::CatsEye); ++i)
+                if (bokehShapeName(BokehShape(i)) == shape) l.bokehShape = BokehShape(i), known = true;
+            if (!known) return std::nullopt;
+            const LensEffectSettings base;
+            l.threshold = number(n, "threshold", base.threshold);
+            l.flareAmount = number(n, "flareAmount", base.flareAmount);
+            l.flareLength = number(n, "flareLength", base.flareLength);
+            l.flareBlue = number(n, "flareBlue", base.flareBlue);
+            l.starAmount = number(n, "starAmount", base.starAmount);
+            l.starLength = number(n, "starLength", base.starLength);
+            l.starPoints = int(number(n, "starPoints", base.starPoints));
+            l.starAngle = number(n, "starAngle", base.starAngle);
+            l.mistStrength = number(n, "mistStrength", base.mistStrength);
+            l.mistSize = number(n, "mistSize", base.mistSize);
+            l.prismAmount = number(n, "prismAmount", base.prismAmount);
+            l.prismCopies = number(n, "prismCopies", base.prismCopies);
+            l.prismOffset = number(n, "prismOffset", base.prismOffset);
+            l.prismAngle = number(n, "prismAngle", base.prismAngle);
+            l.prismBothWays = flag(n, "prismBothWays", base.prismBothWays);
+            l.prismBlur = number(n, "prismBlur", base.prismBlur);
+            l.prismFringe = number(n, "prismFringe", base.prismFringe);
+            l.bokehRadius = number(n, "bokehRadius", base.bokehRadius);
+            l.bokehBrightness = number(n, "bokehBrightness", base.bokehBrightness);
+            l.bokehRing = number(n, "bokehRing", base.bokehRing);
+        }
     }
     // Out of range is a damaged record, as the original reads it (LayerAdjustment.invalidField).
     FilterSettings checked = f;
@@ -377,6 +413,7 @@ QJsonObject encode(const AdjustmentSettings& s, QJsonObject record) {
     case AdjustmentKind::ReduceNoise:
     case AdjustmentKind::ProgressiveBlur:
     case AdjustmentKind::RGBSplit:
+    case AdjustmentKind::LensEffects:
     case AdjustmentKind::Vignette:
     case AdjustmentKind::BloomGlow:
     case AdjustmentKind::TonalContrast: {
@@ -426,6 +463,20 @@ QJsonObject encode(const AdjustmentSettings& s, QJsonObject record) {
                      QJsonObject{{QStringLiteral("amount"), f.tonalAmount}, {QStringLiteral("radius"), f.tonalRadius},
                                  {QStringLiteral("shadows"), f.tonalShadows}, {QStringLiteral("midtones"), f.tonalMidtones},
                                  {QStringLiteral("highlights"), f.tonalHighlights}});
+        } else if (s.kind == AdjustmentKind::LensEffects) {
+            const LensEffectSettings& l = f.lens;
+            o.insert(QStringLiteral("lens"),
+                     QJsonObject{{QStringLiteral("effect"), lensEffectName(l.effect)}, {QStringLiteral("threshold"), l.threshold},
+                                 {QStringLiteral("flareAmount"), l.flareAmount}, {QStringLiteral("flareLength"), l.flareLength},
+                                 {QStringLiteral("flareBlue"), l.flareBlue}, {QStringLiteral("starAmount"), l.starAmount},
+                                 {QStringLiteral("starLength"), l.starLength}, {QStringLiteral("starPoints"), l.starPoints},
+                                 {QStringLiteral("starAngle"), l.starAngle}, {QStringLiteral("mistStrength"), l.mistStrength},
+                                 {QStringLiteral("mistSize"), l.mistSize}, {QStringLiteral("prismAmount"), l.prismAmount},
+                                 {QStringLiteral("prismCopies"), l.prismCopies}, {QStringLiteral("prismOffset"), l.prismOffset},
+                                 {QStringLiteral("prismAngle"), l.prismAngle}, {QStringLiteral("prismBothWays"), l.prismBothWays},
+                                 {QStringLiteral("prismBlur"), l.prismBlur}, {QStringLiteral("prismFringe"), l.prismFringe},
+                                 {QStringLiteral("bokehRadius"), l.bokehRadius}, {QStringLiteral("bokehBrightness"), l.bokehBrightness},
+                                 {QStringLiteral("bokehRing"), l.bokehRing}, {QStringLiteral("bokehShape"), bokehShapeName(l.bokehShape)}});
         } else if (s.kind == AdjustmentKind::ReduceNoise) {
             o.insert(QStringLiteral("reduceNoise"),
                      QJsonObject{{QStringLiteral("strength"), f.reduceNoiseLuminance}, {QStringLiteral("details"), f.reduceNoiseDetail},

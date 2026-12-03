@@ -6,6 +6,7 @@
 #include <QRectF>
 #include <QString>
 #include <QTransform>
+#include "document/LensEffects.h"
 #include <optional>
 #include <vector>
 
@@ -138,6 +139,7 @@ struct FilterSettings {
     double distortion = 0;
     DitherSettings dither;
     ScanlinesSettings scanlines;
+    LensEffectSettings lens;
 
     // Every value within its range; non-finite ones back at their defaults.
     FilterSettings normalized() const;
@@ -162,13 +164,18 @@ struct FilterJob {
     // Content-Aware Fill's hole: the selection, in the document.
     const SelectionClip* hole = nullptr;
     uint32_t seed = 0;
+    // Lens Effects' sizes are proportions of this many of the image's pixels: the whole picture's longer side (0, the
+    // image's own).
+    double side = 0;
 };
 
 namespace Filters {
 
-enum class Kind { GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, RGBSplit, AddNoise, Vignette, BloomGlow, TonalContrast, Dither, Scanlines,
+enum class Kind { GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, RGBSplit, LensEffects, AddNoise, Vignette, BloomGlow, TonalContrast, Dither, Scanlines,
                   LensCorrection, ContentAwareFill };
 
+// Slow enough at full size that its preview runs on a smaller copy.
+inline bool isSlow(Kind kind) { return kind == Kind::LensEffects; }
 // Why Content-Aware Fill made nothing (its `run` is null).
 QString contentAwareFillFailure();
 // The image through the filter, in its own format.
