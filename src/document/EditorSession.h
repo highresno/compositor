@@ -254,7 +254,8 @@ public:
         bool startedEmpty = false;
         std::optional<QRectF> frame;
         bool failed = false; // Content-Aware Fill found nothing to draw from.
-        bool previewScaled = false; // `shown` is a smaller copy, which OK makes again at full size.
+        bool previewScaled = false;
+        QImage subject, depth; // Rim Light's and Volumetric Light's, found as it opened. // `shown` is a smaller copy, which OK makes again at full size.
     };
     // Layer › New Adjustment Layer: above the active layer, named for its kind ("New Levels Adjustment"); Gradient Map
     // runs from the foreground to the background color, Grain gets a pattern of its own. Returns the new layer.
@@ -277,6 +278,8 @@ public:
     void repeatLastFilter();
     // Progressive Blur's line ends and RGB Split's Radial center, dragged on the canvas (document coordinates).
     void moveProgressiveBlur(std::optional<QPointF> start, std::optional<QPointF> end);
+    // Volumetric Light: the light moved to a document point, clicked or dragged on the canvas.
+    void moveVolumetricLight(QPointF point);
     void moveRGBSplitCenter(QPointF point);
     const AdjustmentEdit* adjustmentEdit() const { return adjustment_ ? &*adjustment_ : nullptr; }
     void updateAdjustment(const AdjustmentSettings& settings, bool preview);

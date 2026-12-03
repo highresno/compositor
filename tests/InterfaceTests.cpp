@@ -1160,6 +1160,62 @@ private slots:
         QVERIFY(listed);
     }
 
+    void rimAndVolumetricLight() {
+        // A cut-out figure on its own layer: Rim Light finds it by its transparency.
+        const QUuid backdrop = addPixels(session(), "Backdrop", QRectF(0, 0, 400, 300), QColor(25, 30, 45));
+        Q_UNUSED(backdrop);
+        const QUuid id = addPixels(session(), "Figure", QRectF(0, 0, 400, 300), QColor(0, 0, 0, 0));
+        session().edit("Figure", [&](Document& doc) {
+            QImage& image = doc.layer(id)->image;
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(150, 120, 100));
+            painter.drawEllipse(QPointF(200, 100), 40, 50);
+            painter.drawRoundedRect(QRectF(130, 160, 140, 200), 50, 50);
+        });
+        window_->canvas()->fit(true);
+        window_->beginAdjustment(AdjustmentKind::RimLight);
+        AdjustmentPanel* panel = window_->adjustmentPanel();
+        QVERIFY(panel);
+        QVERIFY(!panel->findChild<QLabel*>(QStringLiteral("FilterFailure"))->isVisible());
+        auto* add = panel->findChild<QPushButton*>(QStringLiteral("AddRimLight"));
+        QVERIFY(add && add->isVisible());
+        QVERIFY(!panel->findChild<QWidget*>(QStringLiteral("RimLight2"))->isVisible());
+        add->click();
+        QCOMPARE(session().adjustmentEdit()->settings.filter.rimLight.lights.size(), size_t(2));
+        QVERIFY(panel->findChild<QWidget*>(QStringLiteral("RimLight2"))->isVisible());
+        QTest::qWait(20);
+        shoot(window_.get(), "rim-light-window");
+        shoot(panel, "rimlight-panel");
+        panel->accept();
+        QTest::qWait(10);
+        QCOMPARE(session().history().undoLabel(), QString("Rim Light"));
+        // Volumetric Light on the backdrop: it opens on the brightest area, and a click moves the light.
+        session().setActiveLayer(backdrop);
+        window_->beginAdjustment(AdjustmentKind::VolumetricLight);
+        panel = window_->adjustmentPanel();
+        QVERIFY(panel);
+        QVERIFY(session().adjustmentEdit()->settings.filter.volumetric.center);
+        QTest::mouseClick(window_->canvas(), Qt::LeftButton, {}, window_->canvas()->viewPoint(QPointF(320, 60)).toPoint());
+        const QPointF moved = *session().adjustmentEdit()->settings.filter.volumetric.center;
+        QVERIFY(std::abs(moved.x() - 320) < 2 && std::abs(moved.y() - 60) < 2);
+        QTest::qWait(20);
+        shoot(window_.get(), "volumetric-light-window");
+        shoot(panel, "volumetriclight-panel");
+        panel->accept();
+        QTest::qWait(10);
+        QCOMPARE(session().history().undoLabel(), QString("Volumetric Light"));
+        // An opaque photo has no subject for Rim Light: the panel says why, and OK changes nothing.
+        window_->beginAdjustment(AdjustmentKind::RimLight);
+        panel = window_->adjustmentPanel();
+        QVERIFY(panel->findChild<QLabel*>(QStringLiteral("FilterFailure"))->isVisible());
+        panel->accept();
+        QTest::qWait(10);
+        QCOMPARE(session().history().undoLabel(), QString("Volumetric Light"));
+    }
+
     void contentAwareFillFromTheEditMenu() {
         const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(90, 140, 200));
         session().edit("Spot", [&](Document& doc) {

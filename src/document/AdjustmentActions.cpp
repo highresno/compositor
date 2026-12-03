@@ -21,6 +21,8 @@ FilterJob filterJob(const EditorSession::AdjustmentEdit& edit) {
     job.toPixels = edit.pixelToDocument.inverted();
     job.hole = edit.clip ? &*edit.clip : nullptr;
     job.seed = edit.settings.filter.noiseSeed;
+    job.subject = edit.subject;
+    job.depth = edit.depth;
     return job;
 }
 
@@ -31,6 +33,13 @@ void EditorSession::moveProgressiveBlur(std::optional<QPointF> start, std::optio
     AdjustmentSettings settings = adjustment_->settings;
     if (start) settings.filter.progressiveStart = start;
     if (end) settings.filter.progressiveEnd = end;
+    updateAdjustment(settings, adjustment_->preview);
+}
+
+void EditorSession::moveVolumetricLight(QPointF point) {
+    if (!adjustment_ || adjustment_->settings.kind != AdjustmentKind::VolumetricLight) return;
+    AdjustmentSettings settings = adjustment_->settings;
+    settings.filter.volumetric.center = point;
     updateAdjustment(settings, adjustment_->preview);
 }
 
@@ -133,6 +142,13 @@ bool EditorSession::beginAdjustment(AdjustmentKind kind) {
             f.rgbSplitCenter = shown.center();
             f.rgbSplitReach = std::max(1.0, std::hypot(shown.width(), shown.height()) / 2);
         }
+    }
+    // Rim Light and Volumetric Light: the subject (and the depth) found once, as the panel opens; the light starts on
+    // the layer's brightest area.
+    if (kind == AdjustmentKind::RimLight || kind == AdjustmentKind::VolumetricLight) edit.subject = SubjectFinder::subject(edit.original);
+    if (kind == AdjustmentKind::VolumetricLight) {
+        edit.depth = SubjectFinder::depth(edit.original);
+        edit.settings.filter.volumetric.center = edit.pixelToDocument.map(LightEffects::brightestPoint(edit.original));
     }
     if (kind == AdjustmentKind::Levels)
         edit.histogram = Adjustments::histogram(edit.original, edit.pixelToDocument, edit.clip ? &*edit.clip : nullptr);
@@ -292,7 +308,7 @@ void EditorSession::commitAdjustment() {
         if (fresh) growForFilter(job);
         QImage result = fresh ? Adjustments::apply(job.original, job.settings, {}, 1, filterJob(job)) : job.shown;
         if (result.isNull()) {
-            emit paintRefused(Filters::contentAwareFillFailure());
+            emit paintRefused(Filters::failureMessage(filterKind(job.settings.kind).value_or(Filters::Kind::ContentAwareFill)));
             emit canvasPreviewChanged();
             emit adjustmentChanged();
             return;

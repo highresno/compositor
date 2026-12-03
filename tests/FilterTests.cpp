@@ -480,6 +480,69 @@ private slots:
         QCOMPARE(session.history().undoLabel(), QStringLiteral("Lens Effects"));
     }
 
+    void rimLightCatchesTheEdgeFacingIt() {
+        // A cut-out subject: a gray disc on transparency.
+        QImage cutout = solid(Qt::transparent, QSize(200, 200), QImage::Format_RGBA8888_Premultiplied);
+        {
+            QPainter painter(&cutout);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(90, 90, 90));
+            painter.drawEllipse(QPointF(100, 100), 60, 60);
+        }
+        const QImage subject = SubjectFinder::subject(cutout);
+        QVERIFY(!subject.isNull());
+        QCOMPARE(qGray(subject.pixel(100, 100)), 255);
+        QCOMPARE(qGray(subject.pixel(5, 5)), 0);
+        FilterSettings settings;
+        settings.rimLight.lights[0].angle = 0; // From the right.
+        settings.rimLight.lights[0].strength = 100;
+        FilterJob job;
+        job.subject = subject;
+        const QImage lit = Filters::run(Filters::Kind::RimLight, cutout, settings, job);
+        QVERIFY(!lit.isNull());
+        const auto lum = [](const QImage& image, int x, int y) { return qGray(image.pixel(x, y)); };
+        QVERIFY(lum(lit, 157, 100) > lum(cutout, 157, 100) + 40); // The right edge catches it.
+        QVERIFY(lum(lit, 43, 100) < lum(cutout, 43, 100) + 10);   // The left one doesn't.
+        QVERIFY(lum(lit, 100, 100) < lum(cutout, 100, 100) + 10); // Nor the middle, facing the camera.
+        QCOMPARE(qAlpha(lit.pixel(5, 5)), 0);
+        // An opaque photo has no subject to tell without the model: nothing, and why.
+        const QImage photo = solid(QColor(90, 90, 90), QSize(50, 50));
+        QVERIFY(SubjectFinder::subject(photo).isNull());
+        QVERIFY(Filters::run(Filters::Kind::RimLight, photo, settings, {}).isNull());
+        QVERIFY(!Filters::failureMessage(Filters::Kind::RimLight).isEmpty());
+        // Add Light starts across from the last.
+        QCOMPARE(settings.rimLight.nextLight().angle, 180.0);
+    }
+
+    void volumetricLightHazesAndBeams() {
+        QImage night = solid(QColor(15, 15, 25), QSize(240, 160), QImage::Format_RGBA8888_Premultiplied);
+        {
+            QPainter painter(&night);
+            painter.fillRect(QRect(170, 30, 20, 20), Qt::white);
+        }
+        // It starts on the brightest area.
+        const QPointF start = LightEffects::brightestPoint(night);
+        QVERIFY(std::abs(start.x() - 180) < 6 && std::abs(start.y() - 40) < 6);
+        FilterSettings settings;
+        settings.volumetric.center = start;
+        settings.volumetric.intensity = 80;
+        const QImage lit = Filters::run(Filters::Kind::VolumetricLight, night, settings, {});
+        QCOMPARE(lit.size(), night.size());
+        const auto lum = [](const QImage& image, int x, int y) { return qGray(image.pixel(x, y)); };
+        // Near the light the air glows; far from it, less so, but the haze lifts the dark everywhere.
+        QVERIFY(lum(lit, 160, 40) > lum(night, 160, 40) + 20);
+        QVERIFY(lum(lit, 160, 40) > lum(lit, 20, 140));
+        QVERIFY(lum(lit, 20, 20) > lum(night, 20, 20));
+        // Length draws the beams out from the light.
+        settings.volumetric.haze = 0;
+        settings.volumetric.length = 100;
+        const QImage beams = Filters::run(Filters::Kind::VolumetricLight, night, settings, {});
+        settings.volumetric.length = 0;
+        const QImage still = Filters::run(Filters::Kind::VolumetricLight, night, settings, {});
+        QVERIFY(lum(beams, 120, 80) > lum(still, 120, 80));
+    }
+
     void contentAwareFillMakesTheHoleFromItsSurroundings() {
         // Stripes, with a red block in them: the fill takes the block out, in the stripes' colors.
         QImage stripes(96, 96, QImage::Format_RGBA8888_Premultiplied);

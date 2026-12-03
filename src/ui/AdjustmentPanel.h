@@ -4,6 +4,7 @@
 
 #include <QDialog>
 
+class QBoxLayout;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -43,6 +44,10 @@ private:
     void buildDither();
     void buildScanlines();
     void buildLensEffects();
+    void buildRimLight();
+    void buildVolumetricLight();
+    QToolButton* addSwatch(QBoxLayout* row, const QString& name, const QString& tip, std::function<QColor(const AdjustmentSettings&)> get,
+                           std::function<void(AdjustmentSettings&, QColor)> set);
     // A row of a title and a segmented choice, which the panel can show or hide whole.
     QWidget* addSegments(const QString& title, const QStringList& choices, const QString& tip, std::function<void(AdjustmentSettings&, int)> set,
                          SegmentedControl** control);

@@ -165,7 +165,7 @@ private:
     std::optional<QColor> shownColor(QPointF point) const; // What the canvas shows there, opaque.
     std::optional<QPointF> hueTargetStart_;
     std::optional<bool> progressiveDrag_; // Dragging Progressive Blur's line: true for its end, false for its start.
-    bool rgbSplitDrag_ = false;           // Dragging RGB Split's Radial center.
+    bool rgbSplitDrag_ = false;           // Dragging RGB Split's Radial center, or Volumetric Light's light.
     void sampleColor(QPointF point);
     bool penSeen_ = false;
     struct TipDrag {

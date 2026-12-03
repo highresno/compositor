@@ -239,6 +239,8 @@ FilterSettings FilterSettings::normalized() const {
     s.dither = dither.normalized();
     s.scanlines = scanlines.normalized();
     s.lens = lens.normalized();
+    s.rimLight = rimLight.normalized();
+    s.volumetric = volumetric.normalized();
     return s;
 }
 
@@ -923,7 +925,8 @@ QImage contentAwareFill(const QImage& image, const FilterJob& job) {
 
 } // namespace
 
-QString contentAwareFillFailure() {
+QString failureMessage(Kind kind) {
+    if (kind == Kind::RimLight) return LightEffects::noSubjectMessage();
     return QObject::tr("Not enough unselected, opaque image pixels to synthesize a fill. Use a smaller selection with some surrounding image.");
 }
 
@@ -937,6 +940,8 @@ bool isIdentity(Kind kind, const FilterSettings& settings) {
     case Kind::ReduceNoise: return s.reduceNoiseLuminance == 0 && s.reduceNoiseColor == 0;
     case Kind::LensCorrection: return s.distortion == 0;
     case Kind::LensEffects: return s.lens.isIdentity();
+    case Kind::RimLight: return s.rimLight.isIdentity();
+    case Kind::VolumetricLight: return s.volumetric.isIdentity();
     case Kind::ProgressiveBlur: return std::max(s.progressiveFrom, s.progressiveTo) == 0;
     case Kind::RGBSplit: return s.rgbSplitDistance == 0 && s.rgbSplitBlur == 0;
     default: return false;
@@ -958,7 +963,7 @@ double margin(Kind kind, const FilterSettings& settings) {
 QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const FilterJob& job) {
     if (image.isNull() || isIdentity(kind, settings)) return image;
     const FilterSettings s = settings.normalized();
-    const bool eightBit = kind == Kind::LensEffects || kind == Kind::ContentAwareFill || kind == Kind::ReduceNoise || kind == Kind::LensCorrection || kind == Kind::Dither || kind == Kind::Scanlines;
+    const bool eightBit = kind == Kind::LensEffects || kind == Kind::RimLight || kind == Kind::VolumetricLight || kind == Kind::ContentAwareFill || kind == Kind::ReduceNoise || kind == Kind::LensCorrection || kind == Kind::Dither || kind == Kind::Scanlines;
     Buffer buffer = eightBit ? Buffer{} : toBuffer(image);
     switch (kind) {
     case Kind::GaussianBlur: buffer = gaussian(buffer, s, job); break;
@@ -988,6 +993,13 @@ QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const
     case Kind::Scanlines: return scanlines(image, s.scanlines).convertToFormat(image.format());
     case Kind::ContentAwareFill: return contentAwareFill(image, job);
     case Kind::LensEffects: return LensEffects::apply(image, s.lens, job.side);
+    case Kind::RimLight:
+        if (job.subject.isNull()) return {};
+        return LightEffects::rimLight(image, job.subject, s.rimLight);
+    case Kind::VolumetricLight: {
+        const QPointF light = s.volumetric.center ? job.toPixels.map(*s.volumetric.center) : LightEffects::brightestPoint(image);
+        return LightEffects::volumetricLight(image, job.subject, job.depth, s.volumetric, light);
+    }
     }
     return fromBuffer(buffer, image.format());
 }

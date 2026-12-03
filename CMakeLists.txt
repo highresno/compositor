@@ -53,6 +53,7 @@ add_library(pe_core STATIC
     src/document/Adjustments.cpp
     src/document/Filters.cpp
     src/document/LensEffects.cpp
+    src/document/LightEffects.cpp
     src/document/AdjustmentJson.cpp
     src/document/AdjustmentActions.cpp
     src/document/Viewport.cpp

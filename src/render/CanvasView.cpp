@@ -242,8 +242,11 @@ private:
             painter.setPen(QPen(Qt::white, 2));
             painter.drawEllipse(end, 5, 5);
         }
-        if (edit->settings.kind == AdjustmentKind::RGBSplit && f.rgbSplitRadial && f.rgbSplitCenter) {
-            const QPointF c = canvas_->viewPoint(*f.rgbSplitCenter);
+        const std::optional<QPointF> marked = edit->settings.kind == AdjustmentKind::RGBSplit && f.rgbSplitRadial ? f.rgbSplitCenter
+                                              : edit->settings.kind == AdjustmentKind::VolumetricLight      ? f.volumetric.center
+                                                                                                             : std::nullopt;
+        if (marked) {
+            const QPointF c = canvas_->viewPoint(*marked);
             painter.setBrush(Qt::NoBrush);
             for (const auto& [width, color] : {std::pair{3.0, QColor(0, 0, 0, 178)}, std::pair{1.0, QColor(Qt::white)}}) {
                 painter.setPen(QPen(color, width));
@@ -636,6 +639,12 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
             overlay_->update();
             return;
         }
+        if (settings.kind == AdjustmentKind::VolumetricLight) {
+            session_->moveVolumetricLight(at);
+            rgbSplitDrag_ = true;
+            overlay_->update();
+            return;
+        }
         if (settings.kind == AdjustmentKind::RGBSplit && settings.filter.rgbSplitRadial) {
             session_->moveRGBSplitCenter(at);
             rgbSplitDrag_ = true;
@@ -709,7 +718,10 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
     if (rgbSplitDrag_ && session_) {
-        session_->moveRGBSplitCenter(documentPoint(event->position()));
+        if (session_->adjustmentEdit() && session_->adjustmentEdit()->settings.kind == AdjustmentKind::VolumetricLight)
+            session_->moveVolumetricLight(documentPoint(event->position()));
+        else
+            session_->moveRGBSplitCenter(documentPoint(event->position()));
         overlay_->update();
         return;
     }

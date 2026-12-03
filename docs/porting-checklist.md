@@ -79,7 +79,10 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Sharpen, Add Noise (Uniform or Gaussian, Monochromatic), Vignette (also framing an empty layer), Bloom / Glow and Tonal Contrast
 - [x] Reduce Noise, Dither (diffusion, ordered, halftone, Mac patterns and ASCII; chunky square or dot pixels; two colors), Scanlines and Lens Correction, using the original's own pixel code
 - [x] Progressive Blur (Linear or Radial, its line dragged on the canvas, Shift for 45°) and RGB Split (Linear or Radial about a center clicked on the canvas, with Blur streaks)
-- [x] Lens Effects (anamorphic flare, starburst, mist, prism and bokeh in round, hexagon, oval or cat's-eye shapes), Volumetric Light (fog that thickens with distance around the subject, lit by a light you place, with the photo's own lights glowing into it and optional beams), Rim Light (up to three colored lights behind the subject, with glow that wraps it into the light) and Remove Background
+- [x] Lens Effects (anamorphic flare, starburst, mist, prism and bokeh in round, hexagon, oval or cat's-eye shapes)
+- [x] Volumetric Light (fog that thickens with distance, lit by a light you place, with the photo's own lights glowing into it and optional beams) and Rim Light (up to three colored lights behind the subject, with glow); the subject is the layer's transparency until the subject model is in
+- [ ] Subject and depth models (ONNX Runtime, BiRefNet and Depth Anything V2 Small, downloaded on first use) for Rim Light, Volumetric Light and Remove Background
+- [ ] Remove Background
 - [x] Live previews, limited to the selection when there is one
 - [x] Last Filter (Ctrl+Alt+F, as Photoshop on Windows) runs the last filter again with the same settings
 

@@ -117,6 +117,8 @@ QString kindName(AdjustmentKind kind) {
     case AdjustmentKind::Dither: return QStringLiteral("Dither");
     case AdjustmentKind::Scanlines: return QStringLiteral("Scanlines");
     case AdjustmentKind::LensCorrection: return QStringLiteral("Lens Correction");
+    case AdjustmentKind::VolumetricLight: return QStringLiteral("Volumetric Light");
+    case AdjustmentKind::RimLight: return QStringLiteral("Rim Light");
     case AdjustmentKind::ContentAwareFill: return QStringLiteral("Content-Aware Fill");
     }
     return {};
@@ -408,6 +410,8 @@ QJsonObject encode(const AdjustmentSettings& s, QJsonObject record) {
     case AdjustmentKind::Dither:
     case AdjustmentKind::Scanlines:
     case AdjustmentKind::LensCorrection:
+    case AdjustmentKind::VolumetricLight:
+    case AdjustmentKind::RimLight:
     case AdjustmentKind::ContentAwareFill: break; // Filters only, never layers.
     case AdjustmentKind::Sharpen:
     case AdjustmentKind::ReduceNoise:

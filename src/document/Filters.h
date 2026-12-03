@@ -7,6 +7,7 @@
 #include <QString>
 #include <QTransform>
 #include "document/LensEffects.h"
+#include "document/LightEffects.h"
 #include <optional>
 #include <vector>
 
@@ -140,6 +141,8 @@ struct FilterSettings {
     DitherSettings dither;
     ScanlinesSettings scanlines;
     LensEffectSettings lens;
+    RimLightSettings rimLight;
+    VolumetricLightSettings volumetric;
 
     // Every value within its range; non-finite ones back at their defaults.
     FilterSettings normalized() const;
@@ -167,17 +170,21 @@ struct FilterJob {
     // Lens Effects' sizes are proportions of this many of the image's pixels: the whole picture's longer side (0, the
     // image's own).
     double side = 0;
+    // Rim Light's and Volumetric Light's subject (white over it) and Volumetric Light's depth (white near), Grayscale8,
+    // enlarged or shrunk to the image as needed; null when there's none.
+    QImage subject;
+    QImage depth;
 };
 
 namespace Filters {
 
 enum class Kind { GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, RGBSplit, LensEffects, AddNoise, Vignette, BloomGlow, TonalContrast, Dither, Scanlines,
-                  LensCorrection, ContentAwareFill };
+                  VolumetricLight, RimLight, LensCorrection, ContentAwareFill };
 
 // Slow enough at full size that its preview runs on a smaller copy.
-inline bool isSlow(Kind kind) { return kind == Kind::LensEffects; }
-// Why Content-Aware Fill made nothing (its `run` is null).
-QString contentAwareFillFailure();
+inline bool isSlow(Kind kind) { return kind == Kind::LensEffects || kind == Kind::RimLight || kind == Kind::VolumetricLight; }
+// Why the filter made nothing (its `run` is null): Content-Aware Fill had nothing to draw from, Rim Light no subject.
+QString failureMessage(Kind kind);
 // The image through the filter, in its own format.
 QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const FilterJob& job = {});
 // How far the filter reaches past a pixel, in layer pixels: the room a layer needs around it for a blur to spread.

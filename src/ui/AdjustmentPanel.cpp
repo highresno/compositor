@@ -115,6 +115,17 @@ AdjustmentPanel::AdjustmentPanel(EditorSession* session, QWidget* parent)
     case AdjustmentKind::HueSaturation: buildHueSaturation(); break;
     default: buildFilter(); break;
     }
+    if (const auto filter = filterKind(kind_)) {
+        // Why it can't make anything here, while that's so.
+        QLabel* failure = caption(this, Filters::failureMessage(*filter));
+        failure->setObjectName(QStringLiteral("FilterFailure"));
+        failure->hide();
+        body_->addWidget(failure);
+        syncs_.append([this, failure](const AdjustmentSettings&) {
+            const auto* edit = session_->adjustmentEdit();
+            failure->setVisible(edit && edit->failed);
+        });
+    }
     addFooter();
     alignLabels();
     const int width = kind_ == AdjustmentKind::Levels ? token("size.adjust.levelsWidth")
@@ -740,14 +751,6 @@ void AdjustmentPanel::buildFilter() {
         break;
     case AdjustmentKind::ContentAwareFill: {
         body_->addWidget(caption(this, tr("Fill the selection using surrounding pixels from this layer.")));
-        QLabel* failure = caption(this, Filters::contentAwareFillFailure());
-        failure->setObjectName(QStringLiteral("ContentFillFailure"));
-        failure->hide();
-        body_->addWidget(failure);
-        syncs_.append([this, failure](const AdjustmentSettings&) {
-            const auto* edit = session_->adjustmentEdit();
-            failure->setVisible(edit && edit->failed);
-        });
         break;
     }
     case AdjustmentKind::LensCorrection:
@@ -795,6 +798,8 @@ void AdjustmentPanel::buildFilter() {
     }
     case AdjustmentKind::Dither: buildDither(); break;
     case AdjustmentKind::LensEffects: buildLensEffects(); break;
+    case AdjustmentKind::RimLight: buildRimLight(); break;
+    case AdjustmentKind::VolumetricLight: buildVolumetricLight(); break;
     case AdjustmentKind::Scanlines: buildScanlines(); break;
     default:
         break;
@@ -1064,6 +1069,136 @@ void AdjustmentPanel::buildLensEffects() {
         if (auto* label = qobject_cast<QWidget*>(shape->property("rowLabel").value<QObject*>())) label->setVisible(bokeh);
         shape->setCurrentIndex(int(l.bokehShape));
         adjustSize();
+    });
+}
+
+// MARK: - Rim Light and Volumetric Light (FilterSheet.swift rimLightControls, volumetricLightControls)
+
+QToolButton* AdjustmentPanel::addSwatch(QBoxLayout* row, const QString& name, const QString& tip,
+                                        std::function<QColor(const AdjustmentSettings&)> get, std::function<void(AdjustmentSettings&, QColor)> set) {
+    auto* swatch = new QToolButton(this);
+    swatch->setObjectName(QStringLiteral("AdjustmentSwatch"));
+    swatch->setAccessibleName(name);
+    swatch->setToolTip(tip);
+    swatch->setFixedSize(token("size.adjust.swatch"), token("size.adjust.swatch"));
+    row->addWidget(swatch);
+    connect(swatch, &QToolButton::clicked, this, [this, name, get, set] {
+        const QColor picked = QColorDialog::getColor(get(settings()), this, name);
+        if (picked.isValid()) update([&](AdjustmentSettings& s) { set(s, picked.toRgb()); });
+    });
+    syncs_.append([swatch, get](const AdjustmentSettings& s) { setSwatch(swatch, get(s)); });
+    return swatch;
+}
+
+void AdjustmentPanel::buildRimLight() {
+    addSlider(body_, tr("Glow"), 0, 100, 0, QStringLiteral("%"), false, [](AdjustmentSettings& s) -> double& { return s.filter.rimLight.glow; })
+        ->setToolTip(tr("Let the lights glow in the air around the subject, blending them into the background"));
+    // Each light's controls, shown for as many lights as there are.
+    QList<QWidget*> groups;
+    for (int index = 0; index < RimLightSettings::maximumLights; ++index) {
+        auto* group = new QWidget(this);
+        group->setObjectName(QStringLiteral("RimLight%1").arg(index + 1));
+        auto* layout = new QVBoxLayout(group);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(token("size.adjust.spacing"));
+        auto* rule = new QFrame(group);
+        rule->setFrameShape(QFrame::HLine);
+        layout->addWidget(rule);
+        auto* header = new QHBoxLayout;
+        auto* title = new QLabel(tr("Light %1").arg(index + 1), group);
+        QFont bold = title->font();
+        bold.setBold(true);
+        title->setFont(bold);
+        header->addWidget(title);
+        header->addStretch(1);
+        const auto lightAt = [index](const AdjustmentSettings& s) {
+            return size_t(index) < s.filter.rimLight.lights.size() ? s.filter.rimLight.lights[size_t(index)] : RimLight();
+        };
+        addSwatch(header, tr("Light %1 Color").arg(index + 1), tr("Choose this light's color"), [lightAt](const AdjustmentSettings& s) { return lightAt(s).color; },
+                  [index](AdjustmentSettings& s, QColor color) {
+                      if (size_t(index) < s.filter.rimLight.lights.size()) s.filter.rimLight.lights[size_t(index)].color = color;
+                  });
+        auto* remove = new QToolButton(group);
+        remove->setObjectName(QStringLiteral("RemoveRimLight"));
+        remove->setIcon(Icons::get(Icon::Close));
+        remove->setToolTip(tr("Remove this light"));
+        remove->setAccessibleName(tr("Remove Light %1").arg(index + 1));
+        header->addWidget(remove);
+        connect(remove, &QToolButton::clicked, this, [this, index] {
+            update([index](AdjustmentSettings& s) {
+                auto& lights = s.filter.rimLight.lights;
+                if (lights.size() > 1 && size_t(index) < lights.size()) lights.erase(lights.begin() + index);
+            });
+        });
+        layout->addLayout(header);
+        const auto field = [index](double RimLight::*member) {
+            return [index, member](AdjustmentSettings& s) -> double& {
+                static double unused = 0;
+                auto& lights = s.filter.rimLight.lights;
+                return size_t(index) < lights.size() ? lights[size_t(index)].*member : unused;
+            };
+        };
+        addSlider(layout, tr("Angle"), -180, 180, 0, QStringLiteral("°"), false, field(&RimLight::angle))
+            ->setToolTip(tr("Where the light comes from, behind the subject: 0° from the right, 90° from above"));
+        addSlider(layout, tr("Strength"), 0, 100, 0, QStringLiteral("%"), false, field(&RimLight::strength));
+        addSlider(layout, tr("Width"), 0, 100, 0, QStringLiteral("%"), false, field(&RimLight::width))
+            ->setToolTip(tr("How far the light wraps around the subject's edges"));
+        addSlider(layout, tr("Choke"), 0, 100, 0, QStringLiteral("%"), false, field(&RimLight::choke))
+            ->setToolTip(tr("How the light ends on the inside: low feathers it off softly from the edge, high holds it bright and ends it crisply"));
+        body_->addWidget(group);
+        groups.append(group);
+        syncs_.append([remove](const AdjustmentSettings& s) { remove->setVisible(s.filter.rimLight.lights.size() > 1); });
+    }
+    auto* add = new QPushButton(tr("Add Light"), this);
+    add->setObjectName(QStringLiteral("AddRimLight"));
+    add->setToolTip(tr("Light the subject from another side as well"));
+    body_->addWidget(add, 0, Qt::AlignLeft);
+    connect(add, &QPushButton::clicked, this, [this] {
+        update([](AdjustmentSettings& s) {
+            auto& rim = s.filter.rimLight;
+            if (int(rim.lights.size()) < RimLightSettings::maximumLights) rim.lights.push_back(rim.nextLight());
+        });
+    });
+    syncs_.append([this, groups, add](const AdjustmentSettings& s) {
+        const int count = int(s.filter.rimLight.lights.size());
+        for (int i = 0; i < groups.size(); ++i) groups[i]->setVisible(i < count);
+        add->setVisible(count < RimLightSettings::maximumLights);
+        adjustSize();
+    });
+}
+
+void AdjustmentPanel::buildVolumetricLight() {
+    auto* row = new QHBoxLayout;
+    row->addWidget(caption(this, tr("Click or drag on the canvas to move the light")), 1);
+    addSwatch(row, tr("Light Color"), tr("Choose the light's color"), [](const AdjustmentSettings& s) { return s.filter.volumetric.color; },
+              [](AdjustmentSettings& s, QColor color) { s.filter.volumetric.color = color; });
+    body_->addLayout(row);
+    const auto slider = [this](const QString& title, double VolumetricLightSettings::*member, const QString& tip) {
+        AdjustmentSlider* s = addSlider(body_, title, 0, 100, 0, QStringLiteral("%"), false,
+                                        [member](AdjustmentSettings& all) -> double& { return all.filter.volumetric.*member; });
+        s->setToolTip(tip);
+        return s;
+    };
+    using V = VolumetricLightSettings;
+    slider(tr("Haze"), &V::haze, tr("How thick the air is: haze lit by the light, thinner in front of the subject"));
+    slider(tr("Distance"), &V::distance,
+           tr("How far into the scene the haze begins: low reaches up to the camera, high leaves all but the farthest parts clear"));
+    AdjustmentSlider* contrast = slider(tr("Depth Contrast"), &V::depthContrast,
+                                        tr("Spread out depths bunched together, such as a distant city, so the haze builds through them in steps; 0 keeps the depth as the model sees it"));
+    slider(tr("Size"), &V::size, tr("How big the light is"));
+    slider(tr("Intensity"), &V::intensity, tr("How bright the beams are"));
+    slider(tr("Length"), &V::length, tr("How far from the light the beams reach"));
+    slider(tr("Shafts"), &V::shafts, tr("How much the beams break up into separate shafts"));
+    auto* clear = new QCheckBox(tr("Keep Subject Clear"), this);
+    clear->setObjectName(QStringLiteral("KeepSubjectClear"));
+    clear->setToolTip(tr("Keep the subject clear of the haze; off, it's hazed by its own distance, so a figure far off is misted"));
+    body_->addWidget(clear);
+    connect(clear, &QCheckBox::toggled, this, [this](bool on) { update([on](AdjustmentSettings& s) { s.filter.volumetric.keepsSubjectClear = on; }); });
+    syncs_.append([this, clear, contrast](const AdjustmentSettings& s) {
+        clear->setChecked(s.filter.volumetric.keepsSubjectClear);
+        // Depth Contrast works on the depth, which only the depth model gives.
+        const auto* edit = session_->adjustmentEdit();
+        contrast->setVisible(edit && !edit->depth.isNull());
     });
 }
 
