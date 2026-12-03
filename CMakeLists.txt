@@ -46,6 +46,23 @@ set(SOURCES
 
 qt_add_executable(${APP_TARGET} WIN32 ${SOURCES} resources/resources.qrc)
 target_include_directories(${APP_TARGET} PRIVATE src)
+
+# The GPU canvas needs Qt 6.7+ (QRhiWidget) and Qt Shader Tools. Without them the canvas is painted by Qt,
+# which is enough for building and testing on older systems.
+find_package(Qt6 QUIET COMPONENTS ShaderTools)
+if(Qt6_VERSION VERSION_GREATER_EQUAL 6.7 AND TARGET Qt6::ShaderTools)
+    target_sources(${APP_TARGET} PRIVATE src/render/GpuCanvasSurface.cpp)
+    target_compile_definitions(${APP_TARGET} PRIVATE PE_HAS_RHI)
+    target_link_libraries(${APP_TARGET} PRIVATE Qt6::GuiPrivate)
+    qt_add_shaders(${APP_TARGET} "canvas_shaders"
+        PREFIX "/shaders"
+        BASE shaders
+        FILES shaders/canvas.vert shaders/canvas.frag
+    )
+    message(STATUS "GPU canvas: Qt RHI")
+else()
+    message(STATUS "GPU canvas: off (needs Qt 6.7+ with Shader Tools); the canvas is painted by Qt")
+endif()
 target_link_libraries(${APP_TARGET} PRIVATE pe_core Qt6::Widgets Qt6::Svg)
 
 if(WIN32)

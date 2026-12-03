@@ -27,7 +27,7 @@ public:
     void fit(bool enlarging);
     void zoomToActualPixels();
     void zoomByStep(int step);
-    QString rendererDescription() const { return QStringLiteral("Qt (software)"); }
+    QString rendererDescription() const;
 
 signals:
     void viewportChanged();
@@ -45,12 +45,16 @@ protected:
 
 private:
     void documentChanged();
+    // Repaints, on the GPU surface when there is one.
+    void refreshView();
+    void dropGpuSurface();
     QSizeF documentSize() const;
     void updateCursor();
     void paintCheckerboard(QPainter& painter, const QRectF& rect) const;
     void paintShadow(QPainter& painter, const QRectF& rect) const;
 
     QPointer<EditorSession> session_;
+    QPointer<QWidget> gpu_; // GpuCanvasSurface when the GPU canvas is in use.
     Viewport viewport_;
     QImage flattened_;
     QSize lastDocumentSize_;

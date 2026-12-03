@@ -4,6 +4,11 @@
 #include "document/Flatten.h"
 #include "theme/Theme.h"
 
+#ifdef PE_HAS_RHI
+#include "render/GpuCanvasSurface.h"
+#endif
+
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -17,7 +22,43 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
-    connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+    connect(&Theme::instance(), &Theme::changed, this, &CanvasView::refreshView);
+#ifdef PE_HAS_RHI
+    // The GPU canvas on a real screen. The offscreen platform (screenshots in CI) and PE_SOFTWARE_CANVAS=1
+    // keep the Qt-painted canvas, which draws the same picture.
+    if (QGuiApplication::platformName() != QLatin1String("offscreen") && qEnvironmentVariableIntValue("PE_SOFTWARE_CANVAS") == 0) {
+        auto* surface = new GpuCanvasSurface(this);
+        connect(surface, &QRhiWidget::renderFailed, this, &CanvasView::dropGpuSurface);
+        gpu_ = surface;
+    }
+#endif
+}
+
+QString CanvasView::rendererDescription() const {
+#ifdef PE_HAS_RHI
+    if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) return surface->description();
+#endif
+    return QStringLiteral("Qt (software)");
+}
+
+void CanvasView::dropGpuSurface() {
+    qWarning() << "The GPU canvas couldn't start; drawing the canvas with Qt instead";
+    if (gpu_) gpu_->deleteLater();
+    gpu_ = nullptr;
+    update();
+}
+
+void CanvasView::refreshView() {
+#ifdef PE_HAS_RHI
+    if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) {
+        GpuCanvasSurface::Frame frame;
+        frame.documentRect = flattened_.isNull() ? QRectF() : viewport_.documentRect(documentSize());
+        frame.squarePixels = viewport_.zoom() >= 1;
+        surface->setFrame(frame);
+        return;
+    }
+#endif
+    update();
 }
 
 void CanvasView::setSession(EditorSession* session) {
@@ -37,11 +78,14 @@ void CanvasView::documentChanged() {
         flattened_ = {};
         lastDocumentID_ = {};
         lastDocumentSize_ = {};
-        update();
+        refreshView();
         emit viewportChanged();
         return;
     }
     flattened_ = flattenDocument(*document);
+#ifdef PE_HAS_RHI
+    if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) surface->setDocumentImage(flattened_);
+#endif
     // A new document, or one whose canvas changed size, fits the window again (stopping at 100%).
     if (document->id != lastDocumentID_ || document->size() != lastDocumentSize_) {
         lastDocumentID_ = document->id;
@@ -49,20 +93,20 @@ void CanvasView::documentChanged() {
         viewport_.fit(documentSize(), false, Theme::size(QStringLiteral("size.canvas.fitMargin")));
         emit viewportChanged();
     }
-    update();
+    refreshView();
 }
 
 void CanvasView::fit(bool enlarging) {
     if (documentSize().isEmpty()) return;
     viewport_.fit(documentSize(), enlarging, Theme::size(QStringLiteral("size.canvas.fitMargin")));
-    update();
+    refreshView();
     emit viewportChanged();
 }
 
 void CanvasView::zoomToActualPixels() {
     if (documentSize().isEmpty()) return;
     viewport_.setZoom(1, viewport_.center(), documentSize());
-    update();
+    refreshView();
     emit viewportChanged();
 }
 
@@ -71,15 +115,17 @@ void CanvasView::zoomByStep(int step) {
     const double target = viewport_.keyboardZoomTarget(step);
     if (target == viewport_.zoom()) return;
     viewport_.setZoom(target, viewport_.center(), documentSize());
-    update();
+    refreshView();
     emit viewportChanged();
 }
 
 void CanvasView::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
+    if (gpu_) gpu_->setGeometry(rect());
     const QSizeF doc = documentSize();
     viewport_.resize(QSizeF(size()), devicePixelRatioF(), doc.isEmpty() ? nullptr : &doc,
                      Theme::size(QStringLiteral("size.canvas.fitMargin")));
+    refreshView();
     emit viewportChanged();
 }
 
@@ -123,6 +169,7 @@ void CanvasView::paintCheckerboard(QPainter& painter, const QRectF& rect) const 
 }
 
 void CanvasView::paintEvent(QPaintEvent*) {
+    if (gpu_) return; // The GPU surface covers this widget.
     QPainter painter(this);
     painter.fillRect(rect(), Theme::color(QStringLiteral("color.surface.canvasSurround")));
     if (flattened_.isNull()) return;
@@ -145,7 +192,7 @@ void CanvasView::wheelEvent(QWheelEvent* event) {
         if (event->modifiers() & Qt::ShiftModifier) delta = QPointF(delta.y(), delta.x());
         viewport_.translate(delta);
     }
-    update();
+    refreshView();
     emit viewportChanged();
     event->accept();
 }
@@ -164,7 +211,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && tool_ == Tool::Zoom) {
         const int step = (event->modifiers() & Qt::AltModifier) ? -1 : 1;
         viewport_.setZoom(viewport_.keyboardZoomTarget(step), event->position(), documentSize());
-        update();
+        refreshView();
         emit viewportChanged();
     }
 }
@@ -173,7 +220,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
     if (!panning_) return;
     viewport_.translate(event->position() - lastPointer_);
     lastPointer_ = event->position();
-    update();
+    refreshView();
     emit viewportChanged();
 }
 
