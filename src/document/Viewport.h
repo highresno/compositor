@@ -34,6 +34,10 @@ public:
     void setZoom(double value, QPointF anchor, QSizeF documentSize);
     double keyboardZoomTarget(int step) const;
     void translate(QPointF delta);
+    // The part of the document the view shows, in document pixels; past its edges when the view shows more.
+    QRectF visibleDocumentRect(QSizeF documentSize) const;
+    // Scrolls so `point` (document pixels) is in the middle, at the same zoom; the view stops following Fit.
+    void centerOn(QPointF point, QSizeF documentSize);
 
     bool operator==(const Viewport&) const = default;
 

@@ -85,6 +85,18 @@ void Viewport::translate(QPointF delta) {
     followsFit_ = false;
 }
 
+QRectF Viewport::visibleDocumentRect(QSizeF documentSize) const {
+    const QPointF topLeft = documentPoint(QPointF(0, 0), documentSize);
+    const QPointF bottomRight = documentPoint(QPointF(viewSize_.width(), viewSize_.height()), documentSize);
+    return QRectF(topLeft, bottomRight).normalized();
+}
+
+void Viewport::centerOn(QPointF point, QSizeF documentSize) {
+    const double scale = pointsPerPixel();
+    const QPointF target(documentSize.width() * scale / 2 - point.x() * scale, documentSize.height() * scale / 2 - point.y() * scale);
+    translate(target - pan_);
+}
+
 double Viewport::clamp(double value) const {
     return std::clamp(value, minZoom, maxZoom);
 }

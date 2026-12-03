@@ -5,6 +5,7 @@
 #include "document/Flatten.h"
 #include "icons/SvgIconProvider.h"
 #include "render/CanvasView.h"
+#include "render/Navigator.h"
 #include "theme/Theme.h"
 #include "ui/LayerList.h"
 #include "ui/ColorPalette.h"
@@ -23,6 +24,7 @@
 #include <QToolButton>
 #include <QComboBox>
 #include <QSettings>
+#include <QMenuBar>
 #include <QtTest>
 
 using namespace pe;
@@ -657,6 +659,49 @@ private slots:
         QCOMPARE(session().layoutGrid().spacing(), 32);
         QCOMPARE(session().gridAppearance().style, GridAppearance::Style::DashedLines);
         QCOMPARE(QSettings().value("view/gridSpacing").toInt(), 32);
+    }
+
+    void fullscreenAndNavigator() {
+        addPixels(session(), "Red", QRectF(0, 0, 200, 150), Qt::red);
+        CanvasView* canvas = window_->canvas();
+        // F: the canvas alone, on black; commands keep their keys; Escape comes back.
+        QTest::keyClick(canvas, Qt::Key_F);
+        QVERIFY(canvas->isCanvasOnly());
+        QVERIFY(!window_->menuBar()->isVisible());
+        QVERIFY(!window_->toolHeader()->isVisible());
+        QVERIFY(!window_->findChild<QWidget*>(QStringLiteral("LayersPanel"))->isVisible());
+        QCOMPARE(canvas->surroundColor(), QColor(Qt::black));
+        QTest::qWait(20);
+        shoot(window_.get(), "fullscreen");
+        const int layers = session().document()->layers.size();
+        QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(session().document()->layers.size(), layers); // Undo took the paint step, not the layer.
+        QTest::keyClick(canvas, Qt::Key_Escape);
+        QVERIFY(!canvas->isCanvasOnly());
+        QVERIFY(window_->menuBar()->isVisible() && window_->toolHeader()->isVisible());
+        // The Navigator shows from 300%, in the top right, and moves the view where it's clicked.
+        QAction* toggle = nullptr;
+        for (QAction* a : window_->findChildren<QAction*>())
+            if (a->text().remove(QLatin1Char('&')).startsWith(QLatin1String("Navigator"))) toggle = a;
+        QVERIFY(toggle);
+        toggle->setChecked(true);
+        auto* navigator = canvas->navigator();
+        canvas->fit(true);
+        QVERIFY(!navigator->isVisible());
+        canvas->zoomToActualPixels();
+        while (canvas->viewport().zoom() < 3) canvas->zoomByStep(1);
+        QVERIFY2(canvas->viewport().zoom() >= 3, qPrintable(QString::number(canvas->viewport().zoom())));
+        QVERIFY(navigator->isVisible());
+        QCOMPARE(navigator->size(), QSize(120, 90)); // 400 × 300 fitted inside 126 × 90.
+        QVERIFY(!navigator->picture().isNull());
+        QTest::mouseClick(navigator, Qt::LeftButton, {}, QPoint(30, 22));
+        const QRectF shown = canvas->viewport().visibleDocumentRect(QSizeF(400, 300));
+        QVERIFY2(std::abs(shown.center().x() - 100) <= 2 && std::abs(shown.center().y() - 73.3) <= 2,
+                 qPrintable(QStringLiteral("%1, %2").arg(shown.center().x()).arg(shown.center().y())));
+        QTest::qWait(20);
+        shoot(window_.get(), "navigator");
+        toggle->setChecked(false);
+        QVERIFY(!navigator->isVisible());
     }
 
 private:

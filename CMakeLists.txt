@@ -61,6 +61,7 @@ set(UI_SOURCES
     src/ui/NewCanvasPanel.cpp
     src/render/CanvasView.cpp
     src/render/CanvasRulers.cpp
+    src/render/Navigator.cpp
 )
 
 add_library(pe_ui STATIC ${UI_SOURCES})

@@ -4,6 +4,7 @@
 #include "document/EditorSession.h"
 #include "render/CanvasRulers.h"
 #include "render/CanvasView.h"
+#include "render/Navigator.h"
 #include "theme/Theme.h"
 #include "ui/ColorPalette.h"
 #include "ui/CommandPalette.h"
@@ -36,6 +37,7 @@
 #include <QSettings>
 #include <QSplitter>
 #include <QStandardPaths>
+#include <QKeyEvent>
 #include <QToolBar>
 #include <QVBoxLayout>
 
@@ -77,13 +79,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new Edit
 
     header_ = new ToolHeaderBar(root);
     column->addWidget(header_);
-    column->addWidget(divider(Qt::Horizontal));
+    QWidget* headerDivider = divider(Qt::Horizontal);
+    column->addWidget(headerDivider);
 
     auto* row = new QHBoxLayout;
     row->setSpacing(0);
     rail_ = new ToolRail(root);
     row->addWidget(rail_);
-    row->addWidget(divider(Qt::Vertical));
+    QWidget* railDivider = divider(Qt::Vertical);
+    row->addWidget(railDivider);
 
     splitter_ = new QSplitter(Qt::Horizontal, root);
     splitter_->setHandleWidth(Theme::size(QStringLiteral("size.divider")));
@@ -119,6 +123,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new Edit
 
     column->addWidget(divider(Qt::Horizontal));
     status_ = new StatusBar(root);
+    chrome_ = {header_, headerDivider, rail_, railDivider, status_, layers_};
     column->addWidget(status_);
     setCentralWidget(root);
 
@@ -229,12 +234,40 @@ void MainWindow::saveViewOptions() {
     settings.setValue(QStringLiteral("view/gridSubdivisions"), session_->layoutGrid().subdivisions());
 }
 
+void MainWindow::toggleCanvasOnly() {
+    if (!canvasOnly_ && !session_->document()) return;
+    canvasOnly_ = !canvasOnly_;
+    for (QWidget* widget : chrome_) widget->setVisible(!canvasOnly_);
+    toolbar_->setVisible(!canvasOnly_);
+    menuBar()->setVisible(!canvasOnly_);
+    canvas_->setCanvasOnly(canvasOnly_);
+    refreshViewOptions();
+    if (canvasOnly_) {
+        wasMaximized_ = isMaximized();
+        showFullScreen();
+    } else if (wasMaximized_) {
+        showMaximized();
+    } else {
+        showNormal();
+    }
+    canvas_->setFocus();
+}
+
+void MainWindow::keyPressEvent(QKeyEvent* event) {
+    // Escape that nothing on the canvas used leaves fullscreen.
+    if (event->key() == Qt::Key_Escape && canvasOnly_) {
+        toggleCanvasOnly();
+        return;
+    }
+    QMainWindow::keyPressEvent(event);
+}
+
 void MainWindow::refreshViewOptions() {
     for (const auto& [action, option] : viewToggles_) {
         const QSignalBlocker blocker(action);
         action->setChecked(session_->viewOption(EditorSession::ViewOption(option)));
     }
-    const bool rulers = session_->document() && session_->viewOption(EditorSession::ViewOption::Rulers);
+    const bool rulers = session_->document() && !canvasOnly_ && session_->viewOption(EditorSession::ViewOption::Rulers);
     for (QWidget* ruler : rulers_) ruler->setVisible(rulers);
 }
 
@@ -379,6 +412,7 @@ void MainWindow::closeProject() {
 
 void MainWindow::buildToolbar() {
     auto* bar = new QToolBar(this);
+    toolbar_ = bar;
     bar->setObjectName(QStringLiteral("MainToolbar"));
     bar->setMovable(false);
     bar->setFloatable(false);
@@ -582,12 +616,27 @@ void MainWindow::buildMenus() {
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
     add(view, tr("&Search Commands…"), {QKeySequence(Qt::CTRL | Qt::Key_F)}, &MainWindow::searchCommands, false);
+    // A plain F; a text field with focus takes the F first.
+    QAction* fullscreen = add(view, tr("Toggle &Fullscreen"), {QKeySequence(Qt::Key_F)}, &MainWindow::toggleCanvasOnly, true);
+    fullscreen->setCheckable(true);
+    connect(fullscreen, &QAction::toggled, this, [fullscreen, this] {
+        const QSignalBlocker blocker(fullscreen);
+        fullscreen->setChecked(canvasOnly_);
+    });
     view->addSeparator();
     add(view, tr("&Fit on Screen"), {QKeySequence(Qt::CTRL | Qt::Key_0)}, [this] { canvas_->fit(true); }, true);
     add(view, tr("&Actual Pixels"), {QKeySequence(Qt::CTRL | Qt::Key_1)}, [this] { canvas_->zoomToActualPixels(); }, true);
     add(view, tr("Zoom &In"), {QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)},
         [this] { canvas_->zoomByStep(1); }, true);
     add(view, tr("Zoom &Out"), {QKeySequence(Qt::CTRL | Qt::Key_Minus)}, [this] { canvas_->zoomByStep(-1); }, true);
+    QAction* navigator = view->addAction(tr("&Navigator (300% and above)"));
+    navigator->setCheckable(true);
+    navigator->setChecked(QSettings().value(QStringLiteral("navigator/visible"), false).toBool());
+    canvas_->navigator()->setEnabledByMenu(navigator->isChecked());
+    connect(navigator, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue(QStringLiteral("navigator/visible"), on);
+        canvas_->navigator()->setEnabledByMenu(on);
+    });
     view->addSeparator();
     {
         using Option = EditorSession::ViewOption;
@@ -642,6 +691,10 @@ void MainWindow::buildMenus() {
     QAction* renderer = help->addAction(QString());
     renderer->setEnabled(false);
     connect(help, &QMenu::aboutToShow, this, [this, renderer] { renderer->setText(tr("Renderer: %1").arg(canvas_->rendererDescription())); });
+
+    // The menu bar hides in fullscreen; its commands keep their keys.
+    for (QAction* action : menuBar()->findChildren<QAction*>())
+        if (!action->shortcuts().isEmpty()) addAction(action);
 
     // Tool keys, without modifiers, as in Photoshop and the original.
     for (const ToolInfo& info : railTools()) {

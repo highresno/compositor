@@ -12,6 +12,8 @@ class QAction;
 class QPushButton;
 class QSplitter;
 
+class QToolBar;
+
 namespace pe {
 
 class CanvasView;
@@ -46,6 +48,9 @@ protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
 
+protected:
+    void keyPressEvent(QKeyEvent* event) override;
+
 private:
     void buildMenus();
     void buildToolbar();
@@ -77,6 +82,13 @@ private:
     void loadViewOptions();
     void saveViewOptions();
     void refreshViewOptions();
+    // Toggle Fullscreen (F): the canvas alone on black over the whole screen; again, or Escape with nothing to cancel,
+    // the window as it was.
+    void toggleCanvasOnly();
+    bool canvasOnly_ = false;
+    bool wasMaximized_ = false;
+    QList<QWidget*> chrome_; // Everything but the canvas.
+    QToolBar* toolbar_ = nullptr;
     QList<QAction*> documentActions_;
     enum class SelectionAmount { Expand, Contract, Feather };
     void askSelectionAmount(SelectionAmount operation);

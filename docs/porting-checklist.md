@@ -82,12 +82,12 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 
 - [ ] Multiple projects in tabs
 - [x] Search Commands (Ctrl+F): find every menu command and tool by name, as in Raycast or Obsidian, and run it with Return
-- [ ] Toggle Fullscreen (F): the canvas alone on black over the whole screen, with every panel put away; F or Esc brings them back
+- [x] Toggle Fullscreen (F): the canvas alone on black over the whole screen, with every panel put away; F or Esc brings them back
 - [x] Rulers (Ctrl+R), guides dragged from them, a layout grid with adjustable spacing and subdivisions, and Snap To for guides, grid, layers and document bounds (Grid Settings… with color, style and opacity, previewed live; Lock Guides, Clear Guides)
 - [x] Crop with snapping (Ctrl turns it off), ratios including 3:4, 9:16 and custom, and Alt for symmetric cropping; with a selection, the crop starts at it
 - [x] Canvas Size, Image Size and Trim
 - [ ] The tool bar moves into two columns when the window is too short for one
-- [ ] A Navigator minimap in the canvas's corner from 300% zoom: the whole document in small with a box around the view; click or drag to move there (View › Navigator)
+- [x] A Navigator minimap in the canvas's corner from 300% zoom: the whole document in small with a box around the view; click or drag to move there (View › Navigator)
 - [ ] Sharp high-quality downsampling when zoomed out, and a pixel grid when zoomed in
 - [ ] Import JPEG, PNG, HEIC, TIFF, WebP, SVG, PDF (every page its own layer, at 300 DPI or fitted to the canvas), animated GIF (one layer whose frames show in a strip under the canvas, to play, paint on, duplicate, delete and retime), camera RAW (with a develop step first) and Photoshop PSD and PSB (8-bit RGB; not CMYK). Each Photoshop artboard opens in a tab of its own; folders, masks, blend modes, fill rectangles/ellipses, and simple horizontal text stay editable; other vectors and vertical text become pixels. A conversion report is shown before anything is applied.
 - [ ] Large documents: the memory budget scales with your Mac, and a Photoshop file too big to open has its layers cropped to the canvas instead

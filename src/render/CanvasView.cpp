@@ -1,4 +1,5 @@
 #include "render/CanvasView.h"
+#include "render/Navigator.h"
 
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
@@ -269,6 +270,7 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
 #endif
     overlay_ = new CanvasOverlay(this);
     overlay_->raise();
+    navigator_ = new NavigatorMinimap(this);
     antsTimer_.setInterval(int(Theme::size(QStringLiteral("size.selection.antsInterval"))));
     connect(&antsTimer_, &QTimer::timeout, this, [this] {
         antsPhase_ = (antsPhase_ + 1) % 8;
@@ -317,6 +319,7 @@ void CanvasView::refreshView() {
         GpuCanvasSurface::Frame frame;
         frame.documentRect = flattened_.isNull() ? QRectF() : viewport_.documentRect(documentSize());
         frame.squarePixels = viewport_.zoom() >= 1;
+        frame.surround = surroundColor();
         surface->setFrame(frame);
         return;
     }
@@ -327,6 +330,7 @@ void CanvasView::refreshView() {
 void CanvasView::setSession(EditorSession* session) {
     if (session_) disconnect(session_, nullptr, this, nullptr);
     session_ = session;
+    navigator_->setSession(session);
     if (session_) {
         connect(session_, &EditorSession::documentChanged, this, &CanvasView::documentChanged);
         connect(session_, &EditorSession::canvasPreviewChanged, this, &CanvasView::documentChanged);
@@ -389,6 +393,24 @@ void CanvasView::fit(bool enlarging) {
     viewport_.fit(documentSize(), enlarging, Theme::size(QStringLiteral("size.canvas.fitMargin")));
     refreshView();
     emit viewportChanged();
+}
+
+void CanvasView::centerOn(QPointF point) {
+    if (documentSize().isEmpty()) return;
+    viewport_.centerOn(point, documentSize());
+    refreshView();
+    emit viewportChanged();
+}
+
+QColor CanvasView::surroundColor() const {
+    return Theme::color(canvasOnly_ ? QStringLiteral("color.canvasOnly.surround") : QStringLiteral("color.surface.canvasSurround"));
+}
+
+void CanvasView::setCanvasOnly(bool on) {
+    if (canvasOnly_ == on) return;
+    canvasOnly_ = on;
+    navigator_->refresh();
+    refreshView();
 }
 
 void CanvasView::zoomToActualPixels() {
@@ -461,7 +483,7 @@ void CanvasView::paintCheckerboard(QPainter& painter, const QRectF& rect) const 
 void CanvasView::paintEvent(QPaintEvent*) {
     if (gpu_) return; // The GPU surface covers this widget.
     QPainter painter(this);
-    painter.fillRect(rect(), Theme::color(QStringLiteral("color.surface.canvasSurround")));
+    painter.fillRect(rect(), surroundColor());
     if (flattened_.isNull()) return;
     const QRectF rect = viewport_.documentRect(documentSize());
     paintShadow(painter, rect);
@@ -1324,6 +1346,8 @@ void CanvasView::dragCrop(QPointF point, Qt::KeyboardModifiers modifiers) {
 bool CanvasView::handleCropKey(int key) {
     if (tool_ != Tool::Crop || !session_) return false;
     if (key == Qt::Key_Escape) {
+        // With no frame left, Escape goes on (out of fullscreen).
+        if (!session_->cropRect() && !cropDrag_) return false;
         cropDrag_.reset();
         session_->cancelCrop();
         return true;

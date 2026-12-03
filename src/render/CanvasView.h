@@ -32,6 +32,12 @@ public:
     const Viewport& viewport() const { return viewport_; }
 
     void fit(bool enlarging);
+    void centerOn(QPointF documentPoint); // Scrolls there at the same zoom.
+    // Toggle Fullscreen (F): the canvas alone on black.
+    void setCanvasOnly(bool on);
+    bool isCanvasOnly() const { return canvasOnly_; }
+    QColor surroundColor() const;
+    class NavigatorMinimap* navigator() const { return navigator_; }
     void zoomToActualPixels();
     void zoomByStep(int step);
     QString rendererDescription() const;
@@ -124,6 +130,8 @@ private:
     bool handleCropKey(int key);
     std::optional<CropMath::Drag> cropDrag_;
     bool guideDragging_ = false;
+    bool canvasOnly_ = false;
+    class NavigatorMinimap* navigator_ = nullptr;
     std::optional<CropMath::Snap> cropSnap_;
     static QCursor rotationCursor(double angle);
 

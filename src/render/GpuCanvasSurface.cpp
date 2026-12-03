@@ -174,7 +174,7 @@ void GpuCanvasSurface::render(QRhiCommandBuffer* cb) {
     u.docRect[1] = float(rect.y() * dpr);
     u.docRect[2] = float(rect.width() * dpr);
     u.docRect[3] = float(rect.height() * dpr);
-    putColor(u.surround, Theme::color(QStringLiteral("color.surface.canvasSurround")));
+    putColor(u.surround, frame_.surround);
     putColor(u.checkerBase, Theme::color(QStringLiteral("color.checker.base")));
     putColor(u.checkerAlternate, Theme::color(QStringLiteral("color.checker.alternate")));
     const QColor shadow = Theme::color(QStringLiteral("color.canvas.shadow"));
@@ -191,7 +191,7 @@ void GpuCanvasSurface::render(QRhiCommandBuffer* cb) {
     u.frame[2] = r->isYUpInFramebuffer() ? 1.0f : 0.0f;
     updates->updateDynamicBuffer(uniforms_.get(), 0, sizeof(Uniforms), &u);
 
-    const QColor clear = Theme::color(QStringLiteral("color.surface.canvasSurround"));
+    const QColor clear = frame_.surround;
     cb->beginPass(renderTarget(), clear, {1.0f, 0}, updates);
     cb->setGraphicsPipeline(pipeline_.get());
     cb->setViewport(QRhiViewport(0, 0, float(size.width()), float(size.height())));

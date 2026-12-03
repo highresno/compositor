@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QColor>
+
 #include <QImage>
 #include <QRect>
 #include <QRectF>
@@ -23,6 +25,7 @@ public:
     struct Frame {
         QRectF documentRect; // In the widget's logical pixels.
         bool squarePixels = false;
+        QColor surround;
     };
 
     explicit GpuCanvasSurface(QWidget* parent = nullptr);
