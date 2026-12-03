@@ -205,6 +205,14 @@ FilterSettings FilterSettings::normalized() const {
     s.radius = clampTo(radius, 0.1, 250, 5);
     s.angle = clampTo(angle, -90, 90, 0);
     s.distance = clampTo(distance, 1, 2000, 10);
+    s.progressiveFrom = clampTo(progressiveFrom, 0, 250, 0);
+    s.progressiveTo = clampTo(progressiveTo, 0, 250, 20);
+    s.rgbSplitDistance = clampTo(rgbSplitDistance, 0, 200, 10);
+    s.rgbSplitBlur = clampTo(rgbSplitBlur, 0, 400, 0);
+    s.rgbSplitAngle = clampTo(rgbSplitAngle, -180, 180, 0);
+    s.rgbSplitReach = clampTo(rgbSplitReach, 1, 100000, 1000);
+    for (std::optional<QPointF>* point : {&s.progressiveStart, &s.progressiveEnd, &s.rgbSplitCenter})
+        if (*point && !(std::isfinite((*point)->x()) && std::isfinite((*point)->y()))) point->reset();
     s.amount = clampTo(amount, 0.1, 400, 10);
     s.vignetteAmount = clampTo(vignetteAmount, 0, 100, 35);
     s.vignetteColor = vignetteColor.isValid() ? vignetteColor.toRgb() : QColor(0, 0, 0);
@@ -430,6 +438,180 @@ Buffer motion(const Buffer& source, const FilterSettings& s, const FilterJob& jo
                     sampler.add(x + 0.5 + dx * t, y + 0.5 + dy * t, weight, total);
                 }
                 std::copy(total, total + 4, result.at(x, y));
+            }
+    });
+    return result;
+}
+
+// Progressive Blur (Filters.swift progressivelyBlurred, Core Image's masked variable blur): each pixel blurred by its
+// share of the strongest blur, From's at the line's start, To's at its end and past it. Made from a few Gaussian
+// blurs of the whole image, each pixel between the two nearest, one blur in memory at a time.
+Buffer progressive(const Buffer& source, const FilterSettings& s, const FilterJob& job) {
+    const double width = source.width, height = source.height;
+    QPointF start = s.progressiveStart ? job.toPixels.map(*s.progressiveStart) : QPointF(width / 2, 0);
+    QPointF end = s.progressiveEnd ? job.toPixels.map(*s.progressiveEnd) : QPointF(width / 2, height);
+    if (std::hypot(end.x() - start.x(), end.y() - start.y()) < 1) end = start + QPointF(0, 1);
+    double from = s.progressiveFrom, to = s.progressiveTo;
+    if (s.progressiveInverted) std::swap(from, to);
+    const double strongest = std::max(from, to);
+    if (!(strongest > 0)) return source;
+    const QPointF line = end - start;
+    const double length2 = line.x() * line.x() + line.y() * line.y(), length = std::sqrt(length2);
+    // Each pixel's blur, as a share of the strongest.
+    std::vector<float> share(source.pixels.size() / 4);
+    for (int y = 0; y < source.height; ++y)
+        for (int x = 0; x < source.width; ++x) {
+            const QPointF p = QPointF(x + 0.5, y + 0.5) - start;
+            const double t = s.progressiveRadial ? unit(std::hypot(p.x(), p.y()) / length)
+                                                 : unit((p.x() * line.x() + p.y() * line.y()) / length2);
+            share[size_t(y) * size_t(source.width) + size_t(x)] = float((from + (to - from) * t) / strongest);
+        }
+    // The levels: none, then halving down from the strongest.
+    const double sigma = strongest * job.scale;
+    std::vector<double> levels = {0};
+    for (double level = sigma / 32; level < sigma; level *= 2)
+        if (level > 0.3) levels.push_back(level);
+    levels.push_back(sigma);
+    Buffer result;
+    result.width = source.width;
+    result.height = source.height;
+    result.pixels.assign(source.pixels.size(), 0.0f);
+    for (size_t k = 0; k < levels.size(); ++k) {
+        const Buffer blurred = k == 0 ? source : gaussianBlur(source, levels[k], job.canvasSides);
+        const double below = k > 0 ? levels[k - 1] : levels[k], here = levels[k];
+        const double above = k + 1 < levels.size() ? levels[k + 1] : levels[k];
+        for (size_t i = 0; i < share.size(); ++i) {
+            const double want = share[i] * sigma;
+            double weight = 0;
+            if (want == here || (k + 1 == levels.size() && want >= here) || (k == 0 && want <= here)) weight = 1;
+            else if (want < here && want > below) weight = (want - below) / (here - below);
+            else if (want > here && want < above) weight = (above - want) / (above - here);
+            if (weight <= 0) continue;
+            for (int c = 0; c < 4; ++c) result.pixels[i * 4 + size_t(c)] += float(weight) * blurred.pixels[i * 4 + size_t(c)];
+        }
+    }
+    return result;
+}
+
+// RGB Split (MetalDispersion.swift, on the CPU): the spectrum spread along the split, red ahead and blue behind, each
+// sample smeared into a streak when Blur is on; jittered per pixel so a wide spread fans smoothly rather than in copies.
+struct Dispersion {
+    QPointF center;
+    QPointF direction;
+    double distance = 0, blur = 0, reach = 1;
+    bool radial = false;
+    int spectral = 1, smear = 1;
+
+    QPointF axis(QPointF at) const { return radial ? (at - center) / std::max(reach, 1.0) : direction; }
+    static float jitter(int x, int y) {
+        const float value = std::sin(float(x) * 12.9898f + float(y) * 78.233f) * 43758.5453f;
+        return value - std::floor(value);
+    }
+    static void weight(float t, float* w) {
+        const auto step = [](float edge0, float edge1, float x) {
+            const float v = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+            return v * v * (3 - 2 * v);
+        };
+        w[0] = step(-0.3f, 1.0f, t);
+        w[1] = 1.0f - step(0.0f, 1.0f, std::abs(t)) + 0.05f;
+        w[2] = step(-0.3f, 1.0f, -t);
+    }
+};
+
+// The image at `q` (in `origin`'s space), clear past a side that isn't clamped, its edge carried on past one that is.
+void tap(const Buffer& image, QPointF q, QPointF origin, int sides, float* out) {
+    const double tx = q.x() - origin.x(), ty = q.y() - origin.y();
+    if ((tx < 0 && !(sides & FilterJob::Left)) || (tx > image.width && !(sides & FilterJob::Right)) || (ty < 0 && !(sides & FilterJob::Top))
+        || (ty > image.height && !(sides & FilterJob::Bottom))) {
+        std::fill(out, out + 4, 0.0f);
+        return;
+    }
+    const double fx = std::clamp(tx - 0.5, 0.0, image.width - 1.0), fy = std::clamp(ty - 0.5, 0.0, image.height - 1.0);
+    const int x0 = int(fx), y0 = int(fy), x1 = std::min(image.width - 1, x0 + 1), y1 = std::min(image.height - 1, y0 + 1);
+    const float ax = float(fx - x0), ay = float(fy - y0);
+    const float* a = image.at(x0, y0);
+    const float* b = image.at(x1, y0);
+    const float* c = image.at(x0, y1);
+    const float* d = image.at(x1, y1);
+    for (int i = 0; i < 4; ++i) out[i] = (a[i] * (1 - ax) + b[i] * ax) * (1 - ay) + (c[i] * (1 - ax) + d[i] * ax) * ay;
+}
+
+Buffer rgbSplit(const Buffer& source, const FilterSettings& s, const FilterJob& job) {
+    Dispersion p;
+    p.distance = s.rgbSplitDistance * job.scale;
+    p.blur = s.rgbSplitBlur * job.scale;
+    if (!(p.distance > 0) && !(p.blur > 0)) return source;
+    p.center = s.rgbSplitCenter ? job.toPixels.map(*s.rgbSplitCenter) : QPointF(source.width / 2.0, source.height / 2.0);
+    p.reach = s.rgbSplitReach * std::hypot(job.toPixels.m11(), job.toPixels.m12());
+    const double radians = s.rgbSplitAngle * std::numbers::pi / 180;
+    p.direction = QPointF(std::cos(radians), -std::sin(radians));
+    p.radial = s.rgbSplitRadial;
+    const double spread = p.radial ? p.distance * 2 : p.distance, smear = p.radial ? p.blur * 2 : p.blur;
+    p.spectral = p.distance > 0 ? std::clamp(int(spread), 3, 32) : 1;
+    p.smear = p.blur > 0 ? std::clamp(int(smear / 2), 2, 24) : 1;
+    // With blur, two passes: the streaks into a copy padded by the spectrum's reach, then the spectrum from it.
+    Buffer streaks;
+    QPointF streakOrigin;
+    if (p.smear > 1) {
+        double farthest = 0;
+        for (const QPointF corner : {QPointF(0, 0), QPointF(source.width, 0), QPointF(0, source.height), QPointF(source.width, source.height)})
+            farthest = std::max(farthest, std::hypot(corner.x() - p.center.x(), corner.y() - p.center.y()));
+        const int pad = int(std::ceil(p.radial ? p.distance * farthest / std::max(p.reach, 1.0) : p.distance)) + 2;
+        streakOrigin = QPointF(-pad, -pad);
+        streaks.width = source.width + pad * 2;
+        streaks.height = source.height + pad * 2;
+        streaks.pixels.assign(size_t(streaks.width) * size_t(streaks.height) * 4, 0.0f);
+        inBands(streaks.height, qsizetype(streaks.width) * streaks.height * p.smear / 8, [&](int first, int last) {
+            for (int y = first; y < last; ++y)
+                for (int x = 0; x < streaks.width; ++x) {
+                    const QPointF at = streakOrigin + QPointF(x + 0.5, y + 0.5);
+                    const QPointF streak = p.axis(at) * p.blur;
+                    const float jitter = Dispersion::jitter(x, y);
+                    float sum[4] = {0, 0, 0, 0}, sample[4];
+                    for (int j = 0; j < p.smear; ++j) {
+                        const float u = (float(j) + jitter) / float(p.smear) - 0.5f;
+                        tap(source, at - streak * u, {}, job.canvasSides, sample);
+                        for (int c = 0; c < 4; ++c) sum[c] += sample[c];
+                    }
+                    float* out = streaks.at(x, y);
+                    for (int c = 0; c < 4; ++c) out[c] = sum[c] / float(p.smear);
+                }
+        });
+    }
+    const Buffer& input = p.smear > 1 ? streaks : source;
+    const int sides = p.smear > 1 ? int(FilterJob::AllSides) : job.canvasSides;
+    const int smearHere = p.smear > 1 ? 1 : p.smear;
+    Buffer result = source;
+    inBands(result.height, qsizetype(result.width) * result.height * p.spectral * smearHere / 8, [&](int first, int last) {
+        for (int y = first; y < last; ++y)
+            for (int x = 0; x < result.width; ++x) {
+                const QPointF at(x + 0.5, y + 0.5);
+                const QPointF axis = p.axis(at);
+                const QPointF spreadBy = axis * p.distance, streak = axis * p.blur;
+                const float jitter = Dispersion::jitter(x, y);
+                float color[3] = {0, 0, 0}, alpha[3] = {0, 0, 0}, total[3] = {0, 0, 0}, w[3], sample[4];
+                for (int i = 0; i < p.spectral; ++i) {
+                    // −1 is the blue end, 0 green, 1 red: red lands ahead along the split, blue behind.
+                    const float t = p.spectral == 1 ? 0.0f : (float(i) + jitter) / float(p.spectral) * 2.0f - 1.0f;
+                    Dispersion::weight(t, w);
+                    for (int j = 0; j < smearHere; ++j) {
+                        const float u = smearHere == 1 ? 0.0f : (float(j) + jitter) / float(smearHere) - 0.5f;
+                        tap(input, at - spreadBy * t - streak * u, input.width == source.width ? QPointF() : streakOrigin, sides, sample);
+                        for (int c = 0; c < 3; ++c) {
+                            color[c] += w[c] * sample[c];
+                            alpha[c] += w[c] * sample[3];
+                            total[c] += w[c];
+                        }
+                    }
+                }
+                float* out = result.at(x, y);
+                float a = 0;
+                for (int c = 0; c < 3; ++c) {
+                    color[c] /= total[c];
+                    a = std::max(a, alpha[c] / total[c]);
+                }
+                for (int c = 0; c < 3; ++c) out[c] = std::min(color[c], a);
+                out[3] = a;
             }
     });
     return result;
@@ -726,6 +908,8 @@ bool isIdentity(Kind kind, const FilterSettings& settings) {
     case Kind::TonalContrast: return s.tonalAmount == 0 || (s.tonalShadows == 0 && s.tonalMidtones == 0 && s.tonalHighlights == 0);
     case Kind::ReduceNoise: return s.reduceNoiseLuminance == 0 && s.reduceNoiseColor == 0;
     case Kind::LensCorrection: return s.distortion == 0;
+    case Kind::ProgressiveBlur: return std::max(s.progressiveFrom, s.progressiveTo) == 0;
+    case Kind::RGBSplit: return s.rgbSplitDistance == 0 && s.rgbSplitBlur == 0;
     default: return false;
     }
 }
@@ -735,6 +919,8 @@ double margin(Kind kind, const FilterSettings& settings) {
     switch (kind) {
     case Kind::GaussianBlur: return s.preserveTransparency ? 0 : s.radius * 3 + 2;
     case Kind::MotionBlur: return s.distance / 2 + 2;
+    case Kind::ProgressiveBlur: return std::max(s.progressiveFrom, s.progressiveTo) * 3 + 2;
+    case Kind::RGBSplit: return (s.rgbSplitDistance + s.rgbSplitBlur) * (s.rgbSplitRadial ? 2 : 1) + 2;
     case Kind::BloomGlow: return s.bloomRadius * 3 + 2;
     default: return 0;
     }
@@ -748,6 +934,8 @@ QImage run(Kind kind, const QImage& image, const FilterSettings& settings, const
     switch (kind) {
     case Kind::GaussianBlur: buffer = gaussian(buffer, s, job); break;
     case Kind::MotionBlur: buffer = motion(buffer, s, job); break;
+    case Kind::ProgressiveBlur: buffer = progressive(buffer, s, job); break;
+    case Kind::RGBSplit: buffer = rgbSplit(buffer, s, job); break;
     case Kind::Sharpen: buffer = sharpen(buffer, s, job); break;
     case Kind::BloomGlow: buffer = bloom(buffer, s, job); break;
     case Kind::AddNoise: addNoise(buffer, s, job); break;

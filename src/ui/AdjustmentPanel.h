@@ -20,6 +20,7 @@ class EditorSession;
 class GradientBar;
 class LevelsInputGraph;
 class LevelsOutputBar;
+class SegmentedControl;
 class SpectrumEditor;
 
 // The open adjustment's panel (LevelsSheet.swift, HueSaturationSheet.swift, FilterSheet.swift with CurvesControls.swift):
@@ -43,6 +44,7 @@ private:
     void buildScanlines();
     QComboBox* addChoice(const QString& title, const QStringList& choices, const QList<int>& separatorsBefore = {});
     QWidget* addColorPair();
+    SegmentedControl* addShape(const QString& tip, std::function<void(AdjustmentSettings&, bool)> set);
     void addFooter();
     AdjustmentSlider* addSlider(QVBoxLayout* layout, const QString& title, double minimum, double maximum, int decimals,
                                 const QString& unit, bool logarithmic, std::function<double&(AdjustmentSettings&)> field);

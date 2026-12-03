@@ -18,10 +18,26 @@ FilterJob filterJob(const EditorSession::AdjustmentEdit& edit) {
     job.canvasSides = edit.canvasSides;
     job.frame = edit.frame;
     job.fillsClear = edit.startedEmpty;
+    job.toPixels = edit.pixelToDocument.inverted();
     return job;
 }
 
 } // namespace
+
+void EditorSession::moveProgressiveBlur(std::optional<QPointF> start, std::optional<QPointF> end) {
+    if (!adjustment_ || adjustment_->settings.kind != AdjustmentKind::ProgressiveBlur) return;
+    AdjustmentSettings settings = adjustment_->settings;
+    if (start) settings.filter.progressiveStart = start;
+    if (end) settings.filter.progressiveEnd = end;
+    updateAdjustment(settings, adjustment_->preview);
+}
+
+void EditorSession::moveRGBSplitCenter(QPointF point) {
+    if (!adjustment_ || adjustment_->settings.kind != AdjustmentKind::RGBSplit || !adjustment_->settings.filter.rgbSplitRadial) return;
+    AdjustmentSettings settings = adjustment_->settings;
+    settings.filter.rgbSplitCenter = point;
+    updateAdjustment(settings, adjustment_->preview);
+}
 
 bool EditorSession::canRepeatLastFilter() const {
     return lastFilter_ && canFilter(lastFilter_->kind) && !adjustment_;
@@ -98,6 +114,15 @@ bool EditorSession::beginAdjustment(AdjustmentKind kind) {
             if (atEdge({size.width() / 2, 0})) edit.canvasSides |= FilterJob::Top;
             if (atEdge({size.width() / 2, size.height()})) edit.canvasSides |= FilterJob::Bottom;
             if (edit.startedEmpty) edit.frame = edit.pixelToDocument.inverted().mapRect(canvas);
+            // Progressive Blur starts sharp a third of the way down the layer's visible part, blurring to its foot; RGB
+            // Split's center starts in its middle, reaching to its corners.
+            QRectF shown = edit.pixelToDocument.mapRect(QRectF(QPointF(0, 0), size)).intersected(canvas);
+            if (shown.isEmpty()) shown = canvas;
+            FilterSettings& f = edit.settings.filter;
+            f.progressiveStart = QPointF(shown.center().x(), shown.top() + shown.height() * 0.35);
+            f.progressiveEnd = QPointF(shown.center().x(), shown.bottom());
+            f.rgbSplitCenter = shown.center();
+            f.rgbSplitReach = std::max(1.0, std::hypot(shown.width(), shown.height()) / 2);
         }
     }
     if (kind == AdjustmentKind::Levels)

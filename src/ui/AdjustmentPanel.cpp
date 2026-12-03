@@ -742,11 +742,65 @@ void AdjustmentPanel::buildFilter() {
         addSlider(body_, tr("Remove Distortion"), -100, 100, 0, {}, false, [](AdjustmentSettings& s) -> double& { return s.filter.distortion; });
         body_->addWidget(caption(this, tr("Positive straightens lines that bow outward (barrel); negative, lines that bow inward (pincushion).")));
         break;
+    case AdjustmentKind::ProgressiveBlur: {
+        body_->addWidget(caption(this, tr("Click and drag two points on canvas")));
+        SegmentedControl* shape = addShape(tr("Linear blurs along the line; Radial keeps the start sharp and blurs outwards"),
+                                           [](AdjustmentSettings& s, bool radial) { s.filter.progressiveRadial = radial; });
+        addSlider(body_, tr("From"), 0, 250, 1, tr("px"), false, [](AdjustmentSettings& s) -> double& { return s.filter.progressiveFrom; })
+            ->setToolTip(tr("The blur where the line starts"));
+        addSlider(body_, tr("To"), 0, 250, 1, tr("px"), false, [](AdjustmentSettings& s) -> double& { return s.filter.progressiveTo; })
+            ->setToolTip(tr("The blur where the line ends, and past it"));
+        auto* invert = new QCheckBox(tr("Invert"), this);
+        invert->setObjectName(QStringLiteral("ProgressiveInvert"));
+        invert->setToolTip(tr("Swap From and To: blur the start and sharpen toward the end"));
+        body_->addWidget(invert);
+        connect(invert, &QCheckBox::toggled, this, [this](bool on) { update([on](AdjustmentSettings& s) { s.filter.progressiveInverted = on; }); });
+        syncs_.append([shape, invert](const AdjustmentSettings& s) {
+            shape->setCurrent(s.filter.progressiveRadial ? 1 : 0);
+            invert->setChecked(s.filter.progressiveInverted);
+        });
+        break;
+    }
+    case AdjustmentKind::RGBSplit: {
+        SegmentedControl* shape = addShape(tr("Linear splits along one direction; Radial splits outwards from a center, sharp there"),
+                                           [](AdjustmentSettings& s, bool radial) { s.filter.rgbSplitRadial = radial; });
+        QLabel* hint = caption(this, tr("Click or drag on the canvas to move the center"));
+        body_->addWidget(hint);
+        addSlider(body_, tr("Distance"), 0, 200, 0, tr("px"), false, [](AdjustmentSettings& s) -> double& { return s.filter.rgbSplitDistance; })
+            ->setToolTip(tr("How far the colors spread apart, red one way and blue the other"));
+        addSlider(body_, tr("Blur"), 0, 400, 0, tr("px"), false, [](AdjustmentSettings& s) -> double& { return s.filter.rgbSplitBlur; })
+            ->setToolTip(tr("Smear the split into streaks along its direction"));
+        AdjustmentSlider* angle = addSlider(body_, tr("Angle"), -180, 180, 0, QStringLiteral("°"), false,
+                                            [](AdjustmentSettings& s) -> double& { return s.filter.rgbSplitAngle; });
+        angle->setToolTip(tr("Which way the colors spread"));
+        syncs_.append([this, shape, hint, angle](const AdjustmentSettings& s) {
+            shape->setCurrent(s.filter.rgbSplitRadial ? 1 : 0);
+            hint->setVisible(s.filter.rgbSplitRadial);
+            angle->setVisible(!s.filter.rgbSplitRadial);
+            adjustSize();
+        });
+        break;
+    }
     case AdjustmentKind::Dither: buildDither(); break;
     case AdjustmentKind::Scanlines: buildScanlines(); break;
     default:
         break;
     }
+}
+
+// Shape: Linear or Radial, for Progressive Blur and RGB Split.
+SegmentedControl* AdjustmentPanel::addShape(const QString& tip, std::function<void(AdjustmentSettings&, bool)> set) {
+    auto* row = new QHBoxLayout;
+    row->setSpacing(10);
+    row->addWidget(new QLabel(tr("Shape"), this));
+    auto* shape = new SegmentedControl({tr("Linear"), tr("Radial")}, this);
+    shape->setObjectName(QStringLiteral("FilterShape"));
+    shape->setToolTip(tip);
+    row->addWidget(shape);
+    row->addStretch(1);
+    body_->addLayout(row);
+    connect(shape, &SegmentedControl::picked, this, [this, set](int index) { update([&](AdjustmentSettings& s) { set(s, index == 1); }); });
+    return shape;
 }
 
 // A menu row: its title, then the choices.

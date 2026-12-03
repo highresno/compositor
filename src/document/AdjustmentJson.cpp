@@ -40,6 +40,18 @@ QColor colorFrom(const QJsonValue& value, QColor fallback) {
                             float(number(o, "blue", fallback.blueF())));
 }
 
+// A CGPoint as Swift's Codable writes it: [x, y].
+std::optional<QPointF> pointFrom(const QJsonValue& value) {
+    const QJsonArray pair = value.toArray();
+    if (pair.size() != 2 || !pair[0].isDouble() || !pair[1].isDouble()) return std::nullopt;
+    return QPointF(pair[0].toDouble(), pair[1].toDouble());
+}
+
+QJsonValue pointJson(const std::optional<QPointF>& point) {
+    if (!point) return QJsonValue(QJsonValue::Undefined);
+    return QJsonArray{point->x(), point->y()};
+}
+
 QJsonObject colorJson(const QColor& color) {
     return {{QStringLiteral("red"), color.redF()}, {QStringLiteral("green"), color.greenF()}, {QStringLiteral("blue"), color.blueF()}};
 }
@@ -99,6 +111,8 @@ QString kindName(AdjustmentKind kind) {
     case AdjustmentKind::BloomGlow: return QStringLiteral("Bloom / Glow");
     case AdjustmentKind::TonalContrast: return QStringLiteral("Tonal Contrast");
     case AdjustmentKind::ReduceNoise: return QStringLiteral("Reduce Noise");
+    case AdjustmentKind::ProgressiveBlur: return QStringLiteral("Progressive Blur");
+    case AdjustmentKind::RGBSplit: return QStringLiteral("RGB Split");
     case AdjustmentKind::Dither: return QStringLiteral("Dither");
     case AdjustmentKind::Scanlines: return QStringLiteral("Scanlines");
     case AdjustmentKind::LensCorrection: return QStringLiteral("Lens Correction");
@@ -225,6 +239,18 @@ std::optional<AdjustmentSettings> decode(const QJsonObject& record) {
         const QJsonObject o = value.toObject();
         f.bloomAmount = number(o, "bloomAmount", 40);
         f.bloomRadius = number(o, "bloomRadius", 24);
+        f.progressiveFrom = number(o, "progressiveFrom", 0);
+        f.progressiveTo = number(o, "progressiveTo", 20);
+        f.progressiveStart = pointFrom(o.value(QStringLiteral("progressiveStart")));
+        f.progressiveEnd = pointFrom(o.value(QStringLiteral("progressiveEnd")));
+        f.progressiveRadial = flag(o, "progressiveRadial", false);
+        f.progressiveInverted = flag(o, "progressiveInverted", false);
+        f.rgbSplitDistance = number(o, "rgbSplitDistance", 10);
+        f.rgbSplitBlur = number(o, "rgbSplitBlur", 0);
+        f.rgbSplitAngle = number(o, "rgbSplitAngle", 0);
+        f.rgbSplitRadial = flag(o, "rgbSplitRadial", false);
+        f.rgbSplitCenter = pointFrom(o.value(QStringLiteral("rgbSplitCenter")));
+        f.rgbSplitReach = number(o, "rgbSplitReach", 1000);
         if (const QJsonValue v = o.value(QStringLiteral("vignette")); v.isObject()) {
             const QJsonObject n = v.toObject();
             f.vignetteAmount = number(n, "amount", 35);
@@ -347,6 +373,8 @@ QJsonObject encode(const AdjustmentSettings& s, QJsonObject record) {
     case AdjustmentKind::LensCorrection: break; // Filters only, never layers.
     case AdjustmentKind::Sharpen:
     case AdjustmentKind::ReduceNoise:
+    case AdjustmentKind::ProgressiveBlur:
+    case AdjustmentKind::RGBSplit:
     case AdjustmentKind::Vignette:
     case AdjustmentKind::BloomGlow:
     case AdjustmentKind::TonalContrast: {
@@ -367,7 +395,23 @@ QJsonObject encode(const AdjustmentSettings& s, QJsonObject record) {
         fill("rgbSplitAngle", 0);
         fill("rgbSplitRadial", false);
         fill("rgbSplitReach", 1000);
-        if (s.kind == AdjustmentKind::BloomGlow) {
+        if (s.kind == AdjustmentKind::ProgressiveBlur || s.kind == AdjustmentKind::RGBSplit) {
+            o.insert(QStringLiteral("progressiveFrom"), f.progressiveFrom);
+            o.insert(QStringLiteral("progressiveTo"), f.progressiveTo);
+            o.insert(QStringLiteral("progressiveRadial"), f.progressiveRadial);
+            o.insert(QStringLiteral("progressiveInverted"), f.progressiveInverted);
+            o.insert(QStringLiteral("rgbSplitDistance"), f.rgbSplitDistance);
+            o.insert(QStringLiteral("rgbSplitBlur"), f.rgbSplitBlur);
+            o.insert(QStringLiteral("rgbSplitAngle"), f.rgbSplitAngle);
+            o.insert(QStringLiteral("rgbSplitRadial"), f.rgbSplitRadial);
+            o.insert(QStringLiteral("rgbSplitReach"), f.rgbSplitReach);
+            const std::pair<const char*, const std::optional<QPointF>*> points[] = {
+                {"progressiveStart", &f.progressiveStart}, {"progressiveEnd", &f.progressiveEnd}, {"rgbSplitCenter", &f.rgbSplitCenter}};
+            for (const auto& [key, point] : points) {
+                if (*point) o.insert(QLatin1String(key), pointJson(*point));
+                else o.remove(QLatin1String(key));
+            }
+        } else if (s.kind == AdjustmentKind::BloomGlow) {
             o.insert(QStringLiteral("bloomAmount"), f.bloomAmount);
             o.insert(QStringLiteral("bloomRadius"), f.bloomRadius);
         } else if (s.kind == AdjustmentKind::Vignette) {

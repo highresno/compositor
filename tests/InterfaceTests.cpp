@@ -35,6 +35,7 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QComboBox>
+#include <QPainter>
 #include <QSettings>
 #include <QMenuBar>
 #include <QtTest>
@@ -1135,6 +1136,49 @@ private slots:
         bool listed = false;
         for (QAction* action : window_->adjustmentMenu()->actions()) listed |= action->text() == QStringLiteral("Vignette…");
         QVERIFY(listed);
+    }
+
+    void progressiveBlurAndRGBSplitOnTheCanvas() {
+        const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(90, 140, 200));
+        session().edit("Stripes", [&](Document& doc) {
+            QImage& image = doc.layer(id)->image;
+            QPainter painter(&image);
+            for (int x = 0; x < 400; x += 20) painter.fillRect(QRect(x, 0, 10, 300), QColor(250, 220, 90));
+        });
+        window_->canvas()->fit(true);
+        window_->beginAdjustment(AdjustmentKind::ProgressiveBlur);
+        AdjustmentPanel* panel = window_->adjustmentPanel();
+        QVERIFY(panel);
+        // It opens with a line down the layer; dragging on the canvas draws a new one, sharp where it starts.
+        QVERIFY(session().adjustmentEdit()->settings.filter.progressiveStart);
+        QTest::mousePress(window_->canvas(), Qt::LeftButton, {}, window_->canvas()->viewPoint(QPointF(200, 280)).toPoint());
+        QTest::mouseMove(window_->canvas(), window_->canvas()->viewPoint(QPointF(200, 40)).toPoint());
+        QTest::mouseRelease(window_->canvas(), Qt::LeftButton, {}, window_->canvas()->viewPoint(QPointF(200, 40)).toPoint());
+        const FilterSettings& f = session().adjustmentEdit()->settings.filter;
+        QVERIFY(std::abs(f.progressiveStart->y() - 280) < 2);
+        QVERIFY(std::abs(f.progressiveEnd->y() - 40) < 2);
+        QTest::qWait(20);
+        shoot(window_.get(), "progressive-blur-window");
+        shoot(panel, "progressiveblur-panel");
+        panel->accept();
+        QTest::qWait(10);
+        QCOMPARE(session().history().undoLabel(), QString("Progressive Blur"));
+        session().undo();
+
+        window_->beginAdjustment(AdjustmentKind::RGBSplit);
+        panel = window_->adjustmentPanel();
+        QVERIFY(panel);
+        auto* shape = panel->findChild<SegmentedControl*>(QStringLiteral("FilterShape"));
+        QVERIFY(shape);
+        emit shape->picked(1);
+        QVERIFY(session().adjustmentEdit()->settings.filter.rgbSplitRadial);
+        QTest::mouseClick(window_->canvas(), Qt::LeftButton, {}, window_->canvas()->viewPoint(QPointF(100, 100)).toPoint());
+        QVERIFY(std::abs(session().adjustmentEdit()->settings.filter.rgbSplitCenter->x() - 100) < 2);
+        QTest::qWait(20);
+        shoot(window_.get(), "rgb-split-window");
+        shoot(panel, "rgbsplit-panel");
+        panel->reject();
+        QTest::qWait(10);
     }
 
     void exportAsPreviewsAndWrites() {

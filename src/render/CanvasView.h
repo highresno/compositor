@@ -164,6 +164,8 @@ private:
     bool sampling_ = false; // Dragging on the canvas with the Color Picker open.
     std::optional<QColor> shownColor(QPointF point) const; // What the canvas shows there, opaque.
     std::optional<QPointF> hueTargetStart_;
+    std::optional<bool> progressiveDrag_; // Dragging Progressive Blur's line: true for its end, false for its start.
+    bool rgbSplitDrag_ = false;           // Dragging RGB Split's Radial center.
     void sampleColor(QPointF point);
     bool penSeen_ = false;
     struct TipDrag {

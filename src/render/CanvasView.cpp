@@ -52,6 +52,7 @@ protected:
         paintLassoDraft(painter);
         paintCrop(painter);
         paintDistances(painter);
+        paintFilterHandles(painter);
         const QList<QPointF> handles = canvas_->transformHandles();
         if (handles.size() == 8) {
             // Just the accent line: a dark line behind it read as a grey halo around the box.
@@ -207,6 +208,55 @@ private:
     }
 
     // The crop frame: everything outside it shaded, a white edge, thirds, and square handles.
+    // Progressive Blur's line, sharp end solid and blurred end a soft ring, with Radial's circle; RGB Split's Radial
+    // center as a crosshair (TransformOverlay.swift drawProgressiveLine, drawRGBSplitCenter).
+    void paintFilterHandles(QPainter& painter) {
+        const auto* edit = session->adjustmentEdit();
+        if (!edit) return;
+        const FilterSettings& f = edit->settings.filter;
+        painter.save();
+        if (edit->settings.kind == AdjustmentKind::ProgressiveBlur && f.progressiveStart && f.progressiveEnd) {
+            const QPointF start = canvas_->viewPoint(*f.progressiveStart), end = canvas_->viewPoint(*f.progressiveEnd);
+            painter.setBrush(Qt::NoBrush);
+            if (f.progressiveRadial) {
+                const double radius = std::hypot(end.x() - start.x(), end.y() - start.y());
+                QPen pen(QColor(0, 0, 0, 128), 2);
+                pen.setDashPattern({2, 2});
+                painter.setPen(pen);
+                painter.drawEllipse(start, radius, radius);
+                pen = QPen(QColor(255, 255, 255, 204), 1);
+                pen.setDashPattern({4, 4});
+                painter.setPen(pen);
+                painter.drawEllipse(start, radius, radius);
+            }
+            painter.setPen(QPen(QColor(0, 0, 0, 178), 3));
+            painter.drawLine(start, end);
+            painter.setPen(QPen(Qt::white, 1));
+            painter.drawLine(start, end);
+            painter.setPen(QPen(Qt::black, 1));
+            painter.setBrush(Qt::white);
+            painter.drawEllipse(start, 6, 6);
+            painter.setBrush(QColor(153, 153, 153, 230));
+            painter.drawEllipse(end, 6, 6);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(Qt::white, 2));
+            painter.drawEllipse(end, 5, 5);
+        }
+        if (edit->settings.kind == AdjustmentKind::RGBSplit && f.rgbSplitRadial && f.rgbSplitCenter) {
+            const QPointF c = canvas_->viewPoint(*f.rgbSplitCenter);
+            painter.setBrush(Qt::NoBrush);
+            for (const auto& [width, color] : {std::pair{3.0, QColor(0, 0, 0, 178)}, std::pair{1.0, QColor(Qt::white)}}) {
+                painter.setPen(QPen(color, width));
+                painter.drawEllipse(c, 7, 7);
+                painter.drawLine(QPointF(c.x() - 12, c.y()), QPointF(c.x() - 4, c.y()));
+                painter.drawLine(QPointF(c.x() + 4, c.y()), QPointF(c.x() + 12, c.y()));
+                painter.drawLine(QPointF(c.x(), c.y() - 12), QPointF(c.x(), c.y() - 4));
+                painter.drawLine(QPointF(c.x(), c.y() + 4), QPointF(c.x(), c.y() + 12));
+            }
+        }
+        painter.restore();
+    }
+
     void paintCrop(QPainter& painter) {
         const auto frame = canvas_->cropViewRect();
         if (!frame) return;
@@ -380,6 +430,7 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::documentChanged, this, &CanvasView::documentChanged);
         connect(session_, &EditorSession::canvasPreviewChanged, this, &CanvasView::documentChanged);
         connect(session_, &EditorSession::overlayChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::adjustmentChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::activeLayerChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushPainted, this, &CanvasView::brushPainted);
         connect(session_, &EditorSession::selectionDraftChanged, overlay_, qOverload<>(&QWidget::update));
@@ -565,6 +616,33 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         updateCursor();
         return;
     }
+    // Progressive Blur's line and RGB Split's center are dragged on the canvas, whatever the tool.
+    if (event->button() == Qt::LeftButton && session_ && session_->adjustmentEdit()) {
+        const AdjustmentSettings& settings = session_->adjustmentEdit()->settings;
+        const QPointF at = documentPoint(event->position());
+        if (settings.kind == AdjustmentKind::ProgressiveBlur) {
+            // An end of the line under the pointer, or a new line from it, sharp there.
+            const auto under = [&](const std::optional<QPointF>& point) {
+                if (!point) return false;
+                const QPointF view = viewPoint(*point);
+                return std::hypot(view.x() - event->position().x(), view.y() - event->position().y()) <= 10;
+            };
+            if (under(settings.filter.progressiveEnd)) progressiveDrag_ = true;
+            else if (under(settings.filter.progressiveStart)) progressiveDrag_ = false;
+            else {
+                session_->moveProgressiveBlur(at, at);
+                progressiveDrag_ = true;
+            }
+            overlay_->update();
+            return;
+        }
+        if (settings.kind == AdjustmentKind::RGBSplit && settings.filter.rgbSplitRadial) {
+            session_->moveRGBSplitCenter(at);
+            rgbSplitDrag_ = true;
+            overlay_->update();
+            return;
+        }
+    }
     // An adjustment's eyedropper or targeted drag takes the click, whatever the tool.
     if (event->button() == Qt::LeftButton && session_ && session_->adjustmentSamplerArmed()) {
         const auto* edit = session_->adjustmentEdit();
@@ -628,6 +706,26 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         lastPointer_ = event->position();
         refreshView();
         emit viewportChanged();
+        return;
+    }
+    if (rgbSplitDrag_ && session_) {
+        session_->moveRGBSplitCenter(documentPoint(event->position()));
+        overlay_->update();
+        return;
+    }
+    if (progressiveDrag_ && session_ && session_->adjustmentEdit()) {
+        QPointF point = documentPoint(event->position());
+        const FilterSettings& f = session_->adjustmentEdit()->settings.filter;
+        // Shift keeps the line at a multiple of 45°.
+        if (const auto anchor = *progressiveDrag_ ? f.progressiveStart : f.progressiveEnd; anchor && (event->modifiers() & Qt::ShiftModifier)) {
+            const QPointF d = point - *anchor;
+            const double length = std::hypot(d.x(), d.y());
+            const double angle = std::round(std::atan2(d.y(), d.x()) / (std::numbers::pi / 4)) * (std::numbers::pi / 4);
+            point = *anchor + QPointF(std::cos(angle), std::sin(angle)) * length;
+        }
+        if (*progressiveDrag_) session_->moveProgressiveBlur(std::nullopt, point);
+        else session_->moveProgressiveBlur(point, std::nullopt);
+        overlay_->update();
         return;
     }
     if (hueTargetStart_ && session_) {
@@ -700,6 +798,11 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    if ((progressiveDrag_ || rgbSplitDrag_) && event->button() == Qt::LeftButton) {
+        progressiveDrag_.reset();
+        rgbSplitDrag_ = false;
+        return;
+    }
     if (hueTargetStart_ && event->button() == Qt::LeftButton) {
         hueTargetStart_.reset();
         if (session_) session_->endHueTargeting();

@@ -271,6 +271,9 @@ public:
     std::optional<AdjustmentKind> lastFilter() const { return lastFilter_ ? std::optional(lastFilter_->kind) : std::nullopt; }
     bool canRepeatLastFilter() const;
     void repeatLastFilter();
+    // Progressive Blur's line ends and RGB Split's Radial center, dragged on the canvas (document coordinates).
+    void moveProgressiveBlur(std::optional<QPointF> start, std::optional<QPointF> end);
+    void moveRGBSplitCenter(QPointF point);
     const AdjustmentEdit* adjustmentEdit() const { return adjustment_ ? &*adjustment_ : nullptr; }
     void updateAdjustment(const AdjustmentSettings& settings, bool preview);
     // OK: the adjustment at full size into the layer, "Levels", "Curves" and so on. Settings that change nothing record nothing.

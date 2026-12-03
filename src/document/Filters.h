@@ -5,6 +5,7 @@
 #include <QPointF>
 #include <QRectF>
 #include <QString>
+#include <QTransform>
 #include <optional>
 #include <vector>
 
@@ -82,6 +83,24 @@ struct FilterSettings {
     // Motion Blur: direction in degrees counterclockwise from horizontal (−90–90) and streak length (1–2000 px).
     double angle = 0;
     double distance = 10;
+    // Progressive Blur: the blur at the start of its line and at its end (0–250 px), changing evenly between them,
+    // where the line runs in the document (dragged on the canvas; none until the filter places it). Radial runs from
+    // the start out to the circle through the end; Inverted swaps From and To.
+    double progressiveFrom = 0;
+    double progressiveTo = 20;
+    std::optional<QPointF> progressiveStart;
+    std::optional<QPointF> progressiveEnd;
+    bool progressiveRadial = false;
+    bool progressiveInverted = false;
+    // RGB Split: how far the spectrum spreads (0–200 px; red one way, blue the other) and smears into streaks
+    // (0–400 px), along `rgbSplitAngle`, or for Radial outwards from `rgbSplitCenter` (document), the full distance at
+    // `rgbSplitReach` from it.
+    double rgbSplitDistance = 10;
+    double rgbSplitBlur = 0;
+    double rgbSplitAngle = 0;
+    bool rgbSplitRadial = false;
+    std::optional<QPointF> rgbSplitCenter;
+    double rgbSplitReach = 1000;
     // Add Noise: Photoshop's percentage (0.1–400), Gaussian rather than Uniform, brightness only. The seed picks the
     // pattern: each application its own.
     double amount = 10;
@@ -136,11 +155,13 @@ struct FilterJob {
     // pixels too, framing and filling the canvas.
     std::optional<QRectF> frame;
     bool fillsClear = false;
+    // From the document into the image's pixels, for the positions the filters keep in the document.
+    QTransform toPixels;
 };
 
 namespace Filters {
 
-enum class Kind { GaussianBlur, MotionBlur, Sharpen, ReduceNoise, AddNoise, Vignette, BloomGlow, TonalContrast, Dither, Scanlines,
+enum class Kind { GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, RGBSplit, AddNoise, Vignette, BloomGlow, TonalContrast, Dither, Scanlines,
                   LensCorrection };
 
 // The image through the filter, in its own format.

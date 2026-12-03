@@ -21,7 +21,7 @@ namespace pe {
 // menu's filters that can also be adjustment layers (filters), then the Filter menu's others, each in its menu's order.
 enum class AdjustmentKind {
     Curves, Levels, HueSaturation, BlackWhite, ColorBalance, Exposure, GradientMap, Grain, Invert,
-    GaussianBlur, MotionBlur, Sharpen, ReduceNoise, AddNoise, Vignette, BloomGlow, TonalContrast,
+    GaussianBlur, MotionBlur, ProgressiveBlur, Sharpen, ReduceNoise, AddNoise, Vignette, BloomGlow, RGBSplit, TonalContrast,
     Dither, Scanlines, LensCorrection
 };
 constexpr AdjustmentKind lastImageAdjustment = AdjustmentKind::Invert;

@@ -5,6 +5,7 @@
 #include "document/Filters.h"
 #include "document/Flatten.h"
 
+#include <QJsonArray>
 #include <QtTest>
 #include <cmath>
 
@@ -265,6 +266,79 @@ private slots:
         QCOMPARE(back->filter.reduceNoiseDetail, 80.0);
         QVERIFY(!AdjustmentJson::decode(QJsonObject{{"kind", "Dither"}}));
         QVERIFY(!isLayerable(AdjustmentKind::Dither));
+    }
+
+    void progressiveBlurGrowsAlongItsLine() {
+        // Vertical stripes, sharp at the line's start (the top) and blurred at its end (the foot).
+        QImage stripes(40, 60, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 60; ++y)
+            for (int x = 0; x < 40; ++x) stripes.setPixelColor(x, y, (x / 4) % 2 ? Qt::white : Qt::black);
+        FilterSettings settings;
+        settings.progressiveFrom = 0;
+        settings.progressiveTo = 6;
+        settings.progressiveStart = QPointF(20, 0);
+        settings.progressiveEnd = QPointF(20, 60);
+        FilterJob job;
+        job.canvasSides = FilterJob::AllSides;
+        const QImage blurred = Filters::run(Filters::Kind::ProgressiveBlur, stripes, settings, job);
+        const auto contrast = [&](const QImage& image, int y) {
+            int low = 255, high = 0;
+            for (int x = 8; x < 32; ++x) {
+                low = std::min(low, image.pixelColor(x, y).red());
+                high = std::max(high, image.pixelColor(x, y).red());
+            }
+            return high - low;
+        };
+        QVERIFY(contrast(blurred, 1) > 200);
+        QVERIFY(contrast(blurred, 58) < 60);
+        QVERIFY(contrast(blurred, 12) < contrast(blurred, 1) && contrast(blurred, 12) > contrast(blurred, 58) + 40);
+        settings.progressiveInverted = true;
+        const QImage inverted = Filters::run(Filters::Kind::ProgressiveBlur, stripes, settings, job);
+        QVERIFY(contrast(inverted, 1) < 60 && contrast(inverted, 58) > 200);
+        // Radial: sharp in the middle, blurred at the rim.
+        settings.progressiveInverted = false;
+        settings.progressiveRadial = true;
+        settings.progressiveStart = QPointF(20, 30);
+        settings.progressiveEnd = QPointF(20, 5);
+        const QImage radial = Filters::run(Filters::Kind::ProgressiveBlur, stripes, settings, job);
+        QVERIFY(contrast(radial, 30) > 150);
+        QVERIFY(contrast(radial, 2) < 60);
+    }
+
+    void rgbSplitFringesRedAndBlue() {
+        // A white square on black: red lands ahead along the split, blue behind.
+        QImage square = solid(Qt::black, QSize(60, 40));
+        for (int y = 10; y < 30; ++y)
+            for (int x = 20; x < 40; ++x) square.setPixelColor(x, y, Qt::white);
+        FilterSettings settings;
+        settings.rgbSplitDistance = 6;
+        FilterJob job;
+        job.canvasSides = FilterJob::AllSides;
+        const QImage split = Filters::run(Filters::Kind::RGBSplit, square, settings, job);
+        const QColor right = split.pixelColor(42, 20), left = split.pixelColor(17, 20);
+        QVERIFY2(right.red() > right.blue() + 40, qPrintable(right.name()));
+        QVERIFY2(left.blue() > left.red() + 40, qPrintable(left.name()));
+        QCOMPARE(split.pixelColor(30, 20), QColor(Qt::white));
+        QCOMPARE(split.pixelColor(2, 2), QColor(Qt::black));
+        // Radial: none at its center, more the farther out; Blur smears it.
+        settings.rgbSplitRadial = true;
+        settings.rgbSplitCenter = QPointF(30, 20);
+        settings.rgbSplitReach = 20;
+        const QImage radial = Filters::run(Filters::Kind::RGBSplit, square, settings, job);
+        QCOMPARE(radial.pixelColor(30, 20), QColor(Qt::white));
+        QVERIFY(radial.pixelColor(42, 20).red() > radial.pixelColor(42, 20).blue());
+        settings.rgbSplitBlur = 10;
+        QVERIFY(Filters::run(Filters::Kind::RGBSplit, square, settings, job) != radial);
+        // The positions are the document's: a layer placed elsewhere maps them into its pixels.
+        AdjustmentSettings layer;
+        layer.kind = AdjustmentKind::ProgressiveBlur;
+        layer.filter.progressiveStart = QPointF(5, 6);
+        layer.filter.progressiveEnd = QPointF(7, 80);
+        const QJsonObject record = AdjustmentJson::encode(layer);
+        QCOMPARE(record.value("filterLayerSettings").toObject().value("progressiveStart").toArray(), (QJsonArray{5, 6}));
+        const auto back = AdjustmentJson::decode(record);
+        QVERIFY(back);
+        QCOMPARE(*back->filter.progressiveEnd, QPointF(7, 80));
     }
 
     void sixteenBitStaysSixteenBit() {

@@ -30,7 +30,8 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [ ] Clipping masks and folder masks
 - [x] Adjustment layers: Hue/Saturation, Levels, Curves, Exposure, Gradient Map, Grain, Black & White, Color Balance, Invert (Layer › New Adjustment Layer, the panel footer button, Edit Adjustment… and double-click; mask, opacity, blend mode, folders; saved as the original writes them)
 - [x] Filter layers: Gaussian Blur, Motion Blur, Sharpen, Reduce Noise, Add Noise, Vignette, Bloom / Glow and Tonal Contrast, edited in the filter's panel
-- [ ] Filter layers: Progressive Blur, RGB Split and Lens Effects
+- [x] Filter layers: Progressive Blur and RGB Split, their line and center on the canvas
+- [ ] Filter layers: Lens Effects
 - [ ] Layer effects: Stroke, Drop Shadow, Color Overlay, Inner Shadow, Outer Glow and Inner Glow, rendered on the GPU and editable at any time
 - [ ] Merge Down, Merge Layers and Merge Group (Ctrl+E)
 - [ ] Duplicate, rename inline, reorder and nest by drag and drop; Alt-drag to duplicate; a right-click menu in the Layers panel
@@ -77,7 +78,8 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Gaussian Blur (Preserve Transparency) and Motion Blur that spread past a layer's edges and carry on past the canvas's
 - [x] Sharpen, Add Noise (Uniform or Gaussian, Monochromatic), Vignette (also framing an empty layer), Bloom / Glow and Tonal Contrast
 - [x] Reduce Noise, Dither (diffusion, ordered, halftone, Mac patterns and ASCII; chunky square or dot pixels; two colors), Scanlines and Lens Correction, using the original's own pixel code
-- [ ] Progressive Blur, RGB Split, Lens Effects (anamorphic flare, starburst, mist, prism and bokeh in round, hexagon, oval or cat's-eye shapes), Volumetric Light (fog that thickens with distance around the subject, lit by a light you place, with the photo's own lights glowing into it and optional beams), Rim Light (up to three colored lights behind the subject, with glow that wraps it into the light) and Remove Background
+- [x] Progressive Blur (Linear or Radial, its line dragged on the canvas, Shift for 45°) and RGB Split (Linear or Radial about a center clicked on the canvas, with Blur streaks)
+- [ ] Lens Effects (anamorphic flare, starburst, mist, prism and bokeh in round, hexagon, oval or cat's-eye shapes), Volumetric Light (fog that thickens with distance around the subject, lit by a light you place, with the photo's own lights glowing into it and optional beams), Rim Light (up to three colored lights behind the subject, with glow that wraps it into the light) and Remove Background
 - [x] Live previews, limited to the selection when there is one
 - [x] Last Filter (Ctrl+Alt+F, as Photoshop on Windows) runs the last filter again with the same settings
 
