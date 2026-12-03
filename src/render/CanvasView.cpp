@@ -433,7 +433,7 @@ private:
 
     // Marching ants: a white line under an animated black dash.
     void paintSelection(QPainter& painter) {
-        const auto& selection = session->selection();
+        const auto selection = session->displayedSelection();
         if (!selection || selection->isEmpty() || !session->showsSelectionEdges()) return;
         const QPainterPath path = canvas_->documentToView().map(selection->path);
         painter.save();
@@ -526,7 +526,7 @@ void CanvasView::setTool(Tool tool) {
     if (guideDragging_ && session_) session_->cancelGuideDrag();
     guideDragging_ = false;
     if (session_) {
-        if (selectionDragStart_) finishSelectionDrag();
+        if (selectionDragStart_ || pixelMoveStart_) finishSelectionDrag();
         session_->cancelLasso();
     }
     selectionDragging_ = false;
@@ -1091,7 +1091,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         dragTip(event->position(), event->modifiers());
         return;
     }
-    if (selectionDragStart_) {
+    if (selectionDragStart_ || pixelMoveStart_) {
         dragSelection(event->position(), event->modifiers());
         return;
     }
@@ -1176,7 +1176,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
         sampleRingAt_.reset();
         overlay_->update();
     }
-    if (event->button() == Qt::LeftButton && selectionDragStart_) finishSelectionDrag();
+    if (event->button() == Qt::LeftButton && (selectionDragStart_ || pixelMoveStart_)) finishSelectionDrag();
     if (event->button() == Qt::LeftButton && cropDrag_) {
         cropDrag_.reset();
         cropSnap_.reset();
@@ -1329,7 +1329,7 @@ void CanvasView::focusOutEvent(QFocusEvent* event) {
     if (painting_) finishBrush();
     tipDrag_.reset();
     if (session_) {
-        if (selectionDragStart_) finishSelectionDrag();
+        if (selectionDragStart_ || pixelMoveStart_) finishSelectionDrag();
         if (session_->lassoDraft() && session_->lassoDraft()->kind != OutlineKind::Polygonal) session_->cancelLasso();
     }
     selectionDragging_ = false;
@@ -1660,7 +1660,7 @@ void CanvasView::updateCursor() {
     else if (isSelectionTool()) {
         // Inside the selection in New mode, a drag moves the outline.
         const Qt::KeyboardModifiers held = QGuiApplication::queryKeyboardModifiers();
-        const bool moves = selectionDragStart_ ||
+        const bool moves = selectionDragStart_ || pixelMoveStart_ || ((held & Qt::ControlModifier) && session_ && session_->canMovePixels()) ||
                            (session_ && !session_->lassoDraft() &&
                             session_->selectionMode(held & Qt::ShiftModifier, held & Qt::AltModifier) == SelectionMode::Replace &&
                             session_->canMoveSelection(documentPoint(hoverPoint_)));
@@ -1715,6 +1715,12 @@ void CanvasView::selectionMouseDown(QPointF point, Qt::KeyboardModifiers modifie
             session_->extendLasso(pixel);
         return;
     }
+    // Ctrl-drag moves the selected pixels; with Alt, a copy of them.
+    if ((modifiers & Qt::ControlModifier) && session_->beginPixelMove(modifiers & Qt::AltModifier)) {
+        pixelMoveStart_ = pixel;
+        updateCursor();
+        return;
+    }
     const SelectionMode mode = session_->selectionMode(modifiers & Qt::ShiftModifier, modifiers & Qt::AltModifier);
     // In New mode, dragging inside the selection moves its outline instead of drawing.
     if (mode == SelectionMode::Replace && session_->canMoveSelection(pixel) && session_->beginSelectionMove()) {
@@ -1762,6 +1768,15 @@ void CanvasView::dragMarqueeDraft(QPointF pixel, Qt::KeyboardModifiers modifiers
 // Moves a dragged selection so the pixel grabbed sits under the pointer. Shift keeps the move on one axis: whichever
 // way the drag has gone further.
 void CanvasView::dragSelection(QPointF point, Qt::KeyboardModifiers modifiers) {
+    if (pixelMoveStart_ && session_) {
+        QPointF offset = documentPoint(point) - *pixelMoveStart_;
+        if (modifiers & Qt::ShiftModifier) {
+            if (std::abs(offset.x()) >= std::abs(offset.y())) offset.setY(0);
+            else offset.setX(0);
+        }
+        session_->movePixels(offset);
+        return;
+    }
     if (!selectionDragStart_ || !session_) return;
     QPointF offset = documentPoint(point) - *selectionDragStart_;
     if (modifiers & Qt::ShiftModifier) {
@@ -1772,6 +1787,12 @@ void CanvasView::dragSelection(QPointF point, Qt::KeyboardModifiers modifiers) {
 }
 
 void CanvasView::finishSelectionDrag() {
+    if (pixelMoveStart_ && session_) {
+        pixelMoveStart_.reset();
+        session_->finishPixelMove();
+        updateCursor();
+        return;
+    }
     if (!selectionDragStart_ || !session_) return;
     const QPointF start = *selectionDragStart_;
     selectionDragStart_.reset();
@@ -1810,6 +1831,20 @@ bool CanvasView::handleSelectionKey(int key, Qt::KeyboardModifiers modifiers) {
         if (session_->selection()) session_->clearSelectedPixels();
         else if (session_->isMaskSelected()) session_->deleteLayerMask();
         else session_->deleteSelectedLayers();
+        return true;
+    }
+    // Escape drops a pixel move under way.
+    if (key == Qt::Key_Escape && pixelMoveStart_) {
+        pixelMoveStart_.reset();
+        session_->cancelPixelMove();
+        return true;
+    }
+    // Ctrl-arrows nudge the selected pixels a pixel, ten with Shift.
+    const bool pixelArrow = key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down;
+    if (pixelArrow && isSelectionTool() && (modifiers & Qt::ControlModifier) && !(modifiers & Qt::AltModifier) && session_->canMovePixels()) {
+        const double step = (modifiers & Qt::ShiftModifier) ? 10 : 1;
+        session_->nudgePixels(key == Qt::Key_Left ? -step : key == Qt::Key_Right ? step : 0,
+                              key == Qt::Key_Up ? -step : key == Qt::Key_Down ? step : 0);
         return true;
     }
     // Arrow keys nudge the outline a pixel, ten with Shift.

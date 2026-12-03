@@ -4,6 +4,8 @@
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
 
+#include <QPainter>
+
 #include <algorithm>
 #include <cmath>
 
@@ -271,6 +273,113 @@ void EditorSession::clearSelectedPixels() {
     edit(QStringLiteral("Clear"), [&](Document& doc) {
         if (Layer* target = doc.layer(id)) target->image = image;
     });
+}
+
+// MARK: - Moving selected pixels (SelectionEdits.swift)
+
+bool EditorSession::canMovePixels() const {
+    if (!document_ || pixelMove_ || brush_ || warp_ || !canPaint() || isMaskSelected()) return false;
+    if (!document_->selection || document_->selection->isEmpty()) return false;
+    const Layer* layer = activeLayer();
+    return layer && !layer->image.isNull();
+}
+
+bool EditorSession::beginPixelMove(bool duplicate) {
+    if (!canMovePixels()) return false;
+    const auto lifted = renderSelectedPixels();
+    if (!lifted || lifted->image.isNull()) return false;
+    Layer cleared = *activeLayer();
+    if (!duplicate) {
+        // The layer with the selected pixels taken out, as Delete would leave it.
+        BrushSettings settings;
+        settings.diameter = 1;
+        settings.erasing = true;
+        BrushStroke stroke(cleared, document_->size(), settings);
+        if (!stroke.isValid()) return false;
+        if (auto clip = currentSelectionClip()) stroke.setSelectionClip(std::move(*clip));
+        stroke.fillCanvas();
+        const BrushStroke::Result result = stroke.result(cleared.mask);
+        if (!result.transform.isValid()) return false;
+        cleared.image = result.image;
+        cleared.transform = result.transform;
+        if (result.grownMask && cleared.mask) cleared.mask->pixels = *result.grownMask;
+    }
+    finishOpacityEdit();
+    pixelMove_ = PixelMove{cleared.id, QUuid::createUuid(), lifted->image, lifted->origin, cleared, *document_->selection, QPoint(), duplicate};
+    emit canvasPreviewChanged();
+    return true;
+}
+
+void EditorSession::movePixels(QPointF offset) {
+    if (!pixelMove_ || !std::isfinite(offset.x()) || !std::isfinite(offset.y())) return;
+    const QPoint whole(int(std::lround(std::clamp(offset.x(), -1e6, 1e6))), int(std::lround(std::clamp(offset.y(), -1e6, 1e6))));
+    if (whole == pixelMove_->offset) return;
+    pixelMove_->offset = whole;
+    emit canvasPreviewChanged();
+}
+
+void EditorSession::cancelPixelMove() {
+    if (!pixelMove_) return;
+    pixelMove_.reset();
+    emit canvasPreviewChanged();
+}
+
+void EditorSession::finishPixelMove() {
+    if (!pixelMove_) return;
+    const PixelMove move = std::move(*pixelMove_);
+    pixelMove_.reset();
+    if (move.offset.isNull() || !document_ || !document_->layer(move.layerID)) {
+        emit canvasPreviewChanged();
+        return;
+    }
+    // The lifted pixels laid over what's left, where they were dropped.
+    BrushSettings settings;
+    settings.diameter = 1;
+    BrushStroke stroke(move.cleared, document_->size(), settings);
+    QImage canvas(document_->size(), QImage::Format_ARGB32_Premultiplied);
+    if (!stroke.isValid() || canvas.isNull()) {
+        emit canvasPreviewChanged();
+        return;
+    }
+    canvas.fill(Qt::transparent);
+    {
+        QPainter painter(&canvas);
+        painter.drawImage(move.origin, move.lifted);
+    }
+    stroke.setSample(stroke.canvasSample(canvas, -QPointF(move.offset)));
+    stroke.fillCanvas();
+    const BrushStroke::Result result = stroke.result(move.cleared.mask);
+    if (!result.transform.isValid()) {
+        emit canvasPreviewChanged();
+        return;
+    }
+    Selection outline = move.outline;
+    outline.path.translate(move.offset);
+    edit(move.duplicate ? QStringLiteral("Duplicate Pixels") : QStringLiteral("Move Pixels"), [&](Document& doc) {
+        Layer* target = doc.layer(move.layerID);
+        if (!target) return;
+        target->image = result.image;
+        target->transform = result.transform;
+        target->mask = move.cleared.mask;
+        if (result.grownMask && target->mask) target->mask->pixels = *result.grownMask;
+        doc.selection = outline;
+    });
+}
+
+void EditorSession::nudgePixels(double dx, double dy) {
+    if (!beginPixelMove()) return;
+    movePixels(QPointF(dx, dy));
+    finishPixelMove();
+}
+
+std::optional<Selection> EditorSession::displayedSelection() const {
+    if (!document_) return std::nullopt;
+    if (pixelMove_) {
+        Selection moved = pixelMove_->outline;
+        moved.path.translate(pixelMove_->offset);
+        return moved;
+    }
+    return document_->selection;
 }
 
 } // namespace pe

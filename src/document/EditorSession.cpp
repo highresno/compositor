@@ -195,6 +195,7 @@ void EditorSession::resetEditing() {
     blendPreview_.reset();
     brush_.reset();
     warp_.reset();
+    pixelMove_.reset();
     cloneSource_.reset();
     cloneOffset_.reset();
     lassoDraft_.reset();
@@ -278,6 +279,26 @@ Document EditorSession::displayDocument() const {
                 layer->image = brush_->image();
                 layer->transform = brush_->transform();
             }
+        }
+    // Selected pixels being moved float over what's left of their layer.
+    if (pixelMove_)
+        if (const int index = shown.indexOf(pixelMove_->layerID); index >= 0) {
+            Layer& layer = shown.layers[index];
+            const Layer original = layer;
+            layer.image = pixelMove_->cleared.image;
+            layer.transform = pixelMove_->cleared.transform;
+            layer.mask = pixelMove_->cleared.mask;
+            Layer floating;
+            floating.id = pixelMove_->floatingID;
+            floating.name = QStringLiteral("Floating Selection");
+            floating.parentID = original.parentID;
+            floating.opacity = original.opacity;
+            floating.blendMode = original.blendMode;
+            floating.image = pixelMove_->lifted;
+            floating.transform.origin = QPointF(pixelMove_->origin + pixelMove_->offset);
+            floating.transform.size = QSizeF(pixelMove_->lifted.size());
+            shown.layers.insert(index + 1, floating);
+            shown.selection = displayedSelection();
         }
     // Smudge and Liquify show their working copy, at canvas size, in place of the layer.
     if (warp_)

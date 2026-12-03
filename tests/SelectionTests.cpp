@@ -210,6 +210,48 @@ private slots:
         QCOMPARE(shown(session, 75, 50), qRgb(255, 0, 0));
     }
 
+    void movingAndDuplicatingSelectedPixels() {
+        EditorSession session;
+        session.newDocument(100, 100, 72, QColor(Qt::white));
+        const QUuid id = addPixels(session, QRectF(10, 10, 20, 20), Qt::red);
+        marquee(session, QPointF(10, 10), QPointF(30, 30));
+        QVERIFY(session.canMovePixels());
+        QVERIFY(session.beginPixelMove());
+        session.movePixels(QPointF(40.4, 0));
+        // Shown floating where they're dragged, with the outline, before anything is committed.
+        QCOMPARE(shown(session, 55, 20), qRgb(255, 0, 0));
+        QCOMPARE(shown(session, 20, 20), qRgb(255, 255, 255));
+        QCOMPARE(session.displayedSelection()->path.boundingRect(), QRectF(50, 10, 20, 20));
+        QCOMPARE(selectedBox(session), QRectF(10, 10, 20, 20));
+        session.finishPixelMove();
+        QCOMPARE(session.history().undoLabel(), QString("Move Pixels"));
+        QCOMPARE(flattenDocument(*session.document()).pixel(55, 20), qRgb(255, 0, 0));
+        QCOMPARE(flattenDocument(*session.document()).pixel(20, 20), qRgb(255, 255, 255));
+        QCOMPARE(selectedBox(session), QRectF(50, 10, 20, 20));
+        QCOMPARE(session.document()->layer(id)->transform.origin, QPointF(50, 10));
+        // Duplicating leaves the original where it was.
+        QVERIFY(session.beginPixelMove(true));
+        session.movePixels(QPointF(0, 40));
+        session.finishPixelMove();
+        QCOMPARE(session.history().undoLabel(), QString("Duplicate Pixels"));
+        QCOMPARE(flattenDocument(*session.document()).pixel(55, 20), qRgb(255, 0, 0));
+        QCOMPARE(flattenDocument(*session.document()).pixel(55, 60), qRgb(255, 0, 0));
+        // Escape drops a move; a nudge is one step.
+        QVERIFY(session.beginPixelMove());
+        session.movePixels(QPointF(-30, 0));
+        session.cancelPixelMove();
+        QCOMPARE(shown(session, 55, 60), qRgb(255, 0, 0));
+        session.nudgePixels(-10, 0);
+        QCOMPARE(session.history().undoLabel(), QString("Move Pixels"));
+        QCOMPARE(flattenDocument(*session.document()).pixel(45, 60), qRgb(255, 0, 0));
+        QCOMPARE(flattenDocument(*session.document()).pixel(65, 60), qRgb(255, 255, 255));
+        session.undo();
+        QCOMPARE(flattenDocument(*session.document()).pixel(65, 60), qRgb(255, 0, 0));
+        // Nothing to move without a selection.
+        session.deselect();
+        QVERIFY(!session.canMovePixels());
+    }
+
     void magicWandMatchesTheClickedColor() {
         // Two red squares on a blue field, and a dark red one: contiguous takes the clicked square only, Tolerance
         // reaches the dark one, and Contiguous off takes both reds.

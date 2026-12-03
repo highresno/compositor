@@ -1474,6 +1474,26 @@ private slots:
         QCOMPARE(session().history().undoLabel(), QStringLiteral("Gradient"));
     }
 
+    void ctrlDragMovesSelectedPixels() {
+        addPixels(session(), "Square", QRectF(40, 40, 60, 60), QColor(30, 120, 200));
+        window_->canvas()->fit(true);
+        window_->selectTool(Tool::Marquee);
+        CanvasView* canvas = window_->canvas();
+        const auto view = [&](double x, double y) { return canvas->viewPoint(QPointF(x, y)).toPoint(); };
+        QTest::mousePress(canvas, Qt::LeftButton, {}, view(40, 40));
+        QTest::mouseMove(canvas, view(100, 100));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, view(100, 100));
+        QVERIFY(session().selection().has_value());
+        QTest::mousePress(canvas, Qt::LeftButton, Qt::ControlModifier, view(70, 70));
+        QVERIFY(session().isMovingPixels());
+        QTest::mouseMove(canvas, view(170, 90));
+        shoot(window_.get(), "move-pixels-window");
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::ControlModifier, view(170, 90));
+        QVERIFY(!session().isMovingPixels());
+        QCOMPARE(session().history().undoLabel(), QStringLiteral("Move Pixels"));
+        QVERIFY(std::abs(session().selection()->path.boundingRect().left() - 140) <= 1);
+    }
+
     void retouchToolsShareTheBrushBar() {
         const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(240, 240, 235));
         session().edit("Spot", [&](Document& doc) {

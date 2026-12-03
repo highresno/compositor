@@ -536,6 +536,17 @@ public:
     bool isMovingSelection() const { return selectionMoveOrigin_.has_value(); }
     const std::optional<Selection>& selectionMoveOrigin() const { return selectionMoveOrigin_; }
     void nudgeSelection(double dx, double dy);
+    // Ctrl-drag with a selection tool (Ctrl-Alt duplicates): the selected pixels move in whole pixels, the outline
+    // with them, as one "Move Pixels" or "Duplicate Pixels" undo step. Ctrl-arrow nudges them.
+    bool canMovePixels() const;
+    bool beginPixelMove(bool duplicate = false);
+    void movePixels(QPointF offset); // From where the move began.
+    void finishPixelMove();
+    void cancelPixelMove();
+    bool isMovingPixels() const { return pixelMove_.has_value(); }
+    void nudgePixels(double dx, double dy);
+    // The outline as the canvas shows it: during a pixel move, where the pixels are.
+    std::optional<Selection> displayedSelection() const;
     bool canModifySelection() const;
     void expandSelection(int amount);   // 1–500, "Expand Selection"
     void contractSelection(int amount); // "Contract Selection"; past the middle leaves an empty selection
@@ -790,6 +801,16 @@ private:
     bool brushErasing_ = false;
     std::shared_ptr<BrushStroke> brush_;
     std::shared_ptr<WarpStroke> warp_;
+    struct PixelMove {
+        QUuid layerID, floatingID;
+        QImage lifted;  // The selected pixels as the canvas shows them,
+        QPoint origin;  // placed here in document pixels.
+        Layer cleared;  // The layer without them (or as it was, duplicating).
+        Selection outline;
+        QPoint offset;
+        bool duplicate = false;
+    };
+    std::optional<PixelMove> pixelMove_;
     QString brushLabel_; // The undo name of the stroke under way, when not the Brush's own.
     SpotHealingMode spotHealingMode_ = SpotHealingMode::ContentAware;
     BlurToolMode blurMode_ = BlurToolMode::Liquify;

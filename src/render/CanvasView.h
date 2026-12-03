@@ -223,6 +223,7 @@ private:     // Dragging the pending gradient's line: true for its end, false fo
     // Selection tools.
     std::optional<Document> flattenedFrom_; // What flattened_ shows, without its selection.
     std::optional<QPointF> selectionDragStart_; // Moving the outline: the pixel grabbed.
+    std::optional<QPointF> pixelMoveStart_;     // Ctrl-dragging the selected pixels: the pixel grabbed.
     bool selectionDragging_ = false;           // Drawing an outline with the button down.
     bool marqueeConstrainArmed_ = true;        // Shift squares only once pressed after the drag began.
     std::optional<QPointF> marqueeDragPixel_;
