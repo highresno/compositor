@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document/CropMath.h"
 #include "document/Document.h"
 #include "document/TransformMath.h"
 #include "document/Viewport.h"
@@ -52,6 +53,11 @@ public:
     QTransform documentToView() const;
     // The marching ants' dash offset, stepped by a timer while a selection shows.
     int antsPhase() const { return antsPhase_; }
+    // The Crop tool's frame in view coordinates, and where its handles and edges can be grabbed: corners first, then
+    // the whole top and bottom edges, then the sides (EditorCanvas.swift, TransformOverlay.swift).
+    std::optional<QRectF> cropViewRect() const;
+    QList<QPointF> cropHandles() const;
+    QList<std::pair<int, QRectF>> cropResizeRegions() const;
 
 signals:
     void viewportChanged();
@@ -107,6 +113,12 @@ private:
     void finishSelectionDrag();
     void updateAntsTimer();
     bool handleSelectionKey(int key, Qt::KeyboardModifiers modifiers);
+    // Crop.
+    void beginCropDrag(QPointF point);
+    void dragCrop(QPointF point, Qt::KeyboardModifiers modifiers);
+    bool handleCropKey(int key);
+    std::optional<CropMath::Drag> cropDrag_;
+    std::optional<CropMath::Snap> cropSnap_;
     static QCursor rotationCursor(double angle);
 
     QPointer<EditorSession> session_;

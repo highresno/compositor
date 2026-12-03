@@ -55,8 +55,10 @@ struct Snap {
 };
 Snap snapOffset(const QRectF& box, const QList<double>& xs, const QList<double>& ys, double tolerance);
 
-// The canvas edges and center, and the bounds and centers of the visible pixel layers other than `moving`.
-void snapTargets(const Document& document, const QSet<QUuid>& moving, QList<double>& xs, QList<double>& ys);
+// The canvas edges and center, and the bounds and centers of the visible pixel layers other than `moving`; without
+// `includeCenters` (crop edges) just the edges.
+void snapTargets(const Document& document, const QSet<QUuid>& moving, QList<double>& xs, QList<double>& ys,
+                 bool includeCenters = true);
 
 } // namespace TransformMath
 

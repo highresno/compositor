@@ -84,7 +84,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Search Commands (Ctrl+F): find every menu command and tool by name, as in Raycast or Obsidian, and run it with Return
 - [ ] Toggle Fullscreen (F): the canvas alone on black over the whole screen, with every panel put away; F or Esc brings them back
 - [ ] Rulers (Ctrl+R), guides dragged from them, a layout grid with adjustable spacing and subdivisions, and Snap To for guides, grid, layers and document bounds
-- [ ] Crop with snapping, ratios including 3:4 and 9:16, and Option for symmetric cropping; with a selection, the crop starts at it
+- [x] Crop with snapping (Ctrl turns it off), ratios including 3:4, 9:16 and custom, and Alt for symmetric cropping; with a selection, the crop starts at it
 - [x] Canvas Size, Image Size and Trim
 - [ ] The tool bar moves into two columns when the window is too short for one
 - [ ] A Navigator minimap in the canvas's corner from 300% zoom: the whole document in small with a box around the view; click or drag to move there (View › Navigator)

@@ -166,14 +166,22 @@ Snap snapOffset(const QRectF& box, const QList<double>& xs, const QList<double>&
     return Snap{QPointF(horizontal.first, vertical.first), horizontal.second, vertical.second};
 }
 
-void snapTargets(const Document& document, const QSet<QUuid>& moving, QList<double>& xs, QList<double>& ys) {
-    xs = {0.0, double(document.width), document.width / 2.0};
-    ys = {0.0, double(document.height), document.height / 2.0};
+void snapTargets(const Document& document, const QSet<QUuid>& moving, QList<double>& xs, QList<double>& ys, bool includeCenters) {
+    xs = {0.0, double(document.width)};
+    ys = {0.0, double(document.height)};
+    if (includeCenters) {
+        xs << document.width / 2.0;
+        ys << document.height / 2.0;
+    }
     for (const Layer& layer : document.layers) {
         if (layer.isGroup || layer.image.isNull() || moving.contains(layer.id) || !document.isEffectivelyVisible(layer)) continue;
         const QRectF box = bounds(layer.transform);
-        xs << std::round(box.left()) << std::round(box.center().x()) << std::round(box.right());
-        ys << std::round(box.top()) << std::round(box.center().y()) << std::round(box.bottom());
+        xs << std::round(box.left()) << std::round(box.right());
+        ys << std::round(box.top()) << std::round(box.bottom());
+        if (includeCenters) {
+            xs << std::round(box.center().x());
+            ys << std::round(box.center().y());
+        }
     }
 }
 

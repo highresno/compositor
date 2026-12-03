@@ -1,6 +1,7 @@
 // Image › Canvas Size, Image Size and Trim (CanvasResizer.swift, ImageResizer.swift, ImageTrim.swift).
 
 #include "document/EditorSession.h"
+#include "document/CropMath.h"
 #include "document/Flatten.h"
 
 #include <QPainter>
@@ -170,6 +171,74 @@ bool EditorSession::trim(const TrimOptions& options) {
     const QRect rect = trimRect(options);
     if (rect.isEmpty() || rect == QRect(0, 0, document_->width, document_->height)) return false;
     return resizeCanvas(rect.width(), rect.height(), 4, std::nullopt, QPointF(-rect.x(), -rect.y()), QStringLiteral("Trim"));
+}
+
+} // namespace pe
+
+// MARK: - Crop tool (Crop.swift)
+
+namespace pe {
+
+QRectF EditorSession::visibleCropRect() const {
+    if (cropRect_) return *cropRect_;
+    return document_ ? QRectF(0, 0, document_->width, document_->height) : QRectF();
+}
+
+void EditorSession::setCropRect(const QRectF& rect) {
+    if (!document_ || !CropMath::valid(rect) || cropRect_ == rect) return;
+    cropRect_ = rect;
+    emit cropChanged();
+}
+
+std::optional<double> EditorSession::cropRatio() const {
+    if (cropRatioChoice_ == QLatin1String("Canvas"))
+        return document_ ? std::optional<double>(double(document_->width) / document_->height) : std::nullopt;
+    return CropMath::ratio(cropRatioChoice_);
+}
+
+void EditorSession::setCropRatioChoice(const QString& choice) {
+    cropRatioChoice_ = choice;
+    if (const auto ratio = cropRatio(); ratio && document_) {
+        const QRectF rect = visibleCropRect();
+        const double height = std::min(double(DocumentLimits::maxSide), std::max(1.0, rect.width() / *ratio));
+        const QRectF next = CropMath::snapped(QRectF(rect.left(), rect.center().y() - height / 2, height * *ratio, height));
+        if (CropMath::valid(next)) cropRect_ = next;
+    }
+    emit cropChanged();
+}
+
+void EditorSession::startCrop() {
+    if (!document_ || cropRect_) return;
+    cropRatioChoice_ = QStringLiteral("Free");
+    const QRectF canvas(0, 0, document_->width, document_->height);
+    // With a selection the frame starts at its bounds, as Photoshop's does: C, then Enter, crops to it.
+    cropRect_ = canvas;
+    if (document_->selection && !document_->selection->isEmpty()) {
+        const QRectF bounds = QRectF(document_->selection->path.boundingRect().toAlignedRect()).intersected(canvas);
+        if (CropMath::valid(bounds)) cropRect_ = bounds;
+    }
+    emit cropChanged();
+}
+
+void EditorSession::cancelCrop() {
+    if (!cropRect_) return;
+    cropRect_.reset();
+    emit cropChanged();
+}
+
+bool EditorSession::commitCrop() {
+    if (!document_ || !cropRect_ || !CropMath::valid(*cropRect_)) return false;
+    const QRectF rect = *cropRect_;
+    const bool changed = resizeCanvas(int(rect.width()), int(rect.height()), 4, std::nullopt, -rect.topLeft(), QStringLiteral("Crop"));
+    cropRect_.reset();
+    emit cropChanged();
+    return changed;
+}
+
+void EditorSession::cropSnapTargets(QList<double>& xs, QList<double>& ys) const {
+    xs.clear();
+    ys.clear();
+    if (document_) TransformMath::snapTargets(*document_, {}, xs, ys, false);
 }
 
 } // namespace pe

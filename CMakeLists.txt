@@ -30,6 +30,7 @@ add_library(pe_core STATIC
     src/document/SelectionActions.cpp
     src/document/EditActions.cpp
     src/document/CanvasActions.cpp
+    src/document/CropMath.cpp
     src/document/Viewport.cpp
 )
 target_include_directories(pe_core PUBLIC src)

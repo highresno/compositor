@@ -1,5 +1,6 @@
 #include "ui/ToolHeaderBar.h"
 
+#include "document/CropMath.h"
 #include "document/EditorSession.h"
 #include "icons/IconProvider.h"
 #include "theme/Theme.h"
@@ -7,6 +8,10 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QFrame>
+#include <QLineEdit>
+#include <QVBoxLayout>
 #include <QKeyEvent>
 #include <QPushButton>
 #include <QHBoxLayout>
@@ -38,6 +43,8 @@ ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
     pages_->addWidget(brush_);
     selection_ = makeSelectionControls();
     pages_->addWidget(selection_);
+    crop_ = makeCropControls();
+    pages_->addWidget(crop_);
     layout->addWidget(pages_, 1);
     // The Mode picker shows Shift (add) and Alt (subtract) while they're held.
     qApp->installEventFilter(this);
@@ -61,17 +68,21 @@ void ToolHeaderBar::setSession(EditorSession* session) {
         connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncBrush);
         connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncSelection);
         connect(session_, &EditorSession::selectionDraftChanged, this, &ToolHeaderBar::syncSelection);
+        connect(session_, &EditorSession::cropChanged, this, &ToolHeaderBar::syncCrop);
+        connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncCrop);
     }
     syncBrush();
     syncSelection();
+    syncCrop();
 }
 
 void ToolHeaderBar::setTool(Tool tool) {
     tool_ = tool;
     const bool selecting = tool == Tool::Marquee || tool == Tool::Lasso;
-    pages_->setCurrentWidget(tool == Tool::Brush ? brush_ : selecting ? selection_ : empty_);
+    pages_->setCurrentWidget(tool == Tool::Brush ? brush_ : selecting ? selection_ : tool == Tool::Crop ? crop_ : empty_);
     syncBrush();
     syncSelection();
+    syncCrop();
 }
 
 void ToolHeaderBar::setPenSeen(bool seen) {
@@ -285,6 +296,151 @@ void ToolHeaderBar::syncSelection() {
     deselect_->setVisible(selection.has_value());
     deselect_->setEnabled(session_->canEditSelection());
     selection_->setEnabled(session_->document().has_value());
+}
+
+namespace {
+// Grouped by shape: free and the canvas's own proportions, square, wide, tall.
+const QList<QStringList>& ratioGroups() {
+    static const QList<QStringList> groups{{QStringLiteral("Free"), QStringLiteral("Canvas")},
+                                           {QStringLiteral("1:1")},
+                                           {QStringLiteral("4:3"), QStringLiteral("16:9"), QStringLiteral("2.39:1")},
+                                           {QStringLiteral("3:4"), QStringLiteral("9:16")}};
+    return groups;
+}
+const QString customItem = QStringLiteral("Custom");
+} // namespace
+
+// The Crop tool's bar (CropControls.swift): the ratio, the frame's size, Cancel and Apply Crop.
+QWidget* ToolHeaderBar::makeCropControls() {
+    auto* page = new QWidget(pages_);
+    page->setObjectName(QStringLiteral("CropControls"));
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(token("size.toolHeader.groupSpacing"));
+
+    cropRatio_ = new QComboBox(page);
+    cropRatio_->setObjectName(QStringLiteral("CropRatio"));
+    cropRatio_->setFocusPolicy(Qt::NoFocus);
+    cropRatio_->setFixedWidth(token("size.crop.ratioWidth"));
+    cropRatio_->setToolTip(tr("Ratio"));
+    connect(cropRatio_, &QComboBox::activated, this, [this](int index) {
+        if (!session_) return;
+        const QString choice = cropRatio_->itemData(index).toString();
+        if (choice == customItem) {
+            syncCrop(); // The menu goes back to the ratio in use until one is applied.
+            showCustomRatio();
+            return;
+        }
+        session_->setCropRatioChoice(choice);
+    });
+    row->addWidget(cropRatio_, 0, Qt::AlignVCenter);
+
+    cropSize_ = new QLabel(page);
+    cropSize_->setObjectName(QStringLiteral("CropSize"));
+    row->addWidget(cropSize_);
+    row->addStretch(1);
+
+    cropCancel_ = new QPushButton(tr("Cancel"), page);
+    cropCancel_->setObjectName(QStringLiteral("ToolHeaderButton"));
+    cropCancel_->setFocusPolicy(Qt::NoFocus);
+    connect(cropCancel_, &QPushButton::clicked, this, [this] {
+        if (session_) session_->cancelCrop();
+    });
+    row->addWidget(cropCancel_, 0, Qt::AlignVCenter);
+    cropApply_ = new QPushButton(tr("Apply Crop"), page);
+    cropApply_->setObjectName(QStringLiteral("ToolHeaderButton"));
+    cropApply_->setFocusPolicy(Qt::NoFocus);
+    connect(cropApply_, &QPushButton::clicked, this, [this] {
+        if (session_) session_->commitCrop();
+    });
+    row->addWidget(cropApply_, 0, Qt::AlignVCenter);
+    return page;
+}
+
+void ToolHeaderBar::syncCrop() {
+    if (!crop_ || !session_) return;
+    const QString choice = session_->cropRatioChoice();
+    {
+        const QSignalBlocker blocker(cropRatio_);
+        cropRatio_->clear();
+        bool known = false;
+        for (qsizetype group = 0; group < ratioGroups().size(); ++group) {
+            if (group > 0) cropRatio_->insertSeparator(cropRatio_->count());
+            for (const QString& ratio : ratioGroups()[group]) {
+                cropRatio_->addItem(ratio == QLatin1String("Free") ? tr("Free") : ratio == QLatin1String("Canvas") ? tr("Canvas") : ratio, ratio);
+                known = known || ratio == choice;
+            }
+        }
+        if (!known) cropRatio_->addItem(choice, choice);
+        cropRatio_->insertSeparator(cropRatio_->count());
+        cropRatio_->addItem(tr("Custom…"), customItem);
+        cropRatio_->setCurrentIndex(cropRatio_->findData(choice));
+    }
+    const auto& rect = session_->cropRect();
+    cropSize_->setVisible(rect.has_value());
+    if (rect) cropSize_->setText(tr("%1 × %2 px").arg(int(rect->width())).arg(int(rect->height())));
+    cropCancel_->setEnabled(rect.has_value());
+    cropApply_->setEnabled(rect.has_value());
+    crop_->setEnabled(session_->document().has_value());
+}
+
+// A small popup under the ratio menu: width:height, checked as it's typed.
+void ToolHeaderBar::showCustomRatio() {
+    auto* popup = new QFrame(this, Qt::Popup);
+    popup->setObjectName(QStringLiteral("CustomRatioPopup"));
+    popup->setAttribute(Qt::WA_DeleteOnClose);
+    popup->setAttribute(Qt::WA_StyledBackground);
+    auto* column = new QVBoxLayout(popup);
+    const int padding = token("size.customRatio.padding");
+    column->setContentsMargins(padding, padding, padding, padding);
+    column->setSpacing(token("size.customRatio.spacing"));
+    auto* title = new QLabel(tr("Custom ratio"), popup);
+    title->setObjectName(QStringLiteral("CustomRatioTitle"));
+    column->addWidget(title);
+    auto* field = new QLineEdit(customRatio_, popup);
+    field->setObjectName(QStringLiteral("CustomRatioField"));
+    field->setPlaceholderText(tr("Width:Height"));
+    column->addWidget(field);
+    auto* caption = new QLabel(tr("Width:height, such as 4:5 or 3:2"), popup);
+    caption->setObjectName(QStringLiteral("ToolHeaderNote"));
+    column->addWidget(caption);
+    auto* warning = new QLabel(tr("Enter a positive ratio within the document size limits."), popup);
+    warning->setObjectName(QStringLiteral("Warning"));
+    warning->setWordWrap(true);
+    column->addWidget(warning);
+    auto* buttons = new QHBoxLayout;
+    auto* cancel = new QPushButton(tr("Cancel"), popup);
+    auto* apply = new QPushButton(tr("Apply"), popup);
+    apply->setObjectName(QStringLiteral("PrimaryButton"));
+    apply->setDefault(true);
+    buttons->addWidget(cancel);
+    buttons->addStretch(1);
+    buttons->addWidget(apply);
+    column->addLayout(buttons);
+    const auto check = [field, warning, apply] {
+        const bool ok = CropMath::ratio(field->text()).has_value();
+        warning->setVisible(!ok);
+        apply->setEnabled(ok);
+    };
+    check();
+    connect(field, &QLineEdit::textChanged, popup, check);
+    const auto applyRatio = [this, field, popup] {
+        if (!CropMath::ratio(field->text()) || !session_) return;
+        QStringList parts = field->text().split(QLatin1Char(':'));
+        for (QString& part : parts) part = part.trimmed().replace(QLatin1Char(','), QLatin1Char('.'));
+        customRatio_ = parts.join(QLatin1Char(':'));
+        session_->setCropRatioChoice(customRatio_);
+        popup->close();
+    };
+    connect(field, &QLineEdit::returnPressed, popup, applyRatio);
+    connect(apply, &QPushButton::clicked, popup, applyRatio);
+    connect(cancel, &QPushButton::clicked, popup, &QWidget::close);
+    popup->setFixedWidth(token("size.customRatio.width"));
+    popup->adjustSize();
+    popup->move(cropRatio_->mapToGlobal(QPoint(0, cropRatio_->height() + token("size.customRatio.gap"))));
+    popup->show();
+    field->setFocus();
+    field->selectAll();
 }
 
 void ToolHeaderBar::syncBrush() {

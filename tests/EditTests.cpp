@@ -1,6 +1,7 @@
 // Edit, Image and Layer menu commands: Fill, Copy and Paste, Layer via Copy, selections from pixels and masks,
 // rotating and flipping, merging.
 
+#include "document/CropMath.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
 
@@ -237,6 +238,62 @@ private slots:
         QCOMPARE(shown(session, 0, 0), qRgb(255, 0, 0));
         // Nothing left to trim.
         QVERIFY(!session.trim(options));
+    }
+
+    void cropGeometry() {
+        QCOMPARE(*CropMath::ratio(" 16 : 9 "), 16.0 / 9);
+        QCOMPARE(*CropMath::ratio("2,39:1"), 2.39);
+        QVERIFY(!CropMath::ratio("4"));
+        QVERIFY(!CropMath::ratio("0:1"));
+        QVERIFY(!CropMath::ratio("a:b"));
+        // Dragged up and left, with a ratio the longer side wins; Alt grows from the start as the center.
+        QCOMPARE(CropMath::create(QPointF(50, 50), QPointF(10.4, 30.6), std::nullopt), QRectF(10, 31, 40, 19));
+        QCOMPARE(CropMath::create(QPointF(0, 0), QPointF(40, 10), 1.0), QRectF(0, 0, 40, 40));
+        QCOMPARE(CropMath::create(QPointF(50, 50), QPointF(60, 70), std::nullopt, true), QRectF(40, 30, 20, 40));
+        // A move keeps the size; the right edge alone follows its handle.
+        const CropMath::Drag move{QPointF(10, 10), QRectF(0, 0, 50, 40), CropMath::Drag::Mode::Move, 0};
+        QCOMPARE(move.updated(QPointF(15.2, 7), std::nullopt), QRectF(5, -3, 50, 40));
+        const CropMath::Drag right{QPointF(50, 20), QRectF(0, 0, 50, 40), CropMath::Drag::Mode::Resize, 3};
+        QCOMPARE(right.updated(QPointF(70, 25), std::nullopt), QRectF(0, 0, 70, 40));
+        // Snapping: the dragged edge lands on a target within the tolerance; moves snap the nearest edge.
+        CropMath::Snap snap{{0, 100}, {0, 80}, 5};
+        QCOMPARE(snap.apply(QRectF(0, 0, 97, 40), right, QPointF(97, 25), std::nullopt), QRectF(0, 0, 100, 40));
+        QCOMPARE(snap.apply(QRectF(3, 10, 50, 40), move, QPointF(13, 20), std::nullopt), QRectF(0, 10, 50, 40));
+        QCOMPARE(snap.apply(QRectF(0, 0, 97, 40), right, QPointF(97, 25), 1.0), QRectF(0, 0, 97, 40)); // A ratio stays.
+    }
+
+    void cropToTheFrame() {
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        addPixels(session, QRectF(20, 10, 30, 40), Qt::red);
+        // The frame starts at the whole canvas, or at the selection's bounds.
+        session.startCrop();
+        QCOMPARE(*session.cropRect(), QRectF(0, 0, 100, 80));
+        session.cancelCrop();
+        QVERIFY(!session.cropRect());
+        QCOMPARE(session.visibleCropRect(), QRectF(0, 0, 100, 80));
+        selectRect(session, QRectF(20.3, 10, 30, 40));
+        session.startCrop();
+        QCOMPARE(*session.cropRect(), QRectF(20, 10, 31, 40));
+        // A ratio reshapes the frame about its middle.
+        session.setCropRatioChoice("1:1");
+        QCOMPARE(*session.cropRect(), QRectF(20, 15, 31, 31));
+        session.setCropRatioChoice("Free");
+        session.setCropRect(QRectF(20, 10, 30, 40));
+        QVERIFY(session.commitCrop());
+        QCOMPARE(session.history().undoLabel(), QString("Crop"));
+        QVERIFY(!session.cropRect());
+        QCOMPARE(session.document()->size(), QSize(30, 40));
+        QCOMPARE(shown(session, 0, 0), qRgb(255, 0, 0));
+        QCOMPARE(shown(session, 29, 39), qRgb(255, 0, 0));
+        // A frame past the canvas grows it, with transparent canvas around.
+        session.setCropRect(QRectF(-10, 0, 40, 40));
+        QVERIFY(session.commitCrop());
+        QCOMPARE(session.document()->width, 40);
+        QCOMPARE(shown(session, 10, 5), qRgb(255, 0, 0));
+        session.undo();
+        session.undo();
+        QCOMPARE(session.document()->width, 100);
     }
 };
 

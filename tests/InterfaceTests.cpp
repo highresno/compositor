@@ -21,6 +21,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QToolButton>
+#include <QComboBox>
 #include <QtTest>
 
 using namespace pe;
@@ -520,9 +521,51 @@ private slots:
         QCOMPARE(session().document()->height, 150); // Locked to the aspect ratio.
     }
 
+
+    void cropToolDrawsAndApplies() {
+        addPixels(session(), "Red", QRectF(0, 0, 200, 150), Qt::red);
+        QTest::keyClick(window_.get(), Qt::Key_C);
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        QCOMPARE(*session().cropRect(), QRectF(0, 0, 400, 300));
+        auto* ratio = window_->toolHeader()->findChild<QComboBox*>(QStringLiteral("CropRatio"));
+        QVERIFY(ratio && ratio->isVisible());
+        QCOMPARE(ratio->currentData().toString(), QString("Free"));
+        const auto at = [&](double x, double y) { return canvas->viewPoint(QPointF(x, y)).toPoint(); };
+        // A drag inside the whole-canvas frame draws a new one; its right edge snaps to the red layer's.
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(40, 30));
+        QTest::mouseMove(canvas, at(120, 90));
+        QTest::mouseMove(canvas, at(198, 140));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(198, 140));
+        const QRectF frame = *session().cropRect();
+        QCOMPARE(frame.right(), 200.0);
+        QVERIFY2(std::abs(frame.left() - 40) <= 1 && std::abs(frame.bottom() - 140) <= 1, qPrintable(QString::number(frame.bottom())));
+        auto* size = window_->toolHeader()->findChild<QLabel*>(QStringLiteral("CropSize"));
+        QVERIFY(size && size->text().contains(QString::number(int(frame.width()))));
+        shoot(window_.get(), "crop");
+        // Dragging inside moves it; Escape lets go of it; Enter applies.
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(100, 80));
+        QTest::mouseMove(canvas, at(95, 80));
+        QTest::mouseMove(canvas, at(90, 80));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(90, 80));
+        QVERIFY(std::abs(session().cropRect()->left() - (frame.left() - 10)) <= 1);
+        session().setCropRect(QRectF(10, 10, 100, 50));
+        QTest::keyClick(canvas, Qt::Key_Return);
+        QCOMPARE(session().history().undoLabel(), QString("Crop"));
+        QCOMPARE(session().document()->size(), QSize(100, 50));
+        QVERIFY(!session().cropRect());
+        // Choosing Crop again starts a new frame at the canvas; leaving the tool drops it.
+        QTest::keyClick(window_.get(), Qt::Key_C);
+        QCOMPARE(*session().cropRect(), QRectF(0, 0, 100, 50));
+        QTest::keyClick(window_.get(), Qt::Key_V);
+        QVERIFY(!session().cropRect());
+    }
+
+
 private:
     EditorSession& session() { return *window_->session(); }
     std::unique_ptr<MainWindow> window_;
+
 };
 
 QTEST_MAIN(InterfaceTests)

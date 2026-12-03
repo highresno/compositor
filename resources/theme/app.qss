@@ -341,3 +341,14 @@ QToolButton#SelectionModifyButton:pressed {
     background: transparent;
     padding: {{size.commandPalette.listPadding}}px {{size.commandPalette.listPadding}}px 0 {{size.commandPalette.listPadding}}px;
 }
+
+/* Crop: the custom ratio popup under the ratio menu. */
+#CustomRatioPopup {
+    background: {{color.commandPalette.background}};
+    border: 1px solid {{color.divider}};
+    border-radius: {{size.customRatio.radius}}px;
+}
+
+#CustomRatioTitle {
+    font-weight: 600;
+}

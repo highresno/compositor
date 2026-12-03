@@ -6,6 +6,8 @@
 #include <QWidget>
 
 class QCheckBox;
+class QComboBox;
+class QPushButton;
 class QLabel;
 class QStackedWidget;
 class QToolButton;
@@ -33,8 +35,11 @@ signals:
 private:
     QWidget* makeBrushControls();
     QWidget* makeSelectionControls();
+    QWidget* makeCropControls();
     void syncBrush();
     void syncSelection();
+    void syncCrop();
+    void showCustomRatio();
     bool eventFilter(QObject* watched, QEvent* event) override;
 
     QPointer<EditorSession> session_;
@@ -63,6 +68,13 @@ private:
     NumberControl* modifyAmount_ = nullptr;
     QLabel* emptyNote_ = nullptr;
     QWidget* deselect_ = nullptr;
+    // Crop.
+    QWidget* crop_ = nullptr;
+    QComboBox* cropRatio_ = nullptr;
+    QLabel* cropSize_ = nullptr;
+    QPushButton* cropCancel_ = nullptr;
+    QPushButton* cropApply_ = nullptr;
+    QString customRatio_ = QStringLiteral("4:5");
 };
 
 } // namespace pe

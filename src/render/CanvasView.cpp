@@ -46,6 +46,7 @@ protected:
         const QColor accent = Theme::color(QStringLiteral("color.accent"));
         paintSelection(painter);
         paintLassoDraft(painter);
+        paintCrop(painter);
         const QList<QPointF> handles = canvas_->transformHandles();
         if (handles.size() == 8) {
             // Just the accent line: a dark line behind it read as a grey halo around the box.
@@ -110,6 +111,35 @@ protected:
     }
 
 private:
+    // The crop frame: everything outside it shaded, a white edge, thirds, and square handles.
+    void paintCrop(QPainter& painter) {
+        const auto frame = canvas_->cropViewRect();
+        if (!frame) return;
+        const QRectF rect = *frame;
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        QPainterPath shade;
+        shade.setFillRule(Qt::OddEvenFill);
+        shade.addRect(QRectF(this->rect()));
+        shade.addRect(rect);
+        painter.fillPath(shade, Theme::color(QStringLiteral("color.crop.shade")));
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.crop.frame")), 1));
+        painter.drawRect(rect);
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.crop.thirds")), 1));
+        for (int index = 1; index <= 2; ++index) {
+            const double fraction = index / 3.0;
+            painter.drawLine(QPointF(rect.left() + rect.width() * fraction, rect.top()), QPointF(rect.left() + rect.width() * fraction, rect.bottom()));
+            painter.drawLine(QPointF(rect.left(), rect.top() + rect.height() * fraction), QPointF(rect.right(), rect.top() + rect.height() * fraction));
+        }
+        const double side = token("size.crop.handle");
+        painter.setBrush(Theme::color(QStringLiteral("color.crop.handleFill")));
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.crop.handleStroke")), 1));
+        for (const QPointF& point : canvas_->cropHandles())
+            painter.drawRect(QRectF(std::round(point.x() - side / 2), std::round(point.y() - side / 2), side, side));
+        painter.restore();
+    }
+
     // Marching ants: a white line under an animated black dash.
     void paintSelection(QPainter& painter) {
         const auto& selection = session->selection();
@@ -203,7 +233,11 @@ void CanvasView::setTool(Tool tool) {
         session_->cancelLasso();
     }
     selectionDragging_ = false;
+    cropDrag_.reset();
+    cropSnap_.reset();
+    if (session_ && tool_ == Tool::Crop && tool != Tool::Crop) session_->cancelCrop();
     tool_ = tool;
+    if (session_ && tool_ == Tool::Crop) session_->startCrop();
     updateCursor();
     overlay_->update();
 }
@@ -246,6 +280,7 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::activeLayerChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushPainted, this, &CanvasView::brushPainted);
         connect(session_, &EditorSession::selectionDraftChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::cropChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushSettingsChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::colorPickerChanged, this, [this] {
             updateCursor();
@@ -425,6 +460,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && tool_ == Tool::Brush && !tipDrag_) beginBrush(event->position(), event->modifiers(), 1);
     if (event->button() == Qt::RightButton && tool_ == Tool::Brush && !painting_) beginTipDrag(event->position(), event->modifiers());
     if (event->button() == Qt::LeftButton && isSelectionTool()) selectionMouseDown(event->position(), event->modifiers(), 1);
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Crop) beginCropDrag(event->position());
 }
 
 void CanvasView::mouseDoubleClickEvent(QMouseEvent* event) {
@@ -466,6 +502,10 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         dragSelection(event->position(), event->modifiers());
         return;
     }
+    if (cropDrag_) {
+        dragCrop(event->position(), event->modifiers());
+        return;
+    }
     if (isSelectionTool() && session_ && session_->lassoDraft()) {
         const QPointF pixel = documentPoint(event->position());
         switch (session_->lassoDraft()->kind) {
@@ -488,6 +528,10 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
     if (painting_ && event->button() == Qt::LeftButton) finishBrush();
     if (event->button() == Qt::LeftButton) sampling_ = false;
     if (event->button() == Qt::LeftButton && selectionDragStart_) finishSelectionDrag();
+    if (event->button() == Qt::LeftButton && cropDrag_) {
+        cropDrag_.reset();
+        cropSnap_.reset();
+    }
     if (event->button() == Qt::LeftButton && selectionDragging_) {
         selectionDragging_ = false;
         if (session_ && session_->lassoDraft() && session_->lassoDraft()->kind != OutlineKind::Polygonal) session_->finishLasso();
@@ -518,6 +562,12 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
     }
     const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
     if (handleSelectionKey(event->key(), modifiers)) return;
+    if (handleCropKey(event->key())) return;
+    // Alt (symmetric) and Ctrl (no snapping) change a crop drag as they're pressed.
+    if (cropDrag_ && (event->key() == Qt::Key_Alt || event->key() == Qt::Key_Control)) {
+        dragCrop(hoverPoint_, modifiers);
+        return;
+    }
     // Arrow keys nudge the layer a pixel, ten with Shift; Alt moves a copy, leaving the layer where it was.
     const int key = event->key();
     if (session_ && tool_ == Tool::Move && !drag_ && (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down) &&
@@ -553,6 +603,10 @@ void CanvasView::keyReleaseEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         spaceHeld_ = false;
         updateCursor();
+        return;
+    }
+    if (cropDrag_ && (event->key() == Qt::Key_Alt || event->key() == Qt::Key_Control)) {
+        dragCrop(hoverPoint_, event->modifiers());
         return;
     }
     QWidget::keyReleaseEvent(event);
@@ -807,6 +861,13 @@ void CanvasView::updateCursor() {
                             session_->selectionMode(held & Qt::ShiftModifier, held & Qt::AltModifier) == SelectionMode::Replace &&
                             session_->canMoveSelection(documentPoint(hoverPoint_)));
         setCursor(moves ? Qt::SizeAllCursor : Qt::CrossCursor);
+    } else if (tool_ == Tool::Crop) {
+        if (cropDrag_) return; // Held for the whole drag.
+        static constexpr Qt::CursorShape shapes[8] = {Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor, Qt::SizeHorCursor,
+                                                      Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor, Qt::SizeHorCursor};
+        const auto regions = cropResizeRegions();
+        const auto hit = std::find_if(regions.begin(), regions.end(), [&](const auto& region) { return region.second.contains(hoverPoint_); });
+        setCursor(hit != regions.end() ? shapes[hit->first] : Qt::CrossCursor);
     } else if (tool_ == Tool::Move && !drag_ && rect().contains(hoverPoint_.toPoint())) setCursor(transformCursor(hoverPoint_));
     else if (!drag_) unsetCursor();
 }
@@ -1073,6 +1134,98 @@ void CanvasView::tabletEvent(QTabletEvent* event) {
         return;
     }
     event->accept();
+}
+
+} // namespace pe
+
+// MARK: - Crop (EditorCanvas.swift crop parts, TransformOverlay.swift)
+
+namespace pe {
+
+std::optional<QRectF> CanvasView::cropViewRect() const {
+    if (tool_ != Tool::Crop || !session_ || !session_->document()) return std::nullopt;
+    const QRectF rect = session_->visibleCropRect();
+    return QRectF(viewPoint(rect.topLeft()), rect.size() * viewport_.zoom());
+}
+
+QList<QPointF> CanvasView::cropHandles() const {
+    const auto rect = cropViewRect();
+    if (!rect) return {};
+    QList<QPointF> points;
+    for (const QPointF& unit : TransformMath::handles())
+        points.append(QPointF(rect->left() + unit.x() * rect->width(), rect->top() + unit.y() * rect->height()));
+    return points;
+}
+
+QList<std::pair<int, QRectF>> CanvasView::cropResizeRegions() const {
+    const auto frame = cropViewRect();
+    if (!frame) return {};
+    const QRectF rect = *frame;
+    const QList<QPointF> handles = cropHandles();
+    const double radius = Theme::size(QStringLiteral("size.crop.grabRadius"));
+    QList<std::pair<int, QRectF>> regions;
+    for (int index : {0, 2, 4, 6})
+        regions.append({index, QRectF(handles[index].x() - radius, handles[index].y() - radius, radius * 2, radius * 2)});
+    // Entire edges are draggable, not just the small midpoint squares.
+    for (int index : {1, 5})
+        regions.append({index, QRectF(rect.left() + radius, handles[index].y() - radius, std::max(0.0, rect.width() - radius * 2), radius * 2)});
+    for (int index : {3, 7})
+        regions.append({index, QRectF(handles[index].x() - radius, rect.top() + radius, radius * 2, std::max(0.0, rect.height() - radius * 2))});
+    return regions;
+}
+
+// A grabbed handle or edge resizes; inside a frame smaller than the canvas, a drag moves it; anywhere else it draws a
+// new one.
+void CanvasView::beginCropDrag(QPointF point) {
+    if (!session_ || !session_->document()) return;
+    const QPointF pixel = documentPoint(point);
+    const QRectF rect = session_->visibleCropRect();
+    CropMath::Drag drag{pixel, rect, CropMath::Drag::Mode::Create, 0};
+    const auto regions = cropResizeRegions();
+    const auto hit = std::find_if(regions.begin(), regions.end(), [&](const auto& region) { return region.second.contains(point); });
+    const QRectF canvas(QPointF(0, 0), documentSize());
+    if (hit != regions.end()) {
+        drag.mode = CropMath::Drag::Mode::Resize;
+        drag.handle = hit->first;
+    } else if (session_->cropRect() && session_->cropRect()->contains(pixel) && rect != canvas) {
+        drag.mode = CropMath::Drag::Mode::Move;
+    } else {
+        session_->cancelCrop();
+    }
+    cropDrag_ = drag;
+    CropMath::Snap snap;
+    session_->cropSnapTargets(snap.xs, snap.ys);
+    snap.tolerance = Theme::size(QStringLiteral("size.crop.snapDistance")) / std::max(viewport_.zoom(), 0.0001);
+    cropSnap_ = snap;
+    if (drag.mode == CropMath::Drag::Mode::Move) setCursor(Qt::ClosedHandCursor);
+}
+
+// Alt keeps the frame's center fixed; edges snap to nearby layer and canvas edges unless Ctrl is held.
+void CanvasView::dragCrop(QPointF point, Qt::KeyboardModifiers modifiers) {
+    if (!cropDrag_ || !session_ || !session_->document()) return;
+    const QPointF pixel = documentPoint(point);
+    const bool symmetric = modifiers & Qt::AltModifier;
+    const auto ratio = session_->cropRatio();
+    QRectF next = cropDrag_->updated(pixel, ratio, symmetric);
+    if (cropSnap_ && session_->snappingEnabled && !(modifiers & Qt::ControlModifier))
+        next = cropSnap_->apply(next, *cropDrag_, pixel, ratio, symmetric);
+    session_->setCropRect(next);
+}
+
+// Escape cancels the frame and Enter crops to it.
+bool CanvasView::handleCropKey(int key) {
+    if (tool_ != Tool::Crop || !session_) return false;
+    if (key == Qt::Key_Escape) {
+        cropDrag_.reset();
+        session_->cancelCrop();
+        return true;
+    }
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        cropDrag_.reset();
+        session_->commitCrop();
+        return true;
+    }
+    return false;
 }
 
 } // namespace pe

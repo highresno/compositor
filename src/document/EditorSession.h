@@ -308,6 +308,21 @@ public:
     QRect trimRect(const TrimOptions& options) const;
     bool trim(const TrimOptions& options);
 
+    // MARK: Crop tool (Crop.swift)
+    // The frame while the Crop tool is chosen: it starts at the selection's bounds, or else the whole canvas. Without
+    // one (after Cancel) the tool shows the canvas.
+    const std::optional<QRectF>& cropRect() const { return cropRect_; }
+    QRectF visibleCropRect() const;
+    void setCropRect(const QRectF& rect);
+    const QString& cropRatioChoice() const { return cropRatioChoice_; }
+    // "Free", "Canvas" or "w:h"; the frame takes the new shape around its middle.
+    void setCropRatioChoice(const QString& choice);
+    std::optional<double> cropRatio() const;
+    void startCrop();  // The Crop tool was chosen.
+    void cancelCrop();
+    bool commitCrop(); // "Crop": the canvas becomes the frame; artwork outside it stays, as Canvas Size leaves it.
+    void cropSnapTargets(QList<double>& xs, QList<double>& ys) const;
+
     // MARK: Colors (ColorPalette.swift). The foreground color is the Brush's.
     QColor foregroundColor() const { return brushSettings_.color; }
     QColor backgroundColor() const { return backgroundColor_; }
@@ -341,6 +356,7 @@ signals:
     void paletteChanged();
     void colorPickerChanged(); // Opened, closed, or its color moved.
     void selectionDraftChanged(); // The outline being drawn changed.
+    void cropChanged();           // The crop frame or its ratio changed.
 
 private:
     std::optional<Document> document_;
@@ -369,6 +385,8 @@ private:
     double brushPressure_ = 1;
     std::optional<std::pair<QPointF, QUuid>> lastBrushPoint_;
     std::optional<LassoDraft> lassoDraft_;
+    std::optional<QRectF> cropRect_;
+    QString cropRatioChoice_ = QStringLiteral("Free");
     std::optional<PixelClipboard> pixelClipboard_;
     QList<QUuid> copiedLayers_;
     QList<QUuid> wholeLayerIDs() const; // Selected layers, leaving out any inside a selected folder.
