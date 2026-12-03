@@ -110,12 +110,18 @@ void EditorSession::commitTransform() {
             this->edit(QStringLiteral("Transform Layers"), [&](Document& doc) {
                 for (auto it = edit.originals.cbegin(); it != edit.originals.cend(); ++it) {
                     const LayerTransform moved = following(it.value(), edit.box, edit.draft);
-                    if (Layer* layer = doc.layer(it.key()); layer && moved.isValid()) layer->transform = moved;
+                    if (Layer* layer = doc.layer(it.key()); layer && moved.isValid()) {
+                        layer->transform = moved;
+                        redrawScaledShape(*layer);
+                    }
                 }
             });
         } else {
             this->edit(QStringLiteral("Transform Layer"), [&](Document& doc) {
-                if (Layer* layer = doc.layer(edit.layerID)) layer->transform = edit.draft;
+                if (Layer* layer = doc.layer(edit.layerID)) {
+                    layer->transform = edit.draft;
+                    redrawScaledShape(*layer);
+                }
             });
         }
     }

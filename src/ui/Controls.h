@@ -51,9 +51,14 @@ public:
     void setValue(int value); // Shown without signalling.
     int value() const { return value_; }
     void setFieldToolTip(const QString& tip);
+    // The slider covers everyday values; typing or scrubbing reaches the whole range.
+    void setSliderMaximum(int maximum);
     QLineEdit* field() const { return field_; }
 signals:
     void valueEdited(int value);
+    // A slider drag or a scrub, so its changes can be one undo step.
+    void dragStarted();
+    void dragFinished();
 
 private:
     void apply(int value);

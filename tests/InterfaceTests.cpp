@@ -19,6 +19,7 @@
 #include "ui/CameraRawPanel.h"
 #include "ui/EffectsPanel.h"
 #include "ui/Controls.h"
+#include "ui/Controls.h"
 #include "ui/ProjectTabs.h"
 #include "ui/ToolHeaderBar.h"
 
@@ -1329,6 +1330,48 @@ private slots:
         shoot(window_.get(), "object-selection");
         QTest::keyClick(canvas, Qt::Key_Tab);
         QCOMPARE(session().wandMode(), WandMode::Wand);
+    }
+
+    void shapeToolDrawsAndEditsShapes() {
+        window_->canvas()->fit(true);
+        window_->selectTool(Tool::Shape);
+        session().setPaletteColor(QColor(230, 120, 40), false);
+        auto* bar = window_->findChild<QWidget*>(QStringLiteral("ShapeControls"));
+        QVERIFY(bar && bar->isVisible());
+        CanvasView* canvas = window_->canvas();
+        const auto drag = [&](QPointF a, QPointF b) {
+            const QPoint from = canvas->viewPoint(a).toPoint(), to = canvas->viewPoint(b).toPoint();
+            QTest::mousePress(canvas, Qt::LeftButton, {}, from);
+            QTest::mouseMove(canvas, to);
+            QTest::mouseRelease(canvas, Qt::LeftButton, {}, to);
+        };
+        drag(QPointF(40, 40), QPointF(220, 160));
+        QVERIFY(session().activeLayer() && liveShape(*session().activeLayer()));
+        // The bar edits the new rectangle.
+        auto* radius = bar->findChild<NumberControl*>(QStringLiteral("ShapeRadius"));
+        auto* stroke = bar->findChild<NumberControl*>(QStringLiteral("ShapeStrokeWidth"));
+        QVERIFY(radius && radius->isVisible() && stroke && stroke->isVisible());
+        emit radius->valueEdited(30);
+        emit stroke->valueEdited(8);
+        QCOMPARE(liveShape(*session().activeLayer())->cornerRadius, 30.0);
+        QCOMPARE(liveShape(*session().activeLayer())->strokeWidth, 8.0);
+        // Tab goes to Ellipse, then Line, whose bar shows the line's settings.
+        QTest::keyClick(canvas, Qt::Key_Tab);
+        QCOMPARE(session().shapeKind(), ShapeKind::Ellipse);
+        drag(QPointF(240, 60), QPointF(360, 180));
+        QTest::keyClick(canvas, Qt::Key_Tab);
+        QCOMPARE(session().shapeKind(), ShapeKind::Line);
+        auto* lineWidth = bar->findChild<NumberControl*>(QStringLiteral("ShapeLineWidth"));
+        QVERIFY(lineWidth && lineWidth->isVisible() && !radius->isVisible());
+        emit lineWidth->valueEdited(6);
+        auto* style = bar->findChild<QComboBox*>(QStringLiteral("ShapeLineStyle"));
+        QVERIFY(style);
+        session().setDisplayedLineStyle(ShapeLineStyle::Dashed);
+        drag(QPointF(30, 250), QPointF(370, 250));
+        const auto line = liveShape(*session().activeLayer());
+        QVERIFY(line && line->kind == ShapeKind::Line && line->lineStyle == ShapeLineStyle::Dashed);
+        QCOMPARE(session().document()->layers.size(), qsizetype(4));
+        shoot(window_.get(), "shape-window");
     }
 
     void gradientToolDragsAndApplies() {

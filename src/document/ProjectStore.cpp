@@ -354,6 +354,8 @@ LoadResult load(const QString& packagePath) {
 
         for (auto it = record.begin(); it != record.end(); ++it)
             if (!kLayerKeys.contains(it.key())) layer.extra.insert(it.key(), it.value());
+        // A saved shape is the shape its pixels show.
+        if (layer.hasShape() && !layer.image.isNull()) layer.shapeImageKey = layer.image.cacheKey();
         for (const QString& name : extraFileNames(layer.extra)) {
             const auto data = readAsset(images, name, result.error);
             if (!data) return result;
@@ -407,6 +409,8 @@ QString save(const Document& doc, const QString& packagePath) {
     QMap<QString, QByteArray> files;
     for (const Layer& layer : doc.layers) {
         QJsonObject record = layer.extra;
+        // A shape whose pixels were since changed some other way is saved as the pixels alone.
+        if (layer.hasShape() && (layer.image.isNull() || layer.image.cacheKey() != layer.shapeImageKey)) record.remove(QStringLiteral("shape"));
         const QString idText = uuidString(layer.id);
         record.insert(QStringLiteral("id"), idText);
         record.insert(QStringLiteral("name"), layer.name);

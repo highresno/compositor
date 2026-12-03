@@ -61,6 +61,9 @@ struct Layer {
 
     QJsonObject extra;                   // Manifest fields not modelled above.
     QMap<QString, QByteArray> extraFiles; // Files in images/ that `extra` refers to, by file name.
+    // The image a shape layer's shape drew (its cache key): once the pixels change some other way the layer is plain
+    // pixels (see liveShape). Not saved.
+    qint64 shapeImageKey = 0;
 
     bool hasAdjustment() const { return extra.contains(QStringLiteral("adjustment")); }
     bool hasText() const { return extra.contains(QStringLiteral("text")); }   // Editable text.

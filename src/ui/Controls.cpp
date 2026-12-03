@@ -66,7 +66,11 @@ NumberControl::NumberControl(const QString& title, int minimum, int maximum, boo
     label->setObjectName(QStringLiteral("ToolHeaderLabel"));
     label->setToolTip(tr("Drag sideways to change %1").arg(title));
     // Scrubbing moves a step a point; the fractional rest carries over so slow drags still move.
-    connect(label, &ScrubLabel::scrubStarted, this, [this] { scrubRest_ = 0; });
+    connect(label, &ScrubLabel::scrubStarted, this, [this] {
+        scrubRest_ = 0;
+        emit dragStarted();
+    });
+    connect(label, &ScrubLabel::scrubFinished, this, &NumberControl::dragFinished);
     connect(label, &ScrubLabel::scrubbed, this, [this](double delta) {
         scrubRest_ += delta;
         const int whole = int(std::trunc(scrubRest_));
@@ -84,6 +88,8 @@ NumberControl::NumberControl(const QString& title, int minimum, int maximum, boo
         connect(slider_, &QSlider::valueChanged, this, [this](int value) {
             if (!slider_->signalsBlocked()) apply(value);
         });
+        connect(slider_, &QSlider::sliderPressed, this, &NumberControl::dragStarted);
+        connect(slider_, &QSlider::sliderReleased, this, &NumberControl::dragFinished);
         row->addWidget(slider_);
     }
     field_ = new StepField(this);
@@ -109,6 +115,13 @@ NumberControl::NumberControl(const QString& title, int minimum, int maximum, boo
 }
 
 void NumberControl::setFieldToolTip(const QString& tip) { field_->setToolTip(tip); }
+
+void NumberControl::setSliderMaximum(int maximum) {
+    if (!slider_) return;
+    const QSignalBlocker block(slider_);
+    slider_->setMaximum(maximum);
+    slider_->setValue(value_);
+}
 
 void NumberControl::setValue(int value) {
     value_ = std::clamp(value, minimum_, maximum_);

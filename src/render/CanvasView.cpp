@@ -55,6 +55,7 @@ protected:
         paintDistances(painter);
         paintFilterHandles(painter);
         paintGradientLine(painter);
+        paintShapeDraft(painter);
         paintSampleRing(painter);
         const QList<QPointF> handles = canvas_->transformHandles();
         if (handles.size() == 8) {
@@ -259,6 +260,27 @@ private:
     // The crop frame: everything outside it shaded, a white edge, thirds, and square handles.
     // Progressive Blur's line, sharp end solid and blurred end a soft ring, with Radial's circle; RGB Split's Radial
     // center as a crosshair (TransformOverlay.swift drawProgressiveLine, drawRGBSplitCenter).
+    // The shape being dragged out, in the color it will be made in, with its inside stroke.
+    void paintShapeDraft(QPainter& painter) {
+        const auto& draft = session->shapeDraft();
+        if (!draft) return;
+        const bool line = draft->style.kind == ShapeKind::Line;
+        if (line ? (draft->rect.width() <= 0 && draft->rect.height() <= 0) : draft->rect.isEmpty()) return;
+        const double scale = canvas_->viewport().zoom();
+        if (line) {
+            const auto ends = session->shapeLineEnds();
+            if (!ends) return;
+            painter.save();
+            painter.setRenderHint(QPainter::Antialiasing);
+            strokeShapeLine(painter, canvas_->viewPoint(ends->first), canvas_->viewPoint(ends->second),
+                            std::max(1.0, draft->style.lineWidth.value_or(4) * scale), draft->style.lineStyle, draft->style.lineCap, draft->style.color);
+            painter.restore();
+            return;
+        }
+        const QRectF rect(canvas_->viewPoint(draft->rect.topLeft()), canvas_->viewPoint(draft->rect.bottomRight()));
+        paintShape(painter, draft->style, rect.normalized(), scale);
+    }
+
     // The pending gradient's line, its ends filled with their colors over gray; radial, a faint rim where it ends.
     void paintGradientLine(QPainter& painter) {
         const auto& line = session->gradientEdit();
@@ -528,6 +550,7 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::brushPainted, this, &CanvasView::brushPainted);
         connect(session_, &EditorSession::selectionDraftChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::gradientChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::shapeChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::cropChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::viewOptionsChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushSettingsChanged, overlay_, qOverload<>(&QWidget::update));
@@ -535,7 +558,7 @@ void CanvasView::setSession(EditorSession* session) {
             updateCursor();
             overlay_->update();
             // An effect's color in the picker previews on the layer as it moves.
-            if (session_->effectsEditing() && session_->colorPicker()) documentChanged();
+            if ((session_->effectsEditing() || session_->pickerPreviewsLayer()) && session_->colorPicker()) documentChanged();
         });
     }
     static_cast<CanvasOverlay*>(overlay_)->session = session;
@@ -800,6 +823,10 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && isSelectionTool()) selectionMouseDown(event->position(), event->modifiers(), 1);
     if (event->button() == Qt::LeftButton && tool_ == Tool::Crop) beginCropDrag(event->position());
     if (event->button() == Qt::LeftButton && tool_ == Tool::Gradient && session_) beginGradientDrag(event->position());
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Shape && session_ && session_->canEditLayers()) {
+        session_->beginShape(documentPoint(event->position()));
+        shapeDragging_ = session_->shapeDraft().has_value();
+    }
 }
 
 // Grabs an end of the pending line, or starts a new line at the pointer.
@@ -868,6 +895,20 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         }
         if (*progressiveDrag_) session_->moveProgressiveBlur(std::nullopt, point);
         else session_->moveProgressiveBlur(point, std::nullopt);
+        overlay_->update();
+        return;
+    }
+    if (shapeDragging_ && session_ && session_->shapeDraft()) {
+        // Unlike the Marquee, Alt has no other job here, so it draws from the center as in Photoshop.
+        session_->dragShape(documentPoint(event->position()), event->modifiers() & Qt::ShiftModifier, event->modifiers() & Qt::AltModifier);
+        const auto& draft = session_->shapeDraft();
+        if (draft->style.kind == ShapeKind::Line && draft->end) {
+            dragLabel_ = QStringLiteral("%1 px").arg(qRound(std::hypot(draft->end->x() - draft->anchor.x(), draft->end->y() - draft->anchor.y())));
+            dragLabelPoint_ = viewPoint(*draft->end);
+        } else {
+            dragLabel_ = QStringLiteral("%1 × %2 px").arg(qRound(draft->rect.width())).arg(qRound(draft->rect.height()));
+            dragLabelPoint_ = event->position();
+        }
         overlay_->update();
         return;
     }
@@ -966,6 +1007,13 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
         rgbSplitDrag_ = false;
         return;
     }
+    if (shapeDragging_ && event->button() == Qt::LeftButton) {
+        shapeDragging_ = false;
+        dragLabel_.clear();
+        if (session_) session_->finishShape();
+        overlay_->update();
+        return;
+    }
     if (gradientDrag_ && event->button() == Qt::LeftButton) {
         gradientDrag_.reset();
         if (session_) session_->endGradientDrag();
@@ -1010,6 +1058,10 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 bool CanvasView::focusNextPrevChild(bool next) {
+    if (tool_ == Tool::Shape && session_) {
+        session_->toggleShapeKind();
+        return true;
+    }
     if (tool_ == Tool::Wand && session_) {
         session_->setWandMode(session_->wandMode() == WandMode::Wand ? WandMode::Object : WandMode::Wand);
         return true;
@@ -1048,6 +1100,13 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         guideDragging_ = false;
         if (session_) session_->cancelGuideDrag();
         updateCursor();
+        return;
+    }
+    if (event->key() == Qt::Key_Escape && shapeDragging_) {
+        shapeDragging_ = false;
+        dragLabel_.clear();
+        if (session_) session_->cancelShape();
+        overlay_->update();
         return;
     }
     // A pending gradient: Enter applies it, Escape drops it.
@@ -1443,7 +1502,7 @@ void CanvasView::updateCursor() {
     else if (cameraRawToolArmed()) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Eyedropper) setCursor(eyedropperCursor());
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
-    else if (tool_ == Tool::Brush || tool_ == Tool::Gradient) setCursor(Qt::CrossCursor);
+    else if (tool_ == Tool::Brush || tool_ == Tool::Gradient || tool_ == Tool::Shape) setCursor(Qt::CrossCursor);
     else if (isSelectionTool()) {
         // Inside the selection in New mode, a drag moves the outline.
         const Qt::KeyboardModifiers held = QGuiApplication::queryKeyboardModifiers();

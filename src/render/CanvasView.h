@@ -178,7 +178,8 @@ private:
     std::optional<bool> progressiveDrag_; // Dragging Progressive Blur's line: true for its end, false for its start.
     bool cameraRawToolArmed() const;
     bool cameraRawDrag_ = false;
-    std::optional<bool> gradientDrag_;     // Dragging the pending gradient's line: true for its end, false for its start.
+    std::optional<bool> gradientDrag_;
+    bool shapeDragging_ = false;     // Dragging the pending gradient's line: true for its end, false for its start.
     void beginGradientDrag(QPointF point);          // A Camera Raw eyedropper, targeted drag or guide under way.
     bool rgbSplitDrag_ = false;           // Dragging RGB Split's Radial center, or Volumetric Light's light.
     void sampleColor(QPointF point);

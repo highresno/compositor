@@ -11,6 +11,7 @@
 #include "document/LayerEffects.h"
 #include "document/MagicWand.h"
 #include "document/Gradient.h"
+#include "document/Shape.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
 
@@ -227,6 +228,65 @@ public:
     void resolveGradient() { if (gradient_) commitGradient(); }
     // The colors it runs between, for the target (black and white on a mask) and the swatch.
     std::pair<QColor, QColor> gradientColors() const;
+
+    // MARK: Shape (ShapeTool.swift): rectangles, ellipses and lines dragged out on new layers that stay editable: the
+    // Shape bar recolors, strokes and rounds the selected one, and scaling it draws it again at the new size.
+    struct ShapeToolSettings {
+        double cornerRadius = 0;
+        bool smoothing = false;
+        double lineWidth = 4;
+        ShapeLineStyle lineStyle = ShapeLineStyle::Solid;
+        ShapeLineCap lineCap = ShapeLineCap::Square;
+        double strokeWidth = 0;
+        QColor strokeColor = Qt::black;
+    };
+    // A shape being dragged out, in whole document pixels, drawn with `style` (fixed when the drag starts).
+    struct ShapeDraft {
+        QPointF anchor;
+        QRectF rect;
+        std::optional<QPointF> end; // A line's other end.
+        ShapeStyle style;
+    };
+    ShapeKind shapeKind() const { return shapeKind_; }
+    void setShapeKind(ShapeKind kind); // shapeChanged
+    void toggleShapeKind();            // Shift-U and Tab: Rectangle, Ellipse, Line.
+    // The Shape tool opens on the kind of the selected shape, so a line isn't edited as a rectangle.
+    void adoptShapeKindFromSelection();
+    const ShapeToolSettings& shapeSettings() const { return shapeSettings_; }
+    const std::optional<ShapeDraft>& shapeDraft() const { return shapeDraft_; }
+    void beginShape(QPointF point);
+    // Shift makes a square or circle (or snaps a line to 45°); Alt grows the shape from its center.
+    void dragShape(QPointF point, bool square, bool fromCenter);
+    // The dragged line's ends, nudged onto the pixel grid for its width.
+    std::optional<std::pair<QPointF, QPointF>> shapeLineEnds() const;
+    void finishShape(); // A new layer above the active one ("Rectangle"…); a click without a drag makes nothing.
+    void cancelShape();
+    // The rectangle or ellipse, or the line, the bar edits: the only selected layer, still the shape it was drawn as.
+    const Layer* editingShapeLayer() const;
+    const Layer* editingLineLayer() const;
+    // What the bar shows and sets: the selected shape's values, otherwise the next shape's.
+    QColor displayedShapeFill() const;
+    QColor displayedShapeStroke() const;
+    double displayedStrokeWidth() const;
+    double displayedCornerRadius() const;
+    bool displayedShapeSmoothing() const;
+    double displayedLineWidth() const;
+    ShapeLineStyle displayedLineStyle() const;
+    ShapeLineCap displayedLineCap() const;
+    void setDisplayedStrokeWidth(double width);
+    void setDisplayedCornerRadius(double radius);
+    void setDisplayedShapeSmoothing(bool on);
+    void setDisplayedLineWidth(double width);
+    void setDisplayedLineStyle(ShapeLineStyle style);
+    void setDisplayedLineCap(ShapeLineCap cap);
+    // A slider or scrub drag is one "Shape Style" step.
+    void beginShapeStyleEdit();
+    void finishShapeStyleEdit();
+    // The Color Picker on the fill (the selected shape's, or the next shape's) or the stroke.
+    void openShapeFillPicker();
+    void openShapeStrokePicker();
+    // The picker's color shows on a layer as it moves (a shape's fill or stroke).
+    bool pickerPreviewsLayer() const { return pickerShape_ && !pickerShape_->layerID.isNull(); }
     // Where a Shift-click paints a straight line from: the end of the last stroke on the same layer.
     std::optional<QPointF> shiftLineStart() const;
 
@@ -594,6 +654,7 @@ signals:
     void objectSelected();
     void wandModeChanged();
     void gradientChanged(); // The settings, or a gradient started, moved or ended.
+    void shapeChanged();    // The kind, the settings, or the draft.
     void cameraRawReadoutChanged();
     void brushSettingsChanged();
     void paletteChanged();
@@ -622,6 +683,24 @@ private:
     std::optional<EffectRef> effectSelection_, effectsEditing_;
     std::optional<LayerEffects> effectsEditingOriginal_;
     std::optional<LayerEffectKind> pickerEffect_; // The Color Picker is open on this effect's color.
+    // The Color Picker is open on a shape's fill or stroke; a null layer is the next shape's stroke.
+    struct ShapePick {
+        bool fill = true;
+        QUuid layerID;
+    };
+    std::optional<ShapePick> pickerShape_;
+    ShapeKind shapeKind_ = ShapeKind::Rectangle;
+    ShapeToolSettings shapeSettings_;
+    std::optional<ShapeDraft> shapeDraft_;
+    // The fill last picked in the bar, and the foreground it was picked under: the next shape's fill until that changes.
+    std::optional<std::pair<QColor, QColor>> shapeFillChoice_;
+    QUuid shapeStyleEditLayerID_;
+    QColor nextShapeFill() const;
+    void changeLiveShape(const std::function<void(ShapeStyle&, LayerTransform&)>& change);
+    void applyShapeColor(const QColor& color, bool fill, const QUuid& layerID);
+    void closeShapeColorPicker(bool commit);
+    // Scaling a shape draws it again at its new size; a scaled line becomes plain pixels.
+    void redrawScaledShape(Layer& layer) const;
     // The subject (and depth) a model is finding for the open Rim Light or Volumetric Light, off the main thread.
     struct Found {
         QImage subject, depth;

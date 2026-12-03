@@ -39,6 +39,8 @@ private:
     QWidget* makeMoveControls();
     QWidget* makeGradientControls();
     void syncGradient();
+    QWidget* makeShapeControls();
+    void syncShape();
     void syncMove();
     void showAlignPopup();
     void syncBrush();
@@ -95,6 +97,21 @@ private:
     class NumberControl* gradientOpacity_ = nullptr;
     QLabel* gradientMask_ = nullptr;
     QWidget* gradientPending_ = nullptr;
+    // The Shape's bar.
+    QWidget* shape_ = nullptr;
+    SegmentedControl* shapeKind_ = nullptr;
+    QLabel* shapeFillLabel_ = nullptr;
+    QToolButton* shapeFill_ = nullptr;
+    QWidget* shapeStrokeGroup_ = nullptr;
+    QToolButton* shapeStroke_ = nullptr;
+    NumberControl* shapeStrokeWidth_ = nullptr;
+    QWidget* shapeLineGroup_ = nullptr;
+    NumberControl* shapeLineWidth_ = nullptr;
+    QComboBox* shapeLineStyle_ = nullptr;
+    QComboBox* shapeLineCap_ = nullptr;
+    QWidget* shapeRadiusGroup_ = nullptr;
+    NumberControl* shapeRadius_ = nullptr;
+    QCheckBox* shapeSmoothing_ = nullptr;
     class QCheckBox* sampleRing_ = nullptr;
     QComboBox* cropRatio_ = nullptr;
     QLabel* cropSize_ = nullptr;

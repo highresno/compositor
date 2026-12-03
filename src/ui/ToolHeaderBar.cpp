@@ -20,6 +20,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPainterPathStroker>
 #include <QStackedWidget>
 #include <QToolButton>
 #include <cmath>
@@ -68,6 +69,8 @@ ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
     pages_->addWidget(eyedropper_);
     gradient_ = makeGradientControls();
     pages_->addWidget(gradient_);
+    shape_ = makeShapeControls();
+    pages_->addWidget(shape_);
     layout->addWidget(pages_, 1);
     // The Mode picker shows Shift (add) and Alt (subtract) while they're held.
     qApp->installEventFilter(this);
@@ -106,6 +109,11 @@ void ToolHeaderBar::setSession(EditorSession* session) {
         connect(session_, &EditorSession::paletteChanged, this, &ToolHeaderBar::syncGradient);
         connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncGradient);
         connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncGradient);
+        connect(session_, &EditorSession::shapeChanged, this, &ToolHeaderBar::syncShape);
+        connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncShape);
+        connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncShape);
+        connect(session_, &EditorSession::paletteChanged, this, &ToolHeaderBar::syncShape);
+        connect(session_, &EditorSession::colorPickerChanged, this, &ToolHeaderBar::syncShape);
         connect(session_, &EditorSession::viewOptionsChanged, this, [this] {
             const QSignalBlocker block(sampleRing_);
             sampleRing_->setChecked(session_->showsSampleRing());
@@ -118,6 +126,7 @@ void ToolHeaderBar::setSession(EditorSession* session) {
     syncCrop();
     syncMove();
     syncGradient();
+    syncShape();
 }
 
 void ToolHeaderBar::setTool(Tool tool) {
@@ -126,9 +135,11 @@ void ToolHeaderBar::setTool(Tool tool) {
     pages_->setCurrentWidget(tool == Tool::Brush ? brush_ : selecting ? selection_ : tool == Tool::Crop ? crop_
                                                                               : tool == Tool::Move ? move_
                                                                               : tool == Tool::Eyedropper ? eyedropper_
-                                                                              : tool == Tool::Gradient   ? gradient_ : empty_);
+                                                                              : tool == Tool::Gradient   ? gradient_
+                                                                              : tool == Tool::Shape      ? shape_ : empty_);
     syncBrush();
     syncGradient();
+    syncShape();
     syncSelection();
     syncCrop();
     syncMove();
@@ -979,6 +990,212 @@ void ToolHeaderBar::syncGradient() {
     gradientMask_->setVisible(session_->isMaskSelected());
     gradientPending_->setVisible(session_->gradientEdit().has_value());
     gradient_->setEnabled(session_->document().has_value());
+}
+
+namespace {
+
+// A stretch of line in a style, or the end of a thick line with a cap, for the Shape bar's menus.
+QIcon lineSample(std::optional<ShapeLineStyle> style, std::optional<ShapeLineCap> cap, const QColor& ink) {
+    const QSize size = style ? QSize(int(Theme::size(QStringLiteral("size.toolHeader.lineSampleWidth"))),
+                                     int(Theme::size(QStringLiteral("size.toolHeader.lineSampleHeight"))))
+                             : QSize(18, 14);
+    QPixmap pixmap(size * 2);
+    pixmap.setDevicePixelRatio(2);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    if (style) {
+        strokeShapeLine(painter, QPointF(2, size.height() / 2.0), QPointF(size.width() - 2, size.height() / 2.0), 2, *style,
+                        ShapeLineCap::Round, ink);
+    } else {
+        QPainterPath center;
+        center.moveTo(0, 7);
+        center.lineTo(10, 7);
+        QPainterPathStroker stroker;
+        stroker.setWidth(11);
+        stroker.setCapStyle(*cap == ShapeLineCap::Round ? Qt::RoundCap : Qt::SquareCap);
+        painter.setPen(QPen(ink, 1.5));
+        painter.drawPath(stroker.createStroke(center));
+        painter.drawPath(center);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ink);
+        painter.drawEllipse(QPointF(10, 7), 2, 2);
+    }
+    return QIcon(pixmap);
+}
+
+void showSwatch(QToolButton* swatch, const QColor& color) {
+    swatch->setStyleSheet(QStringLiteral("QToolButton { background: %1; border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 4px; }")
+                              .arg(color.name()));
+}
+
+} // namespace
+
+// The Shape's bar (ShapeControls.swift): the kind, the fill (a line's color), and a rectangle's or ellipse's inside
+// stroke and corner radius, or a line's width, dashes and caps. With a shape selected they edit it; otherwise the next.
+QWidget* ToolHeaderBar::makeShapeControls() {
+    auto* page = new QWidget(pages_);
+    page->setObjectName(QStringLiteral("ShapeControls"));
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(token("size.toolHeader.groupSpacing"));
+    const auto group = [page]() {
+        auto* widget = new QWidget(page);
+        auto* layout = new QHBoxLayout(widget);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(token("size.toolHeader.controlSpacing"));
+        return std::pair(widget, layout);
+    };
+    const auto swatchButton = [page](const QString& name) {
+        auto* button = new QToolButton(page);
+        button->setObjectName(name);
+        button->setFixedSize(token("size.toolHeader.shapeSwatch"), token("size.toolHeader.shapeSwatch"));
+        button->setFocusPolicy(Qt::NoFocus);
+        return button;
+    };
+    const auto styleDrag = [this](NumberControl* control) {
+        connect(control, &NumberControl::dragStarted, this, [this] { if (session_) session_->beginShapeStyleEdit(); });
+        connect(control, &NumberControl::dragFinished, this, [this] { if (session_) session_->finishShapeStyleEdit(); });
+    };
+
+    shapeKind_ = new SegmentedControl({tr("Rectangle"), tr("Ellipse"), tr("Line")}, page);
+    shapeKind_->setObjectName(QStringLiteral("ShapeKind"));
+    shapeKind_->setToolTip(tr("Shift-U (or Tab) steps through Rectangle, Ellipse and Line"));
+    connect(shapeKind_, &SegmentedControl::picked, this, [this](int index) {
+        if (session_) session_->setShapeKind(index == 0 ? ShapeKind::Rectangle : index == 1 ? ShapeKind::Ellipse : ShapeKind::Line);
+    });
+    row->addWidget(shapeKind_, 0, Qt::AlignVCenter);
+
+    {
+        auto [widget, layout] = group();
+        shapeFillLabel_ = new QLabel(tr("Fill"), widget);
+        shapeFillLabel_->setObjectName(QStringLiteral("ToolHeaderLabel"));
+        layout->addWidget(shapeFillLabel_);
+        shapeFill_ = swatchButton(QStringLiteral("ShapeFill"));
+        shapeFill_->setAccessibleName(tr("Fill color"));
+        connect(shapeFill_, &QToolButton::clicked, this, [this] { if (session_) session_->openShapeFillPicker(); });
+        layout->addWidget(shapeFill_);
+        row->addWidget(widget);
+    }
+    {
+        auto [widget, layout] = group();
+        shapeStrokeGroup_ = widget;
+        auto* label = new QLabel(tr("Stroke"), widget);
+        label->setObjectName(QStringLiteral("ToolHeaderLabel"));
+        layout->addWidget(label);
+        shapeStroke_ = swatchButton(QStringLiteral("ShapeStroke"));
+        shapeStroke_->setAccessibleName(tr("Stroke color"));
+        connect(shapeStroke_, &QToolButton::clicked, this, [this] { if (session_) session_->openShapeStrokePicker(); });
+        layout->addWidget(shapeStroke_);
+        shapeStrokeWidth_ = new NumberControl(tr("Width"), 0, 5000, true, QStringLiteral("px"), widget);
+        shapeStrokeWidth_->setObjectName(QStringLiteral("ShapeStrokeWidth"));
+        shapeStrokeWidth_->setSliderMaximum(50);
+        shapeStrokeWidth_->setFieldToolTip(tr("Stroke drawn inside the shape, in pixels. 0 draws none"));
+        connect(shapeStrokeWidth_, &NumberControl::valueEdited, this, [this](int value) { if (session_) session_->setDisplayedStrokeWidth(value); });
+        styleDrag(shapeStrokeWidth_);
+        layout->addWidget(shapeStrokeWidth_);
+        row->addWidget(widget);
+    }
+    {
+        auto [widget, layout] = group();
+        shapeLineGroup_ = widget;
+        layout->setSpacing(token("size.toolHeader.groupSpacing"));
+        shapeLineWidth_ = new NumberControl(tr("Width"), 1, 5000, true, QStringLiteral("px"), widget);
+        shapeLineWidth_->setObjectName(QStringLiteral("ShapeLineWidth"));
+        shapeLineWidth_->setSliderMaximum(50);
+        connect(shapeLineWidth_, &NumberControl::valueEdited, this, [this](int value) { if (session_) session_->setDisplayedLineWidth(value); });
+        styleDrag(shapeLineWidth_);
+        layout->addWidget(shapeLineWidth_);
+        const QColor ink = palette().color(QPalette::WindowText);
+        auto* styleLabel = new QLabel(tr("Style"), widget);
+        styleLabel->setObjectName(QStringLiteral("ToolHeaderLabel"));
+        layout->addWidget(styleLabel);
+        shapeLineStyle_ = new QComboBox(widget);
+        shapeLineStyle_->setObjectName(QStringLiteral("ShapeLineStyle"));
+        shapeLineStyle_->setIconSize(QSize(token("size.toolHeader.lineSampleWidth"), token("size.toolHeader.lineSampleHeight")));
+        for (ShapeLineStyle style : {ShapeLineStyle::Solid, ShapeLineStyle::Dotted, ShapeLineStyle::Dashed, ShapeLineStyle::LongDash}) {
+            shapeLineStyle_->addItem(lineSample(style, std::nullopt, ink), QString(), int(style));
+            shapeLineStyle_->setItemData(shapeLineStyle_->count() - 1, shapeLineStyleName(style), Qt::AccessibleTextRole);
+            shapeLineStyle_->setItemData(shapeLineStyle_->count() - 1, shapeLineStyleName(style), Qt::ToolTipRole);
+        }
+        connect(shapeLineStyle_, qOverload<int>(&QComboBox::activated), this, [this](int index) {
+            if (session_) session_->setDisplayedLineStyle(ShapeLineStyle(shapeLineStyle_->itemData(index).toInt()));
+        });
+        layout->addWidget(shapeLineStyle_);
+        auto* capLabel = new QLabel(tr("Cap"), widget);
+        capLabel->setObjectName(QStringLiteral("ToolHeaderLabel"));
+        layout->addWidget(capLabel);
+        shapeLineCap_ = new QComboBox(widget);
+        shapeLineCap_->setObjectName(QStringLiteral("ShapeLineCap"));
+        for (ShapeLineCap cap : {ShapeLineCap::Square, ShapeLineCap::Round})
+            shapeLineCap_->addItem(lineSample(std::nullopt, cap, ink), shapeLineCapName(cap), int(cap));
+        connect(shapeLineCap_, qOverload<int>(&QComboBox::activated), this, [this](int index) {
+            if (session_) session_->setDisplayedLineCap(ShapeLineCap(shapeLineCap_->itemData(index).toInt()));
+        });
+        layout->addWidget(shapeLineCap_);
+        row->addWidget(widget);
+    }
+    {
+        auto [widget, layout] = group();
+        shapeRadiusGroup_ = widget;
+        layout->setSpacing(token("size.toolHeader.groupSpacing"));
+        shapeRadius_ = new NumberControl(tr("Radius"), 0, 5000, true, QStringLiteral("px"), widget);
+        shapeRadius_->setObjectName(QStringLiteral("ShapeRadius"));
+        shapeRadius_->setSliderMaximum(200);
+        shapeRadius_->setFieldToolTip(tr("Round the rectangle's corners by this many pixels; 0 keeps them square"));
+        connect(shapeRadius_, &NumberControl::valueEdited, this, [this](int value) { if (session_) session_->setDisplayedCornerRadius(value); });
+        styleDrag(shapeRadius_);
+        layout->addWidget(shapeRadius_);
+        shapeSmoothing_ = new QCheckBox(tr("Smooth Corners"), widget);
+        shapeSmoothing_->setObjectName(QStringLiteral("ShapeSmoothing"));
+        shapeSmoothing_->setFocusPolicy(Qt::NoFocus);
+        connect(shapeSmoothing_, &QCheckBox::toggled, this, [this](bool on) { if (session_) session_->setDisplayedShapeSmoothing(on); });
+        layout->addWidget(shapeSmoothing_);
+        row->addWidget(widget);
+    }
+    row->addStretch(1);
+    return page;
+}
+
+void ToolHeaderBar::syncShape() {
+    if (!shape_ || !session_) return;
+    const ShapeKind kind = session_->shapeKind();
+    shapeKind_->setCurrent(kind == ShapeKind::Rectangle ? 0 : kind == ShapeKind::Ellipse ? 1 : 2);
+    // A selected rectangle or ellipse takes the fill, stroke and radius unless Line is chosen; the line bar is the
+    // line being drawn, then the line just made.
+    const Layer* shapeLayer = session_->editingShapeLayer();
+    const bool editsSelection = shapeLayer && kind != ShapeKind::Line;
+    const bool editsLine = session_->editingLineLayer() && (kind == ShapeKind::Line || !shapeLayer);
+    const bool showsLine = kind == ShapeKind::Line || editsLine;
+    const bool showsStroke = !showsLine && (editsSelection || kind != ShapeKind::Line);
+    bool showsRadius = !showsLine;
+    if (showsRadius) {
+        const auto style = shapeLayer ? liveShape(*shapeLayer) : std::nullopt;
+        showsRadius = style ? style->kind == ShapeKind::Rectangle : kind == ShapeKind::Rectangle;
+    }
+    shapeFillLabel_->setText(showsStroke ? tr("Fill") : tr("Color"));
+    shapeFill_->setToolTip(editsLine ? tr("Color of the selected line")
+                           : kind == ShapeKind::Line ? tr("Color of the next line")
+                           : editsSelection ? tr("Fill color of the selected shape")
+                                            : tr("Shapes fill with the foreground color; click to change it"));
+    showSwatch(shapeFill_, session_->displayedShapeFill());
+    showSwatch(shapeStroke_, session_->displayedShapeStroke());
+    shapeStrokeGroup_->setVisible(showsStroke);
+    shapeLineGroup_->setVisible(showsLine);
+    shapeRadiusGroup_->setVisible(showsRadius);
+    shapeStrokeWidth_->setValue(int(std::lround(session_->displayedStrokeWidth())));
+    shapeLineWidth_->setValue(int(std::lround(session_->displayedLineWidth())));
+    shapeLineStyle_->setCurrentIndex(shapeLineStyle_->findData(int(session_->displayedLineStyle())));
+    shapeLineCap_->setCurrentIndex(shapeLineCap_->findData(int(session_->displayedLineCap())));
+    shapeRadius_->setValue(int(std::lround(session_->displayedCornerRadius())));
+    {
+        const QSignalBlocker block(shapeSmoothing_);
+        shapeSmoothing_->setChecked(session_->displayedShapeSmoothing());
+    }
+    shapeSmoothing_->setEnabled(session_->displayedCornerRadius() > 0);
+    shapeSmoothing_->setToolTip(session_->displayedCornerRadius() <= 0 ? tr("Set a radius above 0 to use smooth corners.")
+                                                                       : tr("Use smooth squircle corners at 60% smoothing"));
+    shape_->setEnabled(session_->document().has_value());
 }
 
 } // namespace pe

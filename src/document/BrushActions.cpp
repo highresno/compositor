@@ -244,6 +244,10 @@ void EditorSession::openColorPicker(bool background) {
 
 void EditorSession::closeColorPicker(bool commit) {
     if (!colorPicker_) return;
+    if (pickerShape_) {
+        closeShapeColorPicker(commit);
+        return;
+    }
     const std::unique_ptr<ColorPickerState> picker = std::move(colorPicker_);
     // On an effect's color: OK sets it on the effect being edited.
     if (const auto effect = std::exchange(pickerEffect_, std::nullopt)) {
@@ -260,7 +264,7 @@ void EditorSession::sampleIntoColorPicker(const QColor& color) {
     if (!colorPicker_ || !color.isValid()) return;
     colorPicker_->pick(color);
     emit colorPickerChanged();
-    if (pickerEffect_) emit canvasPreviewChanged();
+    if (pickerEffect_ || pickerShape_) emit canvasPreviewChanged();
 }
 
 void EditorSession::sampleForeground(const QColor& color) {

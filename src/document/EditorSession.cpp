@@ -254,6 +254,14 @@ Document EditorSession::displayDocument() const {
             effects.setColor(*pickerEffect_, colorPicker_->color());
             setLayerEffects(*layer, effects);
         }
+    // The Color Picker on a shape's fill or stroke redraws it in the color being picked.
+    if (pickerPreviewsLayer() && colorPicker_)
+        if (Layer* layer = shown.layer(pickerShape_->layerID))
+            if (auto style = liveShape(*layer)) {
+                if (pickerShape_->fill) style->color = colorPicker_->color();
+                else if (style->strokeWidth > 0) style->setStroke(style->strokeWidth, colorPicker_->color());
+                layer->image = shapeImage(*style, layer->image.size());
+            }
     if (brush_)
         if (Layer* layer = shown.layer(brush_->layerID())) {
             if (brush_->isMask()) {

@@ -479,8 +479,13 @@ QWidget* MainWindow::divider(Qt::Orientation orientation) {
 }
 
 void MainWindow::selectTool(Tool tool) {
-    // Switching tools applies a pending gradient, as in Photoshop.
-    if (tool != tool_ && session_) session_->resolveGradient();
+    // Switching tools applies a pending gradient, as in Photoshop, and drops a shape being drawn; the Shape tool opens
+    // on the kind of the selected shape.
+    if (tool != tool_ && session_) {
+        session_->resolveGradient();
+        session_->cancelShape();
+        if (tool == Tool::Shape) session_->adoptShapeKindFromSelection();
+    }
     tool_ = tool;
     rail_->setCurrentTool(tool);
     header_->setTool(tool);
@@ -1118,6 +1123,14 @@ void MainWindow::buildMenus() {
         });
         addAction(action);
     }
+    // Shift-U: the Shape tool's next shape.
+    auto* nextShape = new QAction(this);
+    nextShape->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_U));
+    connect(nextShape, &QAction::triggered, this, [this] {
+        if (tool_ == Tool::Shape) session_->toggleShapeKind();
+        else selectTool(Tool::Shape);
+    });
+    addAction(nextShape);
     // D and X: default colors and swap.
     auto* resetColors = new QAction(this);
     resetColors->setShortcut(QKeySequence(Qt::Key_D));
@@ -1173,7 +1186,9 @@ void MainWindow::searchCommands() {
         {tr("Clone Stamp"), Tool::CloneStamp, {}},
         {tr("Blur"), Tool::Blur, {}},
         {tr("Gradient"), Tool::Gradient, {}},
-        {tr("Shape"), Tool::Shape, {}},
+        {tr("Rectangle"), Tool::Shape, [this] { session_->setShapeKind(ShapeKind::Rectangle); }},
+        {tr("Ellipse"), Tool::Shape, [this] { session_->setShapeKind(ShapeKind::Ellipse); }},
+        {tr("Line"), Tool::Shape, [this] { session_->setShapeKind(ShapeKind::Line); }},
         {tr("Type"), Tool::Type, {}},
         {tr("Eyedropper"), Tool::Eyedropper, {}},
         {tr("Hand"), Tool::Hand, {}},
