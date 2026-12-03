@@ -347,7 +347,7 @@ private slots:
             QCOMPARE(Adjustments::apply(solid(QColor(90, 150, 210), QSize(8, 8)), *back),
                      Adjustments::apply(solid(QColor(90, 150, 210), QSize(8, 8)), value));
         }
-        QVERIFY(!AdjustmentJson::decode(QJsonObject{{"kind", "Gaussian Blur"}}));
+        QVERIFY(!AdjustmentJson::decode(QJsonObject{{"kind", "Camera Raw"}}));
         QVERIFY(!AdjustmentJson::decode(QJsonObject{{"kind", "Exposure"}, {"exposureSettings", QJsonObject{{"exposure", 99}}}}));
     }
 

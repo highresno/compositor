@@ -37,6 +37,7 @@ add_library(pe_core STATIC
     src/document/LayerDistances.cpp
     src/document/ImageExport.cpp
     src/document/Adjustments.cpp
+    src/document/Filters.cpp
     src/document/AdjustmentJson.cpp
     src/document/AdjustmentActions.cpp
     src/document/Viewport.cpp
@@ -114,7 +115,7 @@ foreach(target IN ITEMS pe_core pe_ui ${APP_TARGET})
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests)
+foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
     if(MSVC)

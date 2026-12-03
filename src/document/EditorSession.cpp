@@ -254,8 +254,10 @@ Document EditorSession::displayDocument() const {
             }
         }
     if (adjustment_ && !adjustment_->shown.isNull())
-        if (Layer* layer = shown.layer(adjustment_->layerID); layer && layer->image.cacheKey() == adjustment_->original.cacheKey())
+        if (Layer* layer = shown.layer(adjustment_->layerID); layer && layer->image.cacheKey() == adjustment_->layerKey) {
             layer->image = adjustment_->shown;
+            if (adjustment_->transform) layer->transform = *adjustment_->transform;
+        }
     if (transform_ && transform_->corners) {
         applyDistortPreview(shown);
     } else if (transform_) {

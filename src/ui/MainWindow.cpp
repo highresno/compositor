@@ -833,10 +833,11 @@ void MainWindow::buildMenus() {
                                return session_->releasesSelectedClipping() ? tr("Release &Clipping Mask") : tr("Create &Clipping Mask");
                            }});
     layer->addSeparator();
-    // The Image menu's adjustments, in its order.
+    // The Image menu's adjustments, then the Filter menu's filters, each in its menu's order.
     adjustmentMenu_ = layer->addMenu(tr("New &Adjustment Layer"));
-    for (int i = 0; i <= int(AdjustmentKind::Invert); ++i) {
+    for (int i = 0; i <= int(lastAdjustmentKind); ++i) {
         const AdjustmentKind kind = AdjustmentKind(i);
+        if (kind == AdjustmentKind::GaussianBlur) adjustmentMenu_->addSeparator();
         QAction* action = adjustmentMenu_->addAction(adjustmentName(kind) + (kind == AdjustmentKind::Invert ? QString() : QStringLiteral("…")));
         connect(action, &QAction::triggered, this, [this, kind] { addAdjustmentLayer(kind); });
     }
@@ -920,7 +921,25 @@ void MainWindow::buildMenus() {
         addSelectAction(tr("&Feather…"), {}, [this] { askSelectionAmount(SelectionAmount::Feather); },
                         [this] { return session_->canModifySelection(); });
     }
-    menuBar()->addMenu(tr("Fil&ter"));
+    QMenu* filter = menuBar()->addMenu(tr("Fil&ter"));
+    {
+        // Last Filter: Ctrl+Alt+F, as Photoshop has it on Windows (the original's ⌃⌘F); Ctrl+F searches commands.
+        QAction* last = add(filter, tr("&Last Filter"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_F)}, [this] { session_->repeatLastFilter(); },
+                            false);
+        last->setObjectName(QStringLiteral("filter.last"));
+        layerActions_.append({last, [this] { return session_->canRepeatLastFilter(); }});
+        titledActions_.append({last, [this] {
+                                   const auto kind = session_->lastFilter();
+                                   return kind ? tr("&Last Filter: %1").arg(adjustmentName(*kind)) : tr("&Last Filter");
+                               }});
+        filter->addSeparator();
+        for (int i = int(lastImageAdjustment) + 1; i <= int(lastAdjustmentKind); ++i) {
+            const AdjustmentKind kind = AdjustmentKind(i);
+            QAction* action = add(filter, adjustmentName(kind) + QStringLiteral("…"), {}, [this, kind] { beginAdjustment(kind); }, false);
+            action->setObjectName(QStringLiteral("filter.") + adjustmentName(kind));
+            layerActions_.append({action, [this, kind] { return session_->canFilter(kind); }});
+        }
+    }
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
     add(view, tr("&Search Commands…"), {QKeySequence(Qt::CTRL | Qt::Key_F)}, &MainWindow::searchCommands, false);

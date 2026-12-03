@@ -243,6 +243,16 @@ public:
         // layer, as one undo step from opening to OK, and `original` is what's under it, for Levels' histogram.
         bool layerEdit = false;
         QJsonObject originalRecord;
+        // A filter's: the layer as it opened (its pixels, which `original` pads out for a blur to spread into, and its
+        // placement), which of its sides are at the canvas's edge, and Vignette's frame on an empty layer.
+        qint64 layerKey = 0;
+        QImage layerImage;
+        LayerTransform layerTransform;
+        std::optional<LayerTransform> transform; // `original`'s placement once padded.
+        int grownMargin = 0;
+        int canvasSides = 0;
+        bool startedEmpty = false;
+        std::optional<QRectF> frame;
     };
     // Layer › New Adjustment Layer: above the active layer, named for its kind ("New Levels Adjustment"); Gradient Map
     // runs from the foreground to the background color, Grain gets a pattern of its own. Returns the new layer.
@@ -255,6 +265,12 @@ public:
     // A visible pixel layer, alone in the panel, not its mask, and a selection that holds something.
     bool canAdjustColors() const;
     bool beginAdjustment(AdjustmentKind kind);
+    // Filter menu: the same, for a filter (Vignette also on an empty layer, which it frames the canvas on).
+    bool canFilter(AdjustmentKind kind) const;
+    // Filter › Last Filter (Ctrl+Alt+F): the last filter applied, again, with its settings and no panel.
+    std::optional<AdjustmentKind> lastFilter() const { return lastFilter_ ? std::optional(lastFilter_->kind) : std::nullopt; }
+    bool canRepeatLastFilter() const;
+    void repeatLastFilter();
     const AdjustmentEdit* adjustmentEdit() const { return adjustment_ ? &*adjustment_ : nullptr; }
     void updateAdjustment(const AdjustmentSettings& settings, bool preview);
     // OK: the adjustment at full size into the layer, "Levels", "Curves" and so on. Settings that change nothing record nothing.
@@ -497,6 +513,9 @@ private:
     QSet<QUuid> selected_; // Meaningful only while it holds the active layer.
     std::optional<TransformEdit> transform_;
     std::optional<AdjustmentEdit> adjustment_;
+    std::optional<AdjustmentSettings> lastFilter_;
+    FilterSettings filterSettings_; // The filters' settings as last applied, which each opens with.
+    void growForFilter(AdjustmentEdit& edit);
     struct HueTarget { ColorRange range; RangeAdjustment start; };
     std::optional<HueTarget> hueTarget_;
     void renderAdjustmentPreview();

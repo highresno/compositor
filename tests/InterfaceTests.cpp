@@ -1069,6 +1069,62 @@ private slots:
         QCOMPARE(session().history().undoLabel(), QString("New Invert Adjustment"));
     }
 
+    void filterMenuPreviewsAppliesAndRepeats() {
+        const QUuid id = addPixels(session(), "Photo", QRectF(40, 30, 320, 240), QColor(90, 140, 200));
+        window_->canvas()->fit(true);
+        QMenu* filterMenu = nullptr;
+        for (QAction* action : window_->menuBar()->actions())
+            if (action->text().remove(QLatin1Char('&')) == QStringLiteral("Filter")) filterMenu = action->menu();
+        QVERIFY(filterMenu);
+        QAction* last = window_->findChild<QAction*>(QStringLiteral("filter.last"));
+        QVERIFY(last);
+        QVERIFY(!last->isEnabled());
+        QAction* blur = window_->findChild<QAction*>(QStringLiteral("filter.Gaussian Blur"));
+        QVERIFY(blur && blur->isEnabled());
+        blur->trigger();
+        AdjustmentPanel* panel = window_->adjustmentPanel();
+        QVERIFY(panel);
+        QCOMPARE(panel->kind(), AdjustmentKind::GaussianBlur);
+        AdjustmentSlider* radius = nullptr;
+        for (auto* slider : panel->findChildren<AdjustmentSlider*>())
+            if (slider->accessibleName() == QStringLiteral("Radius")) radius = slider;
+        QVERIFY(radius);
+        radius->field()->setText(QStringLiteral("12"));
+        emit radius->field()->editingFinished();
+        QCOMPARE(session().adjustmentEdit()->settings.filter.radius, 12.0);
+        QVERIFY(!session().adjustmentEdit()->shown.isNull());
+        QTest::qWait(20);
+        shoot(window_.get(), "gaussian-blur-window");
+        shoot(panel, "gaussianblur-panel");
+        panel->accept();
+        QTest::qWait(10);
+        QCOMPARE(session().history().undoLabel(), QString("Gaussian Blur"));
+        QVERIFY(session().document()->layer(id)->image.width() > 320);
+        QVERIFY(last->isEnabled());
+        QCOMPARE(last->text().remove(QLatin1Char('&')), QStringLiteral("Last Filter: Gaussian Blur"));
+        // Each of the others opens its panel.
+        for (AdjustmentKind kind : {AdjustmentKind::MotionBlur, AdjustmentKind::Sharpen, AdjustmentKind::AddNoise, AdjustmentKind::Vignette,
+                                    AdjustmentKind::BloomGlow, AdjustmentKind::TonalContrast}) {
+            window_->beginAdjustment(kind);
+            AdjustmentPanel* open = window_->adjustmentPanel();
+            QVERIFY(open);
+            QCOMPARE(open->kind(), kind);
+            const QString name = adjustmentName(kind).toLower().remove(QLatin1Char(' ')).remove(QLatin1Char('/'));
+            QTest::qWait(10);
+            shoot(open, name + "-panel");
+            open->reject();
+            QTest::qWait(10);
+        }
+        // Ctrl+Alt+F: the last one again, no panel.
+        QTest::keyClick(window_.get(), Qt::Key_F, Qt::ControlModifier | Qt::AltModifier);
+        QVERIFY(!window_->adjustmentPanel() || !window_->adjustmentPanel()->isVisible());
+        QCOMPARE(session().history().undoLabel(), QString("Gaussian Blur"));
+        // Filter layers sit in New Adjustment Layer, after the Image menu's.
+        bool listed = false;
+        for (QAction* action : window_->adjustmentMenu()->actions()) listed |= action->text() == QStringLiteral("Vignette…");
+        QVERIFY(listed);
+    }
+
     void exportAsPreviewsAndWrites() {
         addPixels(session(), "Red", QRectF(0, 0, 200, 300), Qt::red);
         QTemporaryDir folder;

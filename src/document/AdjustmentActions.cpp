@@ -2,6 +2,7 @@
 #include "document/AdjustmentJson.h"
 #include "document/Flatten.h"
 
+#include <QPainter>
 #include <QRandomGenerator>
 #include <cmath>
 
@@ -10,10 +11,44 @@
 // layer's untouched pixels, and OK writes them in as one undo step.
 namespace pe {
 
+namespace {
+
+FilterJob filterJob(const EditorSession::AdjustmentEdit& edit) {
+    FilterJob job;
+    job.canvasSides = edit.canvasSides;
+    job.frame = edit.frame;
+    job.fillsClear = edit.startedEmpty;
+    return job;
+}
+
+} // namespace
+
+bool EditorSession::canRepeatLastFilter() const {
+    return lastFilter_ && canFilter(lastFilter_->kind) && !adjustment_;
+}
+
+void EditorSession::repeatLastFilter() {
+    if (!canRepeatLastFilter()) return;
+    const AdjustmentSettings settings = *lastFilter_;
+    if (!beginAdjustment(settings.kind)) return;
+    AdjustmentSettings again = settings;
+    again.filter.noiseSeed = adjustment_->settings.filter.noiseSeed;
+    adjustment_->settings = again;
+    commitAdjustment();
+}
+
 bool EditorSession::canAdjustColors() const {
     if (adjustment_ || !canPaint() || isMaskSelected()) return false;
     const Layer* layer = activeLayer();
     return layer && !layer->isGroup && !layer->hasAdjustment() && !layer->image.isNull();
+}
+
+bool EditorSession::canFilter(AdjustmentKind kind) const {
+    if (canAdjustColors()) return true;
+    // Vignette also starts an empty layer, framing the canvas.
+    if (kind != AdjustmentKind::Vignette || adjustment_ || !canPaint() || isMaskSelected()) return false;
+    const Layer* layer = activeLayer();
+    return layer && !layer->isGroup && !layer->hasAdjustment() && layer->image.isNull() && !layer->transform.size.isEmpty();
 }
 
 bool EditorSession::beginAdjustment(AdjustmentKind kind) {
@@ -22,7 +57,7 @@ bool EditorSession::beginAdjustment(AdjustmentKind kind) {
         return false;
     }
     commitTransform();
-    if (!canAdjustColors()) {
+    if (isFilter(kind) ? !canFilter(kind) : !canAdjustColors()) {
         if (const QString refusal = paintRefusal(); !refusal.isEmpty()) emit paintRefused(refusal);
         return false;
     }
@@ -30,18 +65,83 @@ bool EditorSession::beginAdjustment(AdjustmentKind kind) {
     const Layer& layer = *activeLayer();
     AdjustmentEdit edit;
     edit.layerID = layer.id;
+    edit.layerKey = layer.image.cacheKey();
+    edit.layerTransform = layer.transform;
     edit.original = layer.image;
-    edit.pixelToDocument = layerToDocument(layer.transform, layer.image.size());
+    // An empty layer has no pixels until something is put on it; Vignette starts it with clear ones covering the canvas.
+    if (edit.original.isNull()) {
+        edit.startedEmpty = true;
+        edit.original = QImage(std::max(1, int(std::lround(layer.transform.size.width()))),
+                               std::max(1, int(std::lround(layer.transform.size.height()))), QImage::Format_RGBA8888_Premultiplied);
+        edit.original.fill(Qt::transparent);
+        edit.transform = layer.transform;
+    }
+    edit.layerImage = edit.original;
+    edit.pixelToDocument = layerToDocument(layer.transform, edit.original.size());
     edit.clip = currentSelectionClip();
     edit.settings.kind = kind;
-    // Each application its own grain pattern (FilterEdit's seed).
+    // Each application its own grain or noise pattern (FilterEdit's seed); a filter opens as it was last applied.
     edit.settings.grain.seed = QRandomGenerator::global()->generate();
+    if (isFilter(kind)) {
+        edit.settings.filter = filterSettings_;
+        edit.settings.filter.noiseSeed = QRandomGenerator::global()->generate();
+        // The sides at the canvas's edge, which a blur carries on past (Filters.swift canvasSides).
+        if (document_) {
+            const QRectF canvas(QPointF(0, 0), QSizeF(document_->size()));
+            const QSizeF size = edit.original.size();
+            const auto atEdge = [&](QPointF pixel) {
+                const QPointF point = edit.pixelToDocument.map(pixel);
+                return point.x() <= 0.5 || point.y() <= 0.5 || point.x() >= canvas.width() - 0.5 || point.y() >= canvas.height() - 0.5;
+            };
+            if (atEdge({0, size.height() / 2})) edit.canvasSides |= FilterJob::Left;
+            if (atEdge({size.width(), size.height() / 2})) edit.canvasSides |= FilterJob::Right;
+            if (atEdge({size.width() / 2, 0})) edit.canvasSides |= FilterJob::Top;
+            if (atEdge({size.width() / 2, size.height()})) edit.canvasSides |= FilterJob::Bottom;
+            if (edit.startedEmpty) edit.frame = edit.pixelToDocument.inverted().mapRect(canvas);
+        }
+    }
     if (kind == AdjustmentKind::Levels)
         edit.histogram = Adjustments::histogram(edit.original, edit.pixelToDocument, edit.clip ? &*edit.clip : nullptr);
     adjustment_ = std::move(edit);
     renderAdjustmentPreview();
     emit adjustmentChanged();
     return true;
+}
+
+// Pads the layer out so a blur has somewhere to spread, on the sides that aren't at the canvas's edge; only ever grows,
+// so easing the amount back off doesn't rebuild anything (FilterEdit.growForBlur). Not for a masked layer, whose mask
+// covers its pixels as they are.
+void EditorSession::growForFilter(AdjustmentEdit& edit) {
+    const auto kind = filterKind(edit.settings.kind);
+    const Layer* layer = document_ ? document_->layer(edit.layerID) : nullptr;
+    if (!kind || !layer || layer->mask || edit.startedEmpty) return;
+    const int room = int(std::ceil(Filters::margin(*kind, edit.settings.filter)));
+    if (room <= edit.grownMargin) return;
+    const QSize size = edit.layerImage.size();
+    const int left = edit.canvasSides & FilterJob::Left ? 0 : room, right = edit.canvasSides & FilterJob::Right ? 0 : room;
+    const int top = edit.canvasSides & FilterJob::Top ? 0 : room, bottom = edit.canvasSides & FilterJob::Bottom ? 0 : room;
+    if (!(left || right || top || bottom)) return;
+    const QSize grown(size.width() + left + right, size.height() + top + bottom);
+    if (grown.width() > DocumentLimits::maxSide || grown.height() > DocumentLimits::maxSide
+        || qint64(grown.width()) * grown.height() > DocumentLimits::maxSurfacePixels)
+        return;
+    QImage padded(grown, edit.layerImage.format());
+    padded.fill(Qt::transparent);
+    {
+        QPainter painter(&padded);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.drawImage(left, top, edit.layerImage);
+    }
+    const QTransform toDocument = layerToDocument(edit.layerTransform, size);
+    LayerTransform placed = edit.layerTransform;
+    placed.size = QSizeF(grown.width() * edit.layerTransform.size.width() / size.width(),
+                         grown.height() * edit.layerTransform.size.height() / size.height());
+    const QPointF middle = toDocument.map(QPointF(-left + grown.width() / 2.0, -top + grown.height() / 2.0));
+    placed.origin = middle - QPointF(placed.size.width() / 2, placed.size.height() / 2);
+    edit.original = padded;
+    edit.transform = placed;
+    edit.pixelToDocument = layerToDocument(placed, grown);
+    edit.grownMargin = room;
 }
 
 void EditorSession::renderAdjustmentPreview() {
@@ -58,7 +158,8 @@ void EditorSession::renderAdjustmentPreview() {
     if (!edit.preview || edit.settings.isIdentity() || !edit.settings.isValid()) {
         edit.shown = QImage();
     } else {
-        QImage result = Adjustments::apply(edit.original, edit.settings);
+        growForFilter(edit);
+        QImage result = Adjustments::apply(edit.original, edit.settings, {}, 1, filterJob(edit));
         if (edit.clip) result = Adjustments::blendThroughSelection(result, edit.original, edit.pixelToDocument, *edit.clip);
         edit.shown = result;
     }
@@ -71,6 +172,7 @@ void EditorSession::updateAdjustment(const AdjustmentSettings& settings, bool pr
     next.kind = adjustment_->settings.kind;
     next.levels.ranges[size_t(next.levels.channel)] = next.levels.current().normalized();
     next.exposure = next.exposure.normalized();
+    next.filter = next.filter.normalized();
     if (next == adjustment_->settings && preview == adjustment_->preview) return;
     adjustment_->settings = next;
     adjustment_->preview = preview;
@@ -112,14 +214,23 @@ void EditorSession::commitAdjustment() {
     hueTarget_.reset();
     const Layer* layer = document_ ? document_->layer(job.layerID) : nullptr;
     // Only onto the pixels the dialog opened on.
-    if (layer && layer->image.cacheKey() == job.original.cacheKey() && !job.settings.isIdentity() && job.settings.isValid()) {
-        QImage result = job.preview && !job.shown.isNull() ? job.shown : Adjustments::apply(job.original, job.settings);
-        if (job.shown.isNull() && job.clip)
-            result = Adjustments::blendThroughSelection(result, job.original, job.pixelToDocument, *job.clip);
+    if (layer && layer->image.cacheKey() == job.layerKey && !job.settings.isIdentity() && job.settings.isValid()) {
+        const bool fresh = !job.preview || job.shown.isNull();
+        if (fresh) growForFilter(job);
+        QImage result = fresh ? Adjustments::apply(job.original, job.settings, {}, 1, filterJob(job)) : job.shown;
+        if (fresh && job.clip) result = Adjustments::blendThroughSelection(result, job.original, job.pixelToDocument, *job.clip);
         const QUuid id = job.layerID;
+        const std::optional<LayerTransform> placed = job.transform;
         edit(adjustmentName(job.settings.kind), [&](Document& doc) {
-            if (Layer* target = doc.layer(id)) target->image = result;
+            if (Layer* target = doc.layer(id)) {
+                target->image = result;
+                if (placed) target->transform = *placed;
+            }
         });
+        if (isFilter(job.settings.kind)) {
+            lastFilter_ = job.settings;
+            filterSettings_ = job.settings.filter;
+        }
     }
     emit canvasPreviewChanged();
     emit adjustmentChanged();
@@ -172,7 +283,10 @@ QUuid EditorSession::addAdjustmentLayer(AdjustmentKind kind) {
         settings.gradientMap.highlights = paletteColor(true).toRgb();
     }
     if (kind == AdjustmentKind::Grain) settings.grain.seed = QRandomGenerator::global()->generate();
+    if (kind == AdjustmentKind::AddNoise) settings.filter.noiseSeed = QRandomGenerator::global()->generate();
+    settings.filter.radius = 10;
     Layer layer;
+    settings.filter.radius = 10;
     layer.id = QUuid::createUuid();
     layer.name = AdjustmentJson::kindName(kind);
     layer.transform.size = QSizeF(document_->width, document_->height);

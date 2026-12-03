@@ -210,8 +210,28 @@ QString adjustmentName(AdjustmentKind kind) {
     case AdjustmentKind::GradientMap: return QObject::tr("Gradient Map");
     case AdjustmentKind::Grain: return QObject::tr("Grain");
     case AdjustmentKind::Invert: return QObject::tr("Invert");
+    case AdjustmentKind::GaussianBlur: return QObject::tr("Gaussian Blur");
+    case AdjustmentKind::MotionBlur: return QObject::tr("Motion Blur");
+    case AdjustmentKind::Sharpen: return QObject::tr("Sharpen");
+    case AdjustmentKind::AddNoise: return QObject::tr("Add Noise");
+    case AdjustmentKind::Vignette: return QObject::tr("Vignette");
+    case AdjustmentKind::BloomGlow: return QObject::tr("Bloom / Glow");
+    case AdjustmentKind::TonalContrast: return QObject::tr("Tonal Contrast");
     }
     return {};
+}
+
+std::optional<Filters::Kind> filterKind(AdjustmentKind kind) {
+    switch (kind) {
+    case AdjustmentKind::GaussianBlur: return Filters::Kind::GaussianBlur;
+    case AdjustmentKind::MotionBlur: return Filters::Kind::MotionBlur;
+    case AdjustmentKind::Sharpen: return Filters::Kind::Sharpen;
+    case AdjustmentKind::AddNoise: return Filters::Kind::AddNoise;
+    case AdjustmentKind::Vignette: return Filters::Kind::Vignette;
+    case AdjustmentKind::BloomGlow: return Filters::Kind::BloomGlow;
+    case AdjustmentKind::TonalContrast: return Filters::Kind::TonalContrast;
+    default: return std::nullopt;
+    }
 }
 
 // MARK: Levels
@@ -613,6 +633,7 @@ bool GrainSettings::isValid() const {
 }
 
 bool AdjustmentSettings::isIdentity() const {
+    if (const auto filterKind = pe::filterKind(kind)) return Filters::isIdentity(*filterKind, filter);
     switch (kind) {
     case AdjustmentKind::Curves: return curves.isIdentity();
     case AdjustmentKind::Levels: return levels.isIdentity();
@@ -622,9 +643,8 @@ bool AdjustmentSettings::isIdentity() const {
     case AdjustmentKind::Grain: return !(grain.amount > 0);
     case AdjustmentKind::BlackWhite:
     case AdjustmentKind::GradientMap:
-    case AdjustmentKind::Invert: return false;
+    default: return false;
     }
-    return false;
 }
 
 bool AdjustmentSettings::isValid() const {
@@ -635,7 +655,7 @@ bool AdjustmentSettings::isValid() const {
     case AdjustmentKind::ColorBalance: return colorBalance.isValid();
     case AdjustmentKind::Grain: return grain.isValid();
     case AdjustmentKind::GradientMap: return gradientMap.shadows.isValid() && gradientMap.highlights.isValid();
-    default: return true;
+    default: return !isFilter(kind) || filter == filter.normalized();
     }
 }
 
@@ -666,8 +686,14 @@ std::array<std::array<float, 256>, 3> tables(const AdjustmentSettings& settings)
     return result;
 }
 
-QImage apply(const QImage& image, const AdjustmentSettings& settings, QPointF origin, double unitsPerPixel) {
+QImage apply(const QImage& image, const AdjustmentSettings& settings, QPointF origin, double unitsPerPixel,
+             const FilterJob& job) {
     if (image.isNull()) return image;
+    if (const auto kind = filterKind(settings.kind)) {
+        FilterJob placed = job;
+        if (unitsPerPixel > 0) placed.noiseOrigin += origin / unitsPerPixel;
+        return Filters::run(*kind, image, settings.filter, placed);
+    }
     const bool deep = image.depth() > 32;
     QImage result = image.convertToFormat(deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_RGBA8888_Premultiplied);
     switch (settings.kind) {
@@ -812,6 +838,7 @@ QImage apply(const QImage& image, const AdjustmentSettings& settings, QPointF or
             for (int i = 0; i < 3; ++i) c[i] = 1 - c[i];
         });
         break;
+    default: break;
     }
     return result.convertToFormat(image.format());
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document/Filters.h"
 #include "document/Selection.h"
 
 #include <QColor>
@@ -16,9 +17,18 @@
 // (MIT, Robbie Tilton). Each works on unpremultiplied color and keeps alpha; 8- and 16-bit layers alike.
 namespace pe {
 
-// The order of the Image menu and New Adjustment Layer (LayerAdjustment.swift, imageAdjustments).
-enum class AdjustmentKind { Curves, Levels, HueSaturation, BlackWhite, ColorBalance, Exposure, GradientMap, Grain, Invert };
+// The order of the Image menu and New Adjustment Layer (LayerAdjustment.swift, imageAdjustments), then the Filter
+// menu's filters that can also be adjustment layers (filters), in that menu's order.
+enum class AdjustmentKind {
+    Curves, Levels, HueSaturation, BlackWhite, ColorBalance, Exposure, GradientMap, Grain, Invert,
+    GaussianBlur, MotionBlur, Sharpen, AddNoise, Vignette, BloomGlow, TonalContrast
+};
+constexpr AdjustmentKind lastImageAdjustment = AdjustmentKind::Invert;
+constexpr AdjustmentKind lastAdjustmentKind = AdjustmentKind::TonalContrast;
 QString adjustmentName(AdjustmentKind kind); // "Curves", "Hue/Saturation", "Black & White" …
+// The filter a kind runs, for the Filter menu's kinds.
+std::optional<Filters::Kind> filterKind(AdjustmentKind kind);
+inline bool isFilter(AdjustmentKind kind) { return filterKind(kind).has_value(); }
 
 // MARK: Levels
 
@@ -212,6 +222,7 @@ struct AdjustmentSettings {
     ExposureSettings exposure;
     GradientMapSettings gradientMap;
     GrainSettings grain;
+    FilterSettings filter;
     // Applying changes nothing: OK then records nothing.
     bool isIdentity() const;
     bool isValid() const;
@@ -220,8 +231,9 @@ struct AdjustmentSettings {
 
 namespace Adjustments {
 // The image through the adjustment, in its own format. Grain's pattern is placed by `origin` and `unitsPerPixel`
-// (document space; a whole layer at 1:1 is zero and one).
-QImage apply(const QImage& image, const AdjustmentSettings& settings, QPointF origin = {}, double unitsPerPixel = 1);
+// (document space; a whole layer at 1:1 is zero and one). A filter runs with `job`, its noise placed by `origin` too.
+QImage apply(const QImage& image, const AdjustmentSettings& settings, QPointF origin = {}, double unitsPerPixel = 1,
+             const FilterJob& job = {});
 // `result` over `original` through the selection's coverage at each pixel (`pixelToDocument` places the pixels).
 QImage blendThroughSelection(const QImage& result, const QImage& original, const QTransform& pixelToDocument,
                              const SelectionClip& clip);

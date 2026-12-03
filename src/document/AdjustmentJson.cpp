@@ -91,12 +91,19 @@ QString kindName(AdjustmentKind kind) {
     case AdjustmentKind::GradientMap: return QStringLiteral("Gradient Map");
     case AdjustmentKind::Grain: return QStringLiteral("Grain");
     case AdjustmentKind::Invert: return QStringLiteral("Invert");
+    case AdjustmentKind::GaussianBlur: return QStringLiteral("Gaussian Blur");
+    case AdjustmentKind::MotionBlur: return QStringLiteral("Motion Blur");
+    case AdjustmentKind::Sharpen: return QStringLiteral("Sharpen");
+    case AdjustmentKind::AddNoise: return QStringLiteral("Add Noise");
+    case AdjustmentKind::Vignette: return QStringLiteral("Vignette");
+    case AdjustmentKind::BloomGlow: return QStringLiteral("Bloom / Glow");
+    case AdjustmentKind::TonalContrast: return QStringLiteral("Tonal Contrast");
     }
     return {};
 }
 
 std::optional<AdjustmentKind> kindNamed(const QString& name) {
-    for (int i = 0; i <= int(AdjustmentKind::Invert); ++i)
+    for (int i = 0; i <= int(lastAdjustmentKind); ++i)
         if (kindName(AdjustmentKind(i)) == name) return AdjustmentKind(i);
     return std::nullopt;
 }
@@ -200,6 +207,47 @@ std::optional<AdjustmentSettings> decode(const QJsonObject& record) {
         b.preserveLuminosity = flag(o, "preserveLuminosity", true);
         if (!b.isValid()) return std::nullopt;
     }
+
+    // The filters' settings: the first three as plain optional fields, the rest in filterLayerSettings (version 18).
+    FilterSettings& f = s.filter;
+    f.radius = number(record, "blurRadius", 10);
+    f.angle = number(record, "motionAngle", 0);
+    f.distance = number(record, "motionDistance", 10);
+    f.amount = number(record, "noiseAmount", 10);
+    f.gaussian = flag(record, "noiseGaussian", false);
+    f.monochromatic = flag(record, "noiseMonochromatic", false);
+    f.noiseSeed = quint32(std::max(0.0, std::min(4294967295.0, number(record, "noiseSeed", 0))));
+    if (const QJsonValue value = record.value(QStringLiteral("filterLayerSettings")); value.isObject()) {
+        const QJsonObject o = value.toObject();
+        f.bloomAmount = number(o, "bloomAmount", 40);
+        f.bloomRadius = number(o, "bloomRadius", 24);
+        if (const QJsonValue v = o.value(QStringLiteral("vignette")); v.isObject()) {
+            const QJsonObject n = v.toObject();
+            f.vignetteAmount = number(n, "amount", 35);
+            f.vignetteColor = colorFrom(n.value(QStringLiteral("color")), Qt::black);
+            f.vignetteMidpoint = number(n, "midpoint", 50);
+            f.vignetteRoundness = number(n, "roundness", 100);
+            f.vignetteFeather = number(n, "feather", 60);
+            f.vignetteHighlights = number(n, "highlights", 25);
+        }
+        if (const QJsonValue v = o.value(QStringLiteral("tonal")); v.isObject()) {
+            const QJsonObject n = v.toObject();
+            f.tonalAmount = number(n, "amount", 50);
+            f.tonalRadius = number(n, "radius", 16);
+            f.tonalShadows = number(n, "shadows", 40);
+            f.tonalMidtones = number(n, "midtones", 60);
+            f.tonalHighlights = number(n, "highlights", 30);
+        }
+        if (const QJsonValue v = o.value(QStringLiteral("sharpen")); v.isObject()) {
+            const QJsonObject n = v.toObject();
+            f.sharpenAmount = number(n, "amount", 100);
+            f.sharpenRadius = number(n, "radius", 1);
+        }
+    }
+    // Out of range is a damaged record, as the original reads it (LayerAdjustment.invalidField).
+    FilterSettings checked = f;
+    checked.vignetteColor = f.vignetteColor.toRgb();
+    if (!(checked == checked.normalized())) return std::nullopt;
     return s;
 }
 
@@ -273,6 +321,58 @@ QJsonObject encode(const AdjustmentSettings& s, QJsonObject record) {
         break;
     }
     case AdjustmentKind::Invert: break;
+    case AdjustmentKind::GaussianBlur: record.insert(QStringLiteral("blurRadius"), s.filter.radius); break;
+    case AdjustmentKind::MotionBlur:
+        record.insert(QStringLiteral("motionAngle"), s.filter.angle);
+        record.insert(QStringLiteral("motionDistance"), s.filter.distance);
+        break;
+    case AdjustmentKind::AddNoise:
+        record.insert(QStringLiteral("noiseAmount"), s.filter.amount);
+        record.insert(QStringLiteral("noiseGaussian"), s.filter.gaussian);
+        record.insert(QStringLiteral("noiseMonochromatic"), s.filter.monochromatic);
+        record.insert(QStringLiteral("noiseSeed"), double(s.filter.noiseSeed));
+        break;
+    case AdjustmentKind::Sharpen:
+    case AdjustmentKind::Vignette:
+    case AdjustmentKind::BloomGlow:
+    case AdjustmentKind::TonalContrast: {
+        const FilterSettings& f = s.filter;
+        // Every field the original requires of the object, the ones this port doesn't model kept as they were.
+        QJsonObject o = record.value(QStringLiteral("filterLayerSettings")).toObject();
+        const auto fill = [&o](const char* key, const QJsonValue& value) {
+            if (!o.contains(QLatin1String(key))) o.insert(QLatin1String(key), value);
+        };
+        fill("progressiveFrom", 0);
+        fill("progressiveTo", 20);
+        fill("progressiveRadial", false);
+        fill("progressiveInverted", false);
+        fill("bloomAmount", 40);
+        fill("bloomRadius", 24);
+        fill("rgbSplitDistance", 10);
+        fill("rgbSplitBlur", 0);
+        fill("rgbSplitAngle", 0);
+        fill("rgbSplitRadial", false);
+        fill("rgbSplitReach", 1000);
+        if (s.kind == AdjustmentKind::BloomGlow) {
+            o.insert(QStringLiteral("bloomAmount"), f.bloomAmount);
+            o.insert(QStringLiteral("bloomRadius"), f.bloomRadius);
+        } else if (s.kind == AdjustmentKind::Vignette) {
+            o.insert(QStringLiteral("vignette"),
+                     QJsonObject{{QStringLiteral("amount"), f.vignetteAmount}, {QStringLiteral("color"), colorJson(f.vignetteColor)},
+                                 {QStringLiteral("midpoint"), f.vignetteMidpoint}, {QStringLiteral("roundness"), f.vignetteRoundness},
+                                 {QStringLiteral("feather"), f.vignetteFeather}, {QStringLiteral("highlights"), f.vignetteHighlights}});
+        } else if (s.kind == AdjustmentKind::TonalContrast) {
+            o.insert(QStringLiteral("tonal"),
+                     QJsonObject{{QStringLiteral("amount"), f.tonalAmount}, {QStringLiteral("radius"), f.tonalRadius},
+                                 {QStringLiteral("shadows"), f.tonalShadows}, {QStringLiteral("midtones"), f.tonalMidtones},
+                                 {QStringLiteral("highlights"), f.tonalHighlights}});
+        } else {
+            o.insert(QStringLiteral("sharpen"),
+                     QJsonObject{{QStringLiteral("amount"), f.sharpenAmount}, {QStringLiteral("radius"), f.sharpenRadius}});
+        }
+        record.insert(QStringLiteral("filterLayerSettings"), o);
+        break;
+    }
     }
     // The fields the original reads from every record, whatever its kind.
     if (!record.contains(QStringLiteral("hue"))) record.insert(QStringLiteral("hue"), 0);

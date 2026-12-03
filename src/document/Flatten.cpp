@@ -155,7 +155,16 @@ private:
     void drawAdjustment(const Layer& layer, Surface& canvas, double opacity, const QList<Surface>& masks) {
         const auto settings = AdjustmentJson::decode(layer.extra.value(QStringLiteral("adjustment")).toObject());
         if (!settings || settings->isIdentity() || !(opacity > 0)) return;
-        QImage changed = Adjustments::apply(canvas, *settings, QPointF(region_.topLeft()), 1).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        // A filter runs on the canvas as drawn so far: carried on past the document's edges, Vignette framing the document.
+        FilterJob job;
+        const QRect document(QPoint(0, 0), doc_.size());
+        if (region_.left() <= document.left()) job.canvasSides |= FilterJob::Left;
+        if (region_.top() <= document.top()) job.canvasSides |= FilterJob::Top;
+        if (region_.right() >= document.right()) job.canvasSides |= FilterJob::Right;
+        if (region_.bottom() >= document.bottom()) job.canvasSides |= FilterJob::Bottom;
+        job.frame = QRectF(document.translated(-region_.topLeft()));
+        QImage changed = Adjustments::apply(canvas, *settings, QPointF(region_.topLeft()), 1, job)
+                             .convertToFormat(QImage::Format_ARGB32_Premultiplied);
         if (layer.blendMode != BlendMode::Normal) {
             for (int y = 0; y < canvas.height(); ++y) {
                 const QRgb* below = reinterpret_cast<const QRgb*>(canvas.constScanLine(y));

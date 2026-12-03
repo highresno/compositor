@@ -4,6 +4,7 @@
 #include "icons/IconProvider.h"
 #include "theme/Theme.h"
 #include "ui/AdjustmentControls.h"
+#include "ui/Controls.h"
 
 #include <QCheckBox>
 #include <QColorDialog>
@@ -637,6 +638,93 @@ void AdjustmentPanel::buildFilter() {
                   [](AdjustmentSettings& s) -> double& { return s.grain.size; });
         addSlider(body_, tr("Roughness"), GrainSettings::roughnessMin, GrainSettings::roughnessMax, 0, {}, false,
                   [](AdjustmentSettings& s) -> double& { return s.grain.roughness; });
+        break;
+    // The Filter menu's (FilterSheet.swift).
+    case AdjustmentKind::GaussianBlur: {
+        addSlider(body_, tr("Radius"), 0.1, 250, 1, tr("px"), true, [](AdjustmentSettings& s) -> double& { return s.filter.radius; });
+        // Not on an adjustment layer, which has no outline of its own (LayerAdjustment keeps only the radius).
+        const auto* edit = session_->adjustmentEdit();
+        if (edit && edit->layerEdit) break;
+        auto* preserve = new QCheckBox(tr("Preserve Transparency"), this);
+        preserve->setObjectName(QStringLiteral("FilterPreserveTransparency"));
+        preserve->setToolTip(tr("Blur only the colors, keeping the layer's outline and transparency as they are"));
+        body_->addWidget(preserve);
+        connect(preserve, &QCheckBox::toggled, this,
+                [this](bool on) { update([on](AdjustmentSettings& s) { s.filter.preserveTransparency = on; }); });
+        syncs_.append([preserve](const AdjustmentSettings& s) { preserve->setChecked(s.filter.preserveTransparency); });
+        break;
+    }
+    case AdjustmentKind::MotionBlur:
+        addSlider(body_, tr("Angle"), -90, 90, 0, QStringLiteral("°"), false, [](AdjustmentSettings& s) -> double& { return s.filter.angle; });
+        addSlider(body_, tr("Distance"), 1, 2000, 0, tr("px"), true, [](AdjustmentSettings& s) -> double& { return s.filter.distance; });
+        break;
+    case AdjustmentKind::AddNoise: {
+        addSlider(body_, tr("Amount"), 0.1, 400, 1, QStringLiteral("%"), true, [](AdjustmentSettings& s) -> double& { return s.filter.amount; });
+        auto* row = new QHBoxLayout;
+        row->setSpacing(10);
+        row->addWidget(new QLabel(tr("Distribution"), this));
+        auto* distribution = new SegmentedControl({tr("Uniform"), tr("Gaussian")}, this);
+        distribution->setObjectName(QStringLiteral("NoiseDistribution"));
+        row->addWidget(distribution);
+        row->addStretch(1);
+        body_->addLayout(row);
+        connect(distribution, &SegmentedControl::picked, this,
+                [this](int index) { update([index](AdjustmentSettings& s) { s.filter.gaussian = index == 1; }); });
+        auto* mono = new QCheckBox(tr("Monochromatic"), this);
+        mono->setObjectName(QStringLiteral("NoiseMonochromatic"));
+        body_->addWidget(mono);
+        connect(mono, &QCheckBox::toggled, this, [this](bool on) { update([on](AdjustmentSettings& s) { s.filter.monochromatic = on; }); });
+        syncs_.append([distribution, mono](const AdjustmentSettings& s) {
+            distribution->setCurrent(s.filter.gaussian ? 1 : 0);
+            mono->setChecked(s.filter.monochromatic);
+        });
+        break;
+    }
+    case AdjustmentKind::Vignette: {
+        auto* row = new QHBoxLayout;
+        row->addWidget(new QLabel(tr("Color"), this));
+        row->addStretch(1);
+        auto* swatch = new QToolButton(this);
+        swatch->setObjectName(QStringLiteral("AdjustmentSwatch"));
+        swatch->setAccessibleName(tr("Vignette color"));
+        swatch->setToolTip(tr("Choose the vignette color"));
+        swatch->setFixedSize(token("size.adjust.swatch"), token("size.adjust.swatch"));
+        row->addWidget(swatch);
+        body_->addLayout(row);
+        connect(swatch, &QToolButton::clicked, this, [this] {
+            const QColor picked = QColorDialog::getColor(settings().filter.vignetteColor, this, tr("Vignette Color"));
+            if (picked.isValid()) update([&](AdjustmentSettings& s) { s.filter.vignetteColor = picked.toRgb(); });
+        });
+        syncs_.append([swatch](const AdjustmentSettings& s) { setSwatch(swatch, s.filter.vignetteColor); });
+        addSlider(body_, tr("Amount"), 0, 100, 0, QStringLiteral("%"), false, [](AdjustmentSettings& s) -> double& { return s.filter.vignetteAmount; })
+            ->setToolTip(tr("Blend the chosen color into the edges while keeping the center unchanged"));
+        addSlider(body_, tr("Midpoint"), 0, 100, 0, QStringLiteral("%"), false,
+                  [](AdjustmentSettings& s) -> double& { return s.filter.vignetteMidpoint; });
+        addSlider(body_, tr("Roundness"), -100, 100, 0, {}, false, [](AdjustmentSettings& s) -> double& { return s.filter.vignetteRoundness; });
+        addSlider(body_, tr("Feather"), 0, 100, 0, QStringLiteral("%"), false, [](AdjustmentSettings& s) -> double& { return s.filter.vignetteFeather; });
+        addSlider(body_, tr("Highlights"), 0, 100, 0, QStringLiteral("%"), false,
+                  [](AdjustmentSettings& s) -> double& { return s.filter.vignetteHighlights; })
+            ->setToolTip(tr("Protect bright areas near the edge"));
+        break;
+    }
+    case AdjustmentKind::Sharpen:
+        addSlider(body_, tr("Amount"), 0, 300, 0, QStringLiteral("%"), false, [](AdjustmentSettings& s) -> double& { return s.filter.sharpenAmount; })
+            ->setToolTip(tr("How strongly edges and fine detail are brought out"));
+        addSlider(body_, tr("Radius"), 0.1, 20, 1, tr("px"), true, [](AdjustmentSettings& s) -> double& { return s.filter.sharpenRadius; })
+            ->setToolTip(tr("How fine the detail it sharpens: small for crisp texture, larger for a punchier look"));
+        break;
+    case AdjustmentKind::BloomGlow:
+        addSlider(body_, tr("Amount"), 0, 100, 0, QStringLiteral("%"), false, [](AdjustmentSettings& s) -> double& { return s.filter.bloomAmount; });
+        addSlider(body_, tr("Radius"), 1, 150, 0, tr("px"), true, [](AdjustmentSettings& s) -> double& { return s.filter.bloomRadius; });
+        break;
+    case AdjustmentKind::TonalContrast:
+        addSlider(body_, tr("Amount"), 0, 100, 0, QStringLiteral("%"), false, [](AdjustmentSettings& s) -> double& { return s.filter.tonalAmount; });
+        addSlider(body_, tr("Shadows"), -100, 100, 0, QStringLiteral("%"), false, [](AdjustmentSettings& s) -> double& { return s.filter.tonalShadows; });
+        addSlider(body_, tr("Midtones"), -100, 100, 0, QStringLiteral("%"), false,
+                  [](AdjustmentSettings& s) -> double& { return s.filter.tonalMidtones; });
+        addSlider(body_, tr("Highlights"), -100, 100, 0, QStringLiteral("%"), false,
+                  [](AdjustmentSettings& s) -> double& { return s.filter.tonalHighlights; });
+        addSlider(body_, tr("Radius"), 1, 100, 0, tr("px"), true, [](AdjustmentSettings& s) -> double& { return s.filter.tonalRadius; });
         break;
     default:
         break;

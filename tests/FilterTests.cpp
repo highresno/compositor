@@ -1,0 +1,299 @@
+#include "document/AdjustmentJson.h"
+#include "document/Adjustments.h"
+#include "document/Document.h"
+#include "document/EditorSession.h"
+#include "document/Filters.h"
+#include "document/Flatten.h"
+
+#include <QtTest>
+#include <cmath>
+
+using namespace pe;
+
+namespace {
+
+QImage solid(QColor color, QSize size, QImage::Format format = QImage::Format_ARGB32_Premultiplied) {
+    QImage image(size, format);
+    image.fill(color);
+    return image;
+}
+
+QColor at(const QImage& image, int x = 0, int y = 0) { return image.pixelColor(x, y).toRgb(); }
+
+double alphaSum(const QImage& image) {
+    double total = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x) total += image.pixelColor(x, y).alphaF();
+    return total;
+}
+
+QUuid addLayer(EditorSession& session, const QRect& rect, const QImage& image) {
+    session.addBlankLayer();
+    const QUuid id = session.activeLayer()->id;
+    session.edit("Paint", [&](Document& doc) {
+        Layer* layer = doc.layer(id);
+        layer->image = image;
+        layer->transform.origin = rect.topLeft();
+        layer->transform.size = rect.size();
+    });
+    return id;
+}
+
+// A white dot in the middle of a clear `size` × `size` image.
+QImage dot(int size) {
+    QImage image = solid(Qt::transparent, QSize(size, size), QImage::Format_RGBA64_Premultiplied);
+    image.setPixelColor(size / 2, size / 2, Qt::white);
+    return image;
+}
+
+} // namespace
+
+class FilterTests : public QObject {
+    Q_OBJECT
+private slots:
+    void gaussianBlurSpreadsEvenlyAndKeepsItsWeight() {
+        FilterSettings settings;
+        for (double radius : {1.0, 6.0}) {
+            settings.radius = radius;
+            const QImage blurred = Filters::run(Filters::Kind::GaussianBlur, dot(81), settings);
+            QCOMPARE(blurred.format(), QImage::Format_RGBA64_Premultiplied);
+            QVERIFY(std::abs(alphaSum(blurred) - 1.0) < 0.06);
+            // Symmetric, and falling off from the middle.
+            QCOMPARE(blurred.pixelColor(40 - 3, 40).alphaF(), blurred.pixelColor(40 + 3, 40).alphaF());
+            QCOMPARE(blurred.pixelColor(40, 40 - 3).alphaF(), blurred.pixelColor(40 + 3, 40).alphaF());
+            QVERIFY(blurred.pixelColor(40, 40).alphaF() > blurred.pixelColor(42, 40).alphaF());
+        }
+        // The standard deviation is the radius: about 61 % of the peak one radius out.
+        settings.radius = 6;
+        const Filters::Buffer line = Filters::gaussianBlur(Filters::toBuffer(dot(81)), 6, 0);
+        const double ratio = line.at(46, 40)[3] / line.at(40, 40)[3];
+        QVERIFY2(std::abs(ratio - std::exp(-0.5)) < 0.06, qPrintable(QString::number(ratio)));
+    }
+
+    void blursCarryOnPastTheCanvasEdge() {
+        FilterSettings settings;
+        settings.radius = 4;
+        const QImage filled = solid(QColor(200, 40, 40), QSize(20, 20));
+        // At the canvas's edge the picture stays solid; elsewhere it fades into clear.
+        FilterJob job;
+        job.canvasSides = FilterJob::AllSides;
+        QCOMPARE(at(Filters::run(Filters::Kind::GaussianBlur, filled, settings, job), 0, 0), QColor(200, 40, 40));
+        const QColor faded = at(Filters::run(Filters::Kind::GaussianBlur, filled, settings), 0, 0);
+        QVERIFY(faded.alpha() < 160);
+        QVERIFY(std::abs(faded.red() - 200) <= 2); // The color itself doesn't darken.
+        // Preserve Transparency keeps every pixel's alpha, colors from the layer's own pixels.
+        QImage half = solid(Qt::transparent, QSize(20, 20));
+        for (int y = 0; y < 20; ++y)
+            for (int x = 0; x < 10; ++x) half.setPixelColor(x, y, x < 5 ? QColor(255, 0, 0) : QColor(0, 0, 255));
+        settings.preserveTransparency = true;
+        settings.radius = 1.5;
+        const QImage kept = Filters::run(Filters::Kind::GaussianBlur, half, settings);
+        QCOMPARE(at(kept, 9, 5).alpha(), 255);
+        QCOMPARE(at(kept, 10, 5).alpha(), 0);
+        QVERIFY(at(kept, 9, 5).blue() > 200);
+        QVERIFY(at(kept, 4, 5).red() > 100 && at(kept, 4, 5).blue() > 60);
+    }
+
+    void motionBlurStreaksAlongItsAngle() {
+        FilterSettings settings;
+        settings.distance = 20;
+        const QImage across = Filters::run(Filters::Kind::MotionBlur, dot(41), settings);
+        QVERIFY(at(across, 28, 20).alpha() > 0);
+        QCOMPARE(at(across, 20, 26).alpha(), 0);
+        QVERIFY(std::abs(alphaSum(across) - 1.0) < 0.06);
+        settings.angle = 90;
+        const QImage up = Filters::run(Filters::Kind::MotionBlur, dot(41), settings);
+        QVERIFY(at(up, 20, 12).alpha() > 0);
+        QCOMPARE(at(up, 28, 20).alpha(), 0);
+    }
+
+    void sharpenRaisesEdgeContrast() {
+        QImage edge = solid(QColor(100, 100, 100), QSize(20, 4));
+        for (int y = 0; y < 4; ++y)
+            for (int x = 10; x < 20; ++x) edge.setPixelColor(x, y, QColor(150, 150, 150));
+        FilterSettings settings;
+        settings.sharpenRadius = 2;
+        FilterJob job;
+        job.canvasSides = FilterJob::AllSides;
+        const QImage sharp = Filters::run(Filters::Kind::Sharpen, edge, settings, job);
+        QVERIFY(at(sharp, 9, 1).red() < 100);
+        QVERIFY(at(sharp, 10, 1).red() > 150);
+        QCOMPARE(at(sharp, 0, 1), QColor(100, 100, 100));
+        settings.sharpenAmount = 0;
+        QVERIFY(Filters::isIdentity(Filters::Kind::Sharpen, settings));
+    }
+
+    void noiseIsFixedBySeedAndPlace() {
+        QImage gray = solid(QColor(128, 128, 128), QSize(16, 16));
+        gray.setPixelColor(0, 0, Qt::transparent);
+        FilterSettings settings;
+        settings.amount = 50;
+        settings.noiseSeed = 7;
+        const QImage a = Filters::run(Filters::Kind::AddNoise, gray, settings);
+        QCOMPARE(Filters::run(Filters::Kind::AddNoise, gray, settings), a);
+        QCOMPARE(at(a, 0, 0).alpha(), 0);
+        QCOMPARE(at(a, 5, 5).alpha(), 255);
+        settings.noiseSeed = 8;
+        QVERIFY(Filters::run(Filters::Kind::AddNoise, gray, settings) != a);
+        // Its pattern is the canvas's: a piece placed one pixel over sees the next pixel's noise.
+        settings.noiseSeed = 7;
+        FilterJob job;
+        job.noiseOrigin = QPointF(1, 0);
+        QCOMPARE(at(Filters::run(Filters::Kind::AddNoise, gray, settings, job), 4, 5), at(a, 5, 5));
+        settings.monochromatic = true;
+        settings.gaussian = true;
+        const QColor mono = at(Filters::run(Filters::Kind::AddNoise, gray, settings), 5, 5);
+        QCOMPARE(mono.red(), mono.green());
+        QCOMPARE(mono.green(), mono.blue());
+    }
+
+    void vignetteDarkensTheEdgesAndFillsAnEmptyFrame() {
+        const QImage gray = solid(QColor(128, 128, 128), QSize(40, 30));
+        FilterSettings settings;
+        settings.vignetteAmount = 100;
+        const QImage framed = Filters::run(Filters::Kind::Vignette, gray, settings);
+        QCOMPARE(at(framed, 20, 15), QColor(128, 128, 128));
+        QVERIFY(at(framed, 0, 0).red() < 40);
+        settings.vignetteColor = QColor(255, 0, 0);
+        QVERIFY(at(Filters::run(Filters::Kind::Vignette, gray, settings), 0, 0).red() > 200);
+        // Over clear pixels only when it fills them, on an empty layer.
+        const QImage clear = solid(Qt::transparent, QSize(40, 30));
+        QCOMPARE(at(Filters::run(Filters::Kind::Vignette, clear, settings), 0, 0).alpha(), 0);
+        FilterJob job;
+        job.fillsClear = true;
+        const QImage filled = Filters::run(Filters::Kind::Vignette, clear, settings, job);
+        QVERIFY(at(filled, 0, 0).alpha() > 200);
+        QCOMPARE(at(filled, 20, 15).alpha(), 0);
+    }
+
+    void bloomAndTonalContrast() {
+        QImage spot = solid(QColor(20, 20, 20), QSize(30, 30));
+        for (int y = 12; y < 18; ++y)
+            for (int x = 12; x < 18; ++x) spot.setPixelColor(x, y, Qt::white);
+        FilterSettings settings;
+        settings.bloomRadius = 3;
+        const QImage glow = Filters::run(Filters::Kind::BloomGlow, spot, settings);
+        QVERIFY(at(glow, 10, 15).red() > 40);
+        QCOMPARE(at(glow, 15, 15), QColor(Qt::white));
+        const QImage tonal = Filters::run(Filters::Kind::TonalContrast, solid(QColor(128, 128, 128), QSize(8, 8)), settings);
+        QCOMPARE(at(tonal, 4, 4), QColor(128, 128, 128)); // No detail, nothing to push.
+        QImage detail = solid(QColor(120, 120, 120), QSize(30, 30));
+        detail.setPixelColor(15, 15, QColor(150, 150, 150));
+        settings.tonalRadius = 4;
+        QVERIFY(at(Filters::run(Filters::Kind::TonalContrast, detail, settings), 15, 15).red() > 150);
+    }
+
+    void sixteenBitStaysSixteenBit() {
+        const QImage deep = solid(QColor(100, 150, 200), QSize(10, 10), QImage::Format_RGBA64_Premultiplied);
+        FilterSettings settings;
+        FilterJob job;
+        job.canvasSides = FilterJob::AllSides;
+        const QImage blurred = Filters::run(Filters::Kind::GaussianBlur, deep, settings, job);
+        QCOMPARE(blurred.format(), QImage::Format_RGBA64_Premultiplied);
+        QCOMPARE(at(blurred, 3, 3), QColor(100, 150, 200));
+    }
+
+    void filtersPadTheLayerForTheBlurAndRepeat() {
+        EditorSession session;
+        session.newDocument(40, 40, 72, QColor(Qt::white));
+        const QUuid id = addLayer(session, QRect(10, 10, 10, 10), solid(QColor(0, 0, 200), QSize(10, 10)));
+        QVERIFY(session.canFilter(AdjustmentKind::GaussianBlur));
+        QVERIFY(!session.canRepeatLastFilter());
+        QVERIFY(session.beginAdjustment(AdjustmentKind::GaussianBlur));
+        AdjustmentSettings settings = session.adjustmentEdit()->settings;
+        settings.filter.radius = 2;
+        session.updateAdjustment(settings, true);
+        // The preview spreads past the layer's old outline, padded for the widest blur yet (5 px opening it, 17 px
+        // of room); the document hasn't changed.
+        const Document display = session.displayDocument();
+        const Layer* shown = display.layer(id);
+        QCOMPARE(shown->image.size(), QSize(44, 44));
+        QCOMPARE(shown->transform.origin, QPointF(-7, -7));
+        QCOMPARE(session.document()->layer(id)->image.size(), QSize(10, 10));
+        session.commitAdjustment();
+        const Layer* layer = session.document()->layer(id);
+        QCOMPARE(layer->image.size(), QSize(44, 44));
+        QCOMPARE(layer->transform.size, QSizeF(44, 44));
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Gaussian Blur"));
+        QVERIFY(at(flattenDocument(*session.document()), 9, 15).blue() > at(flattenDocument(*session.document()), 9, 15).red());
+        // Last Filter: again, with the same settings, no panel.
+        QVERIFY(session.canRepeatLastFilter());
+        QCOMPARE(*session.lastFilter(), AdjustmentKind::GaussianBlur);
+        session.repeatLastFilter();
+        QVERIFY(!session.adjustmentEdit());
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Gaussian Blur"));
+        // Now past the canvas's top and left edges, it's padded only on the right and at the foot.
+        QCOMPARE(session.document()->layer(id)->image.size(), QSize(44 + 8, 44 + 8));
+        session.undo();
+        session.undo();
+        QCOMPARE(session.document()->layer(id)->image.size(), QSize(10, 10));
+        QCOMPARE(session.document()->layer(id)->transform.origin, QPointF(10, 10));
+        // The next one opens with the settings last applied.
+        QVERIFY(session.beginAdjustment(AdjustmentKind::GaussianBlur));
+        QCOMPARE(session.adjustmentEdit()->settings.filter.radius, 2.0);
+        session.cancelAdjustment();
+    }
+
+    void vignetteStartsAnEmptyLayer() {
+        EditorSession session;
+        session.newDocument(30, 20, 72, QColor(Qt::white));
+        session.addBlankLayer();
+        const QUuid id = session.activeLayer()->id;
+        QVERIFY(!session.canAdjustColors());
+        QVERIFY(!session.canFilter(AdjustmentKind::GaussianBlur));
+        QVERIFY(session.canFilter(AdjustmentKind::Vignette));
+        QVERIFY(session.beginAdjustment(AdjustmentKind::Vignette));
+        AdjustmentSettings settings = session.adjustmentEdit()->settings;
+        settings.filter.vignetteAmount = 100;
+        session.updateAdjustment(settings, true);
+        session.commitAdjustment();
+        const Layer* layer = session.document()->layer(id);
+        QCOMPARE(layer->image.size(), QSize(30, 20));
+        const QImage flat = flattenDocument(*session.document());
+        QVERIFY(at(flat, 0, 0).red() < 60);
+        QCOMPARE(at(flat, 15, 10), QColor(Qt::white));
+    }
+
+    void filterLayersRoundTripAndDraw() {
+        AdjustmentSettings settings;
+        settings.kind = AdjustmentKind::Vignette;
+        settings.filter.vignetteAmount = 80;
+        settings.filter.vignetteColor = QColor(0, 0, 255);
+        QJsonObject record = AdjustmentJson::encode(settings);
+        QCOMPARE(record.value("kind").toString(), QStringLiteral("Vignette"));
+        const QJsonObject layerSettings = record.value("filterLayerSettings").toObject();
+        QCOMPARE(layerSettings.value("vignette").toObject().value("amount").toDouble(), 80.0);
+        QVERIFY(layerSettings.contains("progressiveFrom") && layerSettings.contains("rgbSplitReach"));
+        const auto decoded = AdjustmentJson::decode(record);
+        QVERIFY(decoded);
+        QCOMPARE(decoded->filter.vignetteAmount, 80.0);
+        QCOMPARE(decoded->filter.vignetteColor, QColor(0, 0, 255));
+        // The plain fields, and out-of-range values refused.
+        settings.kind = AdjustmentKind::AddNoise;
+        settings.filter.amount = 25;
+        settings.filter.noiseSeed = 4000000000u;
+        record = AdjustmentJson::encode(settings);
+        QCOMPARE(AdjustmentJson::decode(record)->filter.noiseSeed, 4000000000u);
+        record.insert("blurRadius", 900);
+        QVERIFY(!AdjustmentJson::decode(record));
+        // A layer's blur reads 10 px when the record has none.
+        QCOMPARE(AdjustmentJson::decode(QJsonObject{{"kind", "Gaussian Blur"}})->filter.radius, 10.0);
+
+        EditorSession session;
+        session.newDocument(20, 10, 72, QColor(Qt::white));
+        QImage split = solid(Qt::black, QSize(20, 10));
+        for (int y = 0; y < 10; ++y)
+            for (int x = 10; x < 20; ++x) split.setPixelColor(x, y, Qt::white);
+        addLayer(session, QRect(0, 0, 20, 10), split);
+        const QUuid blur = session.addAdjustmentLayer(AdjustmentKind::GaussianBlur);
+        QCOMPARE(session.layerAdjustment(blur)->filter.radius, 10.0);
+        const QImage flat = flattenDocument(*session.document());
+        QVERIFY(at(flat, 9, 5).red() > 60);
+        QVERIFY(at(flat, 10, 5).red() < 200);
+        // The canvas's edges stay solid.
+        QCOMPARE(at(flat, 0, 0).alpha(), 255);
+    }
+};
+
+QTEST_MAIN(FilterTests)
+#include "FilterTests.moc"
