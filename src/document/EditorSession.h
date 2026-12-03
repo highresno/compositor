@@ -168,6 +168,13 @@ public:
     void distributeLayers(LayerDistribution distribution);
     // View › Show › Distances (LayerDistances.swift): the gaps around a layer being dragged, or with Ctrl held, from the
     // selected layers to the one under the pointer or the canvas.
+    // View › Show Extras (Ctrl+H outside the Move tool): the selection's edges and the guides together, to see the
+    // picture alone. On only while both show, so Ctrl+H hides whatever shows and, again, brings it all back. The
+    // edges come back by themselves with the next selection; guides turned off with Ctrl+; stay off.
+    bool showsSelectionEdges() const;
+    bool showsExtras() const { return showsSelectionEdges() && !extrasHideGuides_; }
+    void setShowsExtras(bool on);
+    bool guidesShown() const { return showsGuides_ && !extrasHideGuides_; }
     const QList<DistanceLine>& distanceLines() const { return distanceLines_; }
     void showMovingDistances(const LayerTransform& draft);
     void showHoverDistances(QPointF pixel);
@@ -344,7 +351,7 @@ public:
 
     // MARK: Guides, the layout grid, rulers and View › Snap To (Guides.swift). The view options are the person's,
     // not the project's: the window keeps them in its settings.
-    enum class ViewOption { Grid, Guides, Rulers, Snap, SnapToGuides, SnapToGrid, SnapToLayers, SnapToDocumentBounds, LockGuides, Distances };
+    enum class ViewOption { Grid, Guides, Rulers, Snap, SnapToGuides, SnapToGrid, SnapToLayers, SnapToDocumentBounds, LockGuides, Distances, TransformControls };
     bool viewOption(ViewOption option) const;
     void setViewOption(ViewOption option, bool on);
     const LayoutGrid& layoutGrid() const { return layoutGrid_; }
@@ -455,6 +462,9 @@ private:
     bool snapToGuides_ = true, snapToGrid_ = false, snapToLayers_ = true, snapToDocumentBounds_ = true;
     bool locksGuides_ = false;
     bool showsDistances_ = false;
+    bool showsTransformControls_ = true;
+    bool extrasHideGuides_ = false;
+    std::optional<Selection> hiddenSelectionEdges_;
     QList<DistanceLine> distanceLines_;
     QList<QRectF> layerBoxes(const QSet<QUuid>& excluding) const;
     LayoutGrid layoutGrid_;

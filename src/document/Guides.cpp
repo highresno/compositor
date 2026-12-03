@@ -86,6 +86,7 @@ void EditorSession::setViewOption(ViewOption option, bool on) {
     case ViewOption::SnapToLayers: snapToLayers_ = on; break;
     case ViewOption::SnapToDocumentBounds: snapToDocumentBounds_ = on; break;
     case ViewOption::LockGuides: locksGuides_ = on; break;
+    case ViewOption::TransformControls: showsTransformControls_ = on; break;
     case ViewOption::Distances:
         showsDistances_ = on;
         if (!on) setDistanceLines({});
@@ -106,8 +107,21 @@ bool EditorSession::viewOption(ViewOption option) const {
     case ViewOption::SnapToDocumentBounds: return snapToDocumentBounds_;
     case ViewOption::LockGuides: return locksGuides_;
     case ViewOption::Distances: return showsDistances_;
+    case ViewOption::TransformControls: return showsTransformControls_;
     }
     return false;
+}
+
+bool EditorSession::showsSelectionEdges() const {
+    const auto& current = selection();
+    return !current || !hiddenSelectionEdges_ || !(*hiddenSelectionEdges_ == *current);
+}
+
+void EditorSession::setShowsExtras(bool on) {
+    hiddenSelectionEdges_.reset();
+    if (!on && selection()) hiddenSelectionEdges_ = *selection();
+    extrasHideGuides_ = !on;
+    emit viewOptionsChanged();
 }
 
 void EditorSession::setLayoutGrid(const LayoutGrid& grid, const GridAppearance& appearance) {

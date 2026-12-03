@@ -151,7 +151,7 @@ private:
 
     // Guides span the whole view, past the canvas.
     void paintGuides(QPainter& painter) {
-        if (!session->viewOption(EditorSession::ViewOption::Guides)) return;
+        if (!session->guidesShown()) return;
         const QList<Guide> guides = session->displayedGuides();
         if (guides.isEmpty()) return;
         painter.save();
@@ -237,7 +237,7 @@ private:
     // Marching ants: a white line under an animated black dash.
     void paintSelection(QPainter& painter) {
         const auto& selection = session->selection();
-        if (!selection || selection->isEmpty()) return;
+        if (!selection || selection->isEmpty() || !session->showsSelectionEdges()) return;
         const QPainterPath path = canvas_->documentToView().map(selection->path);
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing, false);
@@ -836,6 +836,10 @@ QList<QPointF> CanvasView::transformHandles() const {
     }
     const auto transform = session_->editedTransform();
     if (!transform) return {};
+    // Show Controls off: no box, and a drag anywhere moves the layer.
+    if (!session_->viewOption(EditorSession::ViewOption::TransformControls) &&
+        !(session_->transformEdit() && session_->transformEdit()->persistent))
+        return {};
     QList<QPointF> points;
     for (const QPointF& unit : TransformMath::handles()) points.append(viewPoint(TransformMath::point(*transform, unit)));
     return points;
@@ -1377,7 +1381,7 @@ void CanvasView::tabletEvent(QTabletEvent* event) {
 namespace pe {
 
 std::optional<Guide> CanvasView::hitGuide(QPointF point) const {
-    if (!session_ || !session_->document() || !session_->viewOption(EditorSession::ViewOption::Guides) ||
+    if (!session_ || !session_->document() || !session_->guidesShown() ||
         session_->viewOption(EditorSession::ViewOption::LockGuides))
         return std::nullopt;
     const double tolerance = Theme::size(QStringLiteral("size.guide.hitDistance"));

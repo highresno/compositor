@@ -203,11 +203,13 @@ constexpr ViewSetting viewSettings[] = {
     {EditorSession::ViewOption::SnapToDocumentBounds, "view/snapBounds", true},
     {EditorSession::ViewOption::LockGuides, "view/lockGuides", false},
     {EditorSession::ViewOption::Distances, "view/distances", false},
+    {EditorSession::ViewOption::TransformControls, "view/transformControls", true},
 };
 } // namespace
 
 void MainWindow::loadViewOptions() {
     QSettings settings;
+    loadingViewOptions_ = true;
     for (const ViewSetting& setting : viewSettings)
         session_->setViewOption(setting.option, settings.value(QString::fromLatin1(setting.key), setting.initial).toBool());
     GridAppearance appearance;
@@ -221,6 +223,8 @@ void MainWindow::loadViewOptions() {
     session_->setLayoutGrid(LayoutGrid(settings.value(QStringLiteral("view/gridSpacing"), 64).toInt(),
                                        settings.value(QStringLiteral("view/gridSubdivisions"), 8).toInt()),
                             appearance);
+    loadingViewOptions_ = false;
+    savedTransformControls_ = session_->viewOption(EditorSession::ViewOption::TransformControls);
 }
 
 void MainWindow::saveViewOptions() {
@@ -264,6 +268,17 @@ void MainWindow::keyPressEvent(QKeyEvent* event) {
 }
 
 void MainWindow::refreshViewOptions() {
+    // The Move bar's Show Controls changes an option too; it's kept like the menu's.
+    if (!loadingViewOptions_ && session_->viewOption(EditorSession::ViewOption::TransformControls) != savedTransformControls_) {
+        savedTransformControls_ = session_->viewOption(EditorSession::ViewOption::TransformControls);
+        saveViewOptions();
+    }
+    if (extras_) {
+        const bool move = tool_ == Tool::Move;
+        const QSignalBlocker blocker(extras_);
+        extras_->setText(move ? tr("Show &Transform Controls") : tr("Show E&xtras"));
+        extras_->setChecked(move ? session_->viewOption(EditorSession::ViewOption::TransformControls) : session_->showsExtras());
+    }
     for (const auto& [action, option] : viewToggles_) {
         const QSignalBlocker blocker(action);
         action->setChecked(session_->viewOption(EditorSession::ViewOption(option)));
@@ -287,6 +302,7 @@ void MainWindow::selectTool(Tool tool) {
     header_->setTool(tool);
     canvas_->setTool(tool);
     status_->setHint(toolInfo(tool).hint);
+    refreshViewOptions();
 }
 
 void MainWindow::refresh() {
@@ -667,6 +683,16 @@ void MainWindow::buildMenus() {
             viewToggles_.append({action, int(option)});
             return action;
         };
+        // Ctrl+H: the Move tool's transform box there; the selection's edges and the guides everywhere else.
+        extras_ = add(view, tr("Show &Transform Controls"), {QKeySequence(Qt::CTRL | Qt::Key_H)}, [this](bool on) {
+            if (tool_ == Tool::Move) {
+                session_->setViewOption(Option::TransformControls, on);
+                saveViewOptions();
+            } else {
+                session_->setShowsExtras(on);
+            }
+        }, true);
+        extras_->setCheckable(true);
         QMenu* show = view->addMenu(tr("S&how"));
         toggle(show, tr("&Grid"), Option::Grid, {QKeySequence(Qt::CTRL | Qt::Key_Apostrophe)});
         toggle(show, tr("G&uides"), Option::Guides, {QKeySequence(Qt::CTRL | Qt::Key_Semicolon)});

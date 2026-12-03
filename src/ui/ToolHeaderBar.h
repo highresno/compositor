@@ -81,6 +81,7 @@ private:
     // Move.
     QWidget* move_ = nullptr;
     QCheckBox* autoSelect_ = nullptr;
+    QCheckBox* showControls_ = nullptr;
     QWidget* transformValues_ = nullptr;
     class ValueField* x_ = nullptr;
     class ValueField* y_ = nullptr;

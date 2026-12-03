@@ -80,6 +80,7 @@ void ToolHeaderBar::setSession(EditorSession* session) {
         connect(session_, &EditorSession::cropChanged, this, &ToolHeaderBar::syncCrop);
         connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncMove);
         connect(session_, &EditorSession::overlayChanged, this, &ToolHeaderBar::syncMove);
+        connect(session_, &EditorSession::viewOptionsChanged, this, &ToolHeaderBar::syncMove);
         connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncMove);
         connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncCrop);
     }
@@ -475,6 +476,13 @@ QWidget* ToolHeaderBar::makeMoveControls() {
         session_->transformAutoSelect = on != ctrl;
     });
     row->addWidget(autoSelect_);
+    showControls_ = new QCheckBox(tr("Show Controls"), page);
+    showControls_->setFocusPolicy(Qt::NoFocus);
+    showControls_->setToolTip(tr("Show the transform box and handles (Ctrl+H). When hidden, drag anywhere to move the layer."));
+    connect(showControls_, &QCheckBox::toggled, this, [this](bool on) {
+        if (session_) session_->setViewOption(EditorSession::ViewOption::TransformControls, on);
+    });
+    row->addWidget(showControls_);
 
     // The numbers and Align scroll sideways when the window is too narrow for them, rather than squeezing.
     auto* scroll = new QScrollArea(page);
@@ -618,7 +626,8 @@ void ToolHeaderBar::syncMove() {
     if (!move_ || !session_) return;
     const Qt::KeyboardModifiers held = QGuiApplication::queryKeyboardModifiers();
     {
-        const QSignalBlocker a(autoSelect_), b(lockRatio_), c(sampling_);
+        const QSignalBlocker a(autoSelect_), b(lockRatio_), c(sampling_), d(showControls_);
+        showControls_->setChecked(session_->viewOption(EditorSession::ViewOption::TransformControls));
         autoSelect_->setChecked(session_->transformAutoSelect != bool(held & Qt::ControlModifier));
         lockRatio_->setChecked(session_->locksTransformRatio != bool(held & Qt::ShiftModifier));
     }

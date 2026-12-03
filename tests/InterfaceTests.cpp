@@ -15,6 +15,8 @@
 #include "ui/ToolHeaderBar.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QSettings>
 #include <QDialog>
 #include <QLabel>
 #include <QLineEdit>
@@ -807,6 +809,43 @@ private slots:
         QCOMPARE(session().distanceLines().size(), 4);
         QTest::keyRelease(canvas, Qt::Key_Control);
         QVERIFY(session().distanceLines().isEmpty());
+    }
+
+    void ctrlHHidesControlsOrExtras() {
+        addPixels(session(), "Red", QRectF(100, 100, 100, 100), Qt::red);
+        QTest::keyClick(window_.get(), Qt::Key_V);
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        QCOMPARE(canvas->transformHandles().size(), 8);
+        QCheckBox* showControls = nullptr;
+        for (QCheckBox* box : window_->toolHeader()->findChildren<QCheckBox*>())
+            if (box->text() == QLatin1String("Show Controls")) showControls = box;
+        QVERIFY(showControls && showControls->isChecked());
+        // With the Move tool, Ctrl+H hides the box; a drag anywhere still moves the layer.
+        QTest::keyClick(window_.get(), Qt::Key_H, Qt::ControlModifier);
+        QVERIFY(canvas->transformHandles().isEmpty());
+        QVERIFY(!showControls->isChecked());
+        QVERIFY(!QSettings().value("view/transformControls").toBool());
+        const auto at = [&](double x, double y) { return canvas->viewPoint(QPointF(x, y)).toPoint(); };
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(150, 150));
+        QTest::mouseMove(canvas, at(160, 150));
+        QTest::mouseMove(canvas, at(170, 150));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(170, 150));
+        QCOMPARE(session().activeLayer()->transform.origin, QPointF(120, 100));
+        showControls->click();
+        QCOMPARE(canvas->transformHandles().size(), 8);
+        // Elsewhere it's Show Extras: the selection's edges and the guides go and come back together.
+        session().addGuide(Qt::Vertical, 50);
+        QTest::keyClick(window_.get(), Qt::Key_M);
+        session().selectAll();
+        QTest::keyClick(window_.get(), Qt::Key_H, Qt::ControlModifier);
+        QVERIFY(!session().showsSelectionEdges());
+        QVERIFY(!session().guidesShown());
+        QVERIFY(session().viewOption(EditorSession::ViewOption::Guides));
+        QTest::keyClick(window_.get(), Qt::Key_H, Qt::ControlModifier);
+        QVERIFY(session().showsSelectionEdges() && session().guidesShown());
+        QTest::keyClick(window_.get(), Qt::Key_V);
+        QCOMPARE(canvas->transformHandles().size(), 8);
     }
 
 private:
