@@ -352,3 +352,24 @@ QToolButton#SelectionModifyButton:pressed {
 #CustomRatioTitle {
     font-weight: 600;
 }
+
+/* Move: Align's popup, the same panel as the custom ratio's. */
+#AlignPopup {
+    background: {{color.commandPalette.background}};
+    border: 1px solid {{color.divider}};
+    border-radius: {{size.customRatio.radius}}px;
+}
+
+QToolButton#AlignPopupButton {
+    background: transparent;
+    border: none;
+    border-radius: {{size.radius.control}}px;
+    min-width: {{size.alignPopup.buttonWidth}}px;
+    max-width: {{size.alignPopup.buttonWidth}}px;
+    min-height: {{size.alignPopup.buttonHeight}}px;
+    max-height: {{size.alignPopup.buttonHeight}}px;
+}
+
+QToolButton#AlignPopupButton:hover {
+    background: {{color.control.hover}};
+}

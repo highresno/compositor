@@ -52,6 +52,18 @@ QString iconName(Icon icon) {
     case Icon::SelectionExpand: return QStringLiteral("selection.expand");
     case Icon::SelectionContract: return QStringLiteral("selection.contract");
     case Icon::SelectionFeather: return QStringLiteral("selection.feather");
+    case Icon::AlignLeft: return QStringLiteral("align.left");
+    case Icon::AlignHorizontalCenter: return QStringLiteral("align.horizontalCenter");
+    case Icon::AlignRight: return QStringLiteral("align.right");
+    case Icon::AlignTop: return QStringLiteral("align.top");
+    case Icon::AlignVerticalCenter: return QStringLiteral("align.verticalCenter");
+    case Icon::AlignBottom: return QStringLiteral("align.bottom");
+    case Icon::DistributeHorizontalCenters: return QStringLiteral("distribute.horizontalCenters");
+    case Icon::DistributeVerticalCenters: return QStringLiteral("distribute.verticalCenters");
+    case Icon::DistributeHorizontalSpacing: return QStringLiteral("distribute.horizontalSpacing");
+    case Icon::DistributeVerticalSpacing: return QStringLiteral("distribute.verticalSpacing");
+    case Icon::FlipHorizontal: return QStringLiteral("flip.horizontal");
+    case Icon::FlipVertical: return QStringLiteral("flip.vertical");
     }
     return {};
 }

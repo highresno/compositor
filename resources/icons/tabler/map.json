@@ -49,6 +49,18 @@
     "colors.swap": "arrows-left-right.svg",
     "selection.expand": "arrows-maximize.svg",
     "selection.contract": "arrows-minimize.svg",
-    "selection.feather": "feather.svg"
+    "selection.feather": "feather.svg",
+    "align.left": "layout-align-left.svg",
+    "align.horizontalCenter": "layout-align-center.svg",
+    "align.right": "layout-align-right.svg",
+    "align.top": "layout-align-top.svg",
+    "align.verticalCenter": "layout-align-middle.svg",
+    "align.bottom": "layout-align-bottom.svg",
+    "distribute.horizontalCenters": "layout-distribute-vertical.svg",
+    "distribute.verticalCenters": "layout-distribute-horizontal.svg",
+    "distribute.horizontalSpacing": "spacing-horizontal.svg",
+    "distribute.verticalSpacing": "spacing-vertical.svg",
+    "flip.horizontal": "flip-horizontal.svg",
+    "flip.vertical": "flip-vertical.svg"
   }
 }

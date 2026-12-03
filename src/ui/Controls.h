@@ -63,6 +63,25 @@ private:
     QSlider* slider_ = nullptr;
 };
 
+// A typed value for the Move tool's bar (TransformValueField): a scrubbable label, a field that changes the value as
+// it's typed, and a suffix. Whole numbers show bare, others with two decimals. `finished` comes once the field lets go
+// (Return, Tab, a click elsewhere) or a scrub ends.
+class ValueField : public QWidget {
+    Q_OBJECT
+public:
+    ValueField(const QString& title, double minimum, double maximum, const QString& suffix, int fieldWidth, QWidget* parent = nullptr);
+    void setValue(double value); // Shown without signalling; left alone while being typed in.
+    QLineEdit* field() const { return field_; }
+    static QString formatted(double value);
+signals:
+    void changed(double value);
+    void finished();
+
+private:
+    double minimum_, maximum_, value_ = 0;
+    StepField* field_ = nullptr;
+};
+
 // Two or more choices side by side in a rounded pill (the original's segmented pickers).
 class SegmentedControl : public QWidget {
     Q_OBJECT

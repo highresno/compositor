@@ -4,6 +4,7 @@
 #include "document/ColorPicker.h"
 #include "document/Document.h"
 #include "document/Guides.h"
+#include "document/LayerAlign.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
 
@@ -113,6 +114,7 @@ public:
         bool group = false;
         LayerTransform box;
         QHash<QUuid, LayerTransform> originals;
+        bool fromFields = false; // Typed in the bar: applied when the field is done with it.
     };
     // Several selected layers, or a folder, transform together.
     bool transformsAsGroup() const;
@@ -139,6 +141,21 @@ public:
     QPointF snappedResizePoint(QPointF point, const TransformMath::Drag& drag, bool proportional, double tolerance,
                                const std::function<LayerTransform(QPointF)>& update);
     void clearSnapGuides();
+    // Typed values in the Move tool's bar show on the canvas as they change and apply as one step once the field is
+    // done with them (TransformInspector.swift). 100% scale is the layer's pixels, or the group's box.
+    std::optional<QSizeF> transformPixelSize() const;
+    void changeTransformFromFields(const std::function<void(LayerTransform&)>& update);
+    void finishTransformFields();
+    // Align and Distribute (LayerAlign.swift): each selected layer on its own, a selected folder's contents as one.
+    struct AlignmentItem {
+        QList<QUuid> members;
+        QRectF box;
+    };
+    QList<AlignmentItem> alignmentItems() const;
+    bool canAlignLayers() const;
+    bool canDistributeLayers() const; // Three or more.
+    void alignLayers(LayerAlignment alignment);
+    void distributeLayers(LayerDistribution distribution);
     const QList<double>& snapGuidesX() const { return snapX_; }
     const QList<double>& snapGuidesY() const { return snapY_; }
     bool snappingEnabled = true;
@@ -425,6 +442,7 @@ private:
     GridAppearance gridAppearance_;
     std::optional<std::pair<LayoutGrid, GridAppearance>> gridPreview_;
     std::optional<GuideDrag> guideDrag_;
+    void moveAlignmentItems(const QList<AlignmentItem>& items, const QList<QPointF>& offsets, const QString& label);
     std::optional<PixelClipboard> pixelClipboard_;
     QList<QUuid> copiedLayers_;
     QList<QUuid> wholeLayerIDs() const; // Selected layers, leaving out any inside a selected folder.

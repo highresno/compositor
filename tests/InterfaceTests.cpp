@@ -704,6 +704,48 @@ private slots:
         QVERIFY(!navigator->isVisible());
     }
 
+    void moveBarValuesAndAlign() {
+        const QUuid id = addPixels(session(), "Red", QRectF(50, 50, 100, 80), Qt::red);
+        QTest::keyClick(window_.get(), Qt::Key_V);
+        auto* bar = window_->toolHeader();
+        QLineEdit* w = nullptr;
+        QLineEdit* h = nullptr;
+        for (QLineEdit* field : bar->findChildren<QLineEdit*>()) {
+            if (field->accessibleName() == QLatin1String("W")) w = field;
+            if (field->accessibleName() == QLatin1String("H")) h = field;
+        }
+        QVERIFY(w && h && w->isVisible());
+        QCOMPARE(w->text(), QString("100"));
+        QCOMPARE(h->text(), QString("80"));
+        // Width with the ratio locked: the height follows; applied when the field lets go.
+        w->setFocus();
+        w->selectAll();
+        QTest::keyClicks(w, "200");
+        QCOMPARE(session().transformEdit()->draft.size, QSizeF(200, 160));
+        QTest::keyClick(w, Qt::Key_Return);
+        QCOMPARE(session().history().undoLabel(), QString("Transform Layer"));
+        QCOMPARE(session().document()->layer(id)->transform.size, QSizeF(200, 160));
+        QCOMPARE(h->text(), QString("160"));
+        shoot(window_.get(), "move-bar");
+        // Align, from its popup: one layer lines up with the canvas.
+        QPushButton* align = nullptr;
+        for (QPushButton* button : bar->findChildren<QPushButton*>())
+            if (button->text() == QLatin1String("Align")) align = button;
+        QVERIFY(align && align->isEnabled());
+        align->click();
+        auto* popup = bar->findChild<QFrame*>(QStringLiteral("AlignPopup"));
+        QVERIFY(popup && popup->isVisible());
+        shoot(popup, "align-popup");
+        QToolButton* left = nullptr;
+        for (QToolButton* button : popup->findChildren<QToolButton*>())
+            if (button->accessibleName() == QLatin1String("Align Left Edges")) left = button;
+        QVERIFY(left && left->isEnabled());
+        left->click();
+        QCOMPARE(session().history().undoLabel(), QString("Align Left Edges"));
+        QCOMPARE(session().document()->layer(id)->transform.origin.x(), 0.0);
+        popup->close();
+    }
+
 private:
     EditorSession& session() { return *window_->session(); }
     std::unique_ptr<MainWindow> window_;

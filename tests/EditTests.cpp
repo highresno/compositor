@@ -363,6 +363,62 @@ private slots:
         QVERIFY(!session.canEditGuides());
     }
 
+
+    void alignAndDistribute() {
+        QCOMPARE(alignmentOffset(LayerAlignment::Right, QRectF(0, 0, 10, 10), QRectF(0, 0, 100, 50)), QPointF(90, 0));
+        QCOMPARE(alignmentOffset(LayerAlignment::VerticalCenter, QRectF(0, 0, 10, 10), QRectF(0, 0, 100, 50)), QPointF(0, 20));
+        // Spacing: the outer two stay, the middle one moves so the gaps match.
+        const QList<QPointF> spacing = distributionOffsets(LayerDistribution::HorizontalSpacing,
+                                                           {QRectF(0, 0, 10, 10), QRectF(80, 0, 20, 10), QRectF(15, 0, 10, 10)});
+        QCOMPARE(spacing, (QList<QPointF>{{0, 0}, {0, 0}, {25, 0}})); // Gaps of 30 each side.
+        const QList<QPointF> centers = distributionOffsets(LayerDistribution::VerticalCenters,
+                                                           {QRectF(0, 0, 10, 10), QRectF(0, 10, 10, 10), QRectF(0, 90, 10, 10)});
+        QCOMPARE(centers[1], QPointF(0, 35));
+
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        const QUuid a = addPixels(session, QRectF(10, 10, 10, 10), Qt::red);
+        // One layer lines up with the canvas.
+        QVERIFY(session.canAlignLayers());
+        QVERIFY(!session.canDistributeLayers());
+        session.alignLayers(LayerAlignment::Right);
+        QCOMPARE(session.history().undoLabel(), QString("Align Right Edges"));
+        QCOMPARE(session.document()->layer(a)->transform.origin, QPointF(90, 10));
+        // Several line up with the box around them; three can be distributed.
+        const QUuid b = addPixels(session, QRectF(0, 40, 20, 10), Qt::blue);
+        const QUuid c = addPixels(session, QRectF(30, 60, 10, 10), Qt::green);
+        session.selectLayers({a, b, c}, c);
+        session.alignLayers(LayerAlignment::Left);
+        QCOMPARE(session.document()->layer(a)->transform.origin.x(), 0.0);
+        QCOMPARE(session.document()->layer(c)->transform.origin.x(), 0.0);
+        QVERIFY(session.canDistributeLayers());
+        session.distributeLayers(LayerDistribution::VerticalCenters);
+        QCOMPARE(session.history().undoLabel(), QString("Distribute Vertical Centers"));
+        QCOMPARE(session.document()->layer(b)->transform.origin.y(), 35.0); // Centered between 15 and 65.
+        // With a selection, they line up with it.
+        selectRect(session, QRectF(50, 0, 30, 80));
+        session.alignLayers(LayerAlignment::HorizontalCenter);
+        QCOMPARE(session.document()->layer(b)->transform.origin.x(), 55.0);
+    }
+
+    void typedTransformValues() {
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        const QUuid id = addPixels(session, QRectF(10, 10, 20, 10), Qt::red);
+        QCOMPARE(*session.transformPixelSize(), QSizeF(20, 10));
+        // Typing shows at once and applies as one step when the field lets go.
+        session.changeTransformFromFields([](LayerTransform& t) { t.origin.setX(4); });
+        session.changeTransformFromFields([](LayerTransform& t) { t.origin.setX(40); });
+        QVERIFY(session.transformEdit());
+        QCOMPARE(session.document()->layer(id)->transform.origin.x(), 10.0);
+        session.finishTransformFields();
+        QVERIFY(!session.transformEdit());
+        QCOMPARE(session.history().undoLabel(), QString("Transform Layer"));
+        QCOMPARE(session.document()->layer(id)->transform.origin.x(), 40.0);
+        session.undo();
+        QCOMPARE(session.document()->layer(id)->transform.origin.x(), 10.0);
+    }
+
 };
 
 QTEST_GUILESS_MAIN(EditTests)

@@ -577,6 +577,23 @@ void MainWindow::buildMenus() {
     layer->addSeparator();
     addLayerAction(tr("Flip Layer &Horizontal"), {}, [session] { session->flipLayers(true); }, [session] { return session->canTransform(); });
     addLayerAction(tr("Flip Layer &Vertical"), {}, [session] { session->flipLayers(false); }, [session] { return session->canTransform(); });
+    {
+        QMenu* alignMenu = layer->addMenu(tr("&Align"));
+        layerActions_.append({alignMenu->menuAction(), [session] { return session->canAlignLayers(); }});
+        for (LayerAlignment alignment : {LayerAlignment::Left, LayerAlignment::HorizontalCenter, LayerAlignment::Right, LayerAlignment::Top,
+                                         LayerAlignment::VerticalCenter, LayerAlignment::Bottom}) {
+            QAction* action = add(alignMenu, alignmentName(alignment), {}, [session, alignment] { session->alignLayers(alignment); }, false);
+            layerActions_.append({action, [session] { return session->canAlignLayers(); }});
+        }
+        QMenu* distributeMenu = layer->addMenu(tr("D&istribute"));
+        layerActions_.append({distributeMenu->menuAction(), [session] { return session->canDistributeLayers(); }});
+        for (LayerDistribution distribution : {LayerDistribution::HorizontalCenters, LayerDistribution::VerticalCenters,
+                                               LayerDistribution::HorizontalSpacing, LayerDistribution::VerticalSpacing}) {
+            QAction* action = add(distributeMenu, distributionName(distribution), {},
+                                  [session, distribution] { session->distributeLayers(distribution); }, false);
+            layerActions_.append({action, [session] { return session->canDistributeLayers(); }});
+        }
+    }
     layer->addSeparator();
     QAction* deleteAction = addLayerAction(tr("&Delete Layer"), {}, [session] {
         if (session->isMaskSelected()) session->deleteLayerMask();

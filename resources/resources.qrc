@@ -24,6 +24,18 @@
     <file>icons/tabler/arrows-maximize.svg</file>
     <file>icons/tabler/arrows-minimize.svg</file>
     <file>icons/tabler/feather.svg</file>
+    <file>icons/tabler/layout-align-left.svg</file>
+    <file>icons/tabler/layout-align-center.svg</file>
+    <file>icons/tabler/layout-align-right.svg</file>
+    <file>icons/tabler/layout-align-top.svg</file>
+    <file>icons/tabler/layout-align-middle.svg</file>
+    <file>icons/tabler/layout-align-bottom.svg</file>
+    <file>icons/tabler/layout-distribute-vertical.svg</file>
+    <file>icons/tabler/layout-distribute-horizontal.svg</file>
+    <file>icons/tabler/spacing-horizontal.svg</file>
+    <file>icons/tabler/spacing-vertical.svg</file>
+    <file>icons/tabler/flip-horizontal.svg</file>
+    <file>icons/tabler/flip-vertical.svg</file>
     <file>icons/tabler/filter.svg</file>
     <file>icons/tabler/filters.svg</file>
     <file>icons/tabler/folder-open.svg</file>

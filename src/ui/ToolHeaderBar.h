@@ -36,6 +36,9 @@ private:
     QWidget* makeBrushControls();
     QWidget* makeSelectionControls();
     QWidget* makeCropControls();
+    QWidget* makeMoveControls();
+    void syncMove();
+    void showAlignPopup();
     void syncBrush();
     void syncSelection();
     void syncCrop();
@@ -75,6 +78,19 @@ private:
     QPushButton* cropCancel_ = nullptr;
     QPushButton* cropApply_ = nullptr;
     QString customRatio_ = QStringLiteral("4:5");
+    // Move.
+    QWidget* move_ = nullptr;
+    QCheckBox* autoSelect_ = nullptr;
+    QWidget* transformValues_ = nullptr;
+    class ValueField* x_ = nullptr;
+    class ValueField* y_ = nullptr;
+    class ValueField* w_ = nullptr;
+    class ValueField* h_ = nullptr;
+    class ValueField* scale_ = nullptr;
+    class ValueField* rotation_ = nullptr;
+    QToolButton* lockRatio_ = nullptr;
+    QComboBox* sampling_ = nullptr;
+    QPushButton* align_ = nullptr;
 };
 
 } // namespace pe

@@ -125,6 +125,63 @@ void NumberControl::apply(int value) {
     emit valueEdited(value);
 }
 
+// MARK: - ValueField
+
+ValueField::ValueField(const QString& title, double minimum, double maximum, const QString& suffix, int fieldWidth, QWidget* parent)
+    : QWidget(parent), minimum_(minimum), maximum_(maximum) {
+    auto* row = new QHBoxLayout(this);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(int(Theme::size(QStringLiteral("size.toolHeader.valueSpacing"))));
+    auto* label = new ScrubLabel(title, this);
+    label->setObjectName(QStringLiteral("ToolHeaderUnit"));
+    label->setToolTip(tr("Drag sideways to change %1").arg(title));
+    connect(label, &ScrubLabel::scrubbed, this, [this](double delta) {
+        value_ = std::clamp(value_ + delta, minimum_, maximum_);
+        field_->setText(formatted(value_));
+        emit changed(value_);
+    });
+    connect(label, &ScrubLabel::scrubFinished, this, &ValueField::finished);
+    row->addWidget(label);
+    field_ = new StepField(this);
+    field_->setObjectName(QStringLiteral("ToolHeaderField"));
+    field_->setAccessibleName(title);
+    field_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    field_->setFixedWidth(fieldWidth);
+    field_->step = [this](int amount) {
+        value_ = std::clamp(value_ + amount, minimum_, maximum_);
+        field_->setText(formatted(value_));
+        emit changed(value_);
+    };
+    connect(field_, &QLineEdit::textEdited, this, [this](const QString& text) {
+        bool ok = false;
+        const double typed = text.trimmed().toDouble(&ok);
+        if (!ok || !std::isfinite(typed) || typed < minimum_ || typed > maximum_) return;
+        value_ = typed;
+        emit changed(value_);
+    });
+    connect(field_, &QLineEdit::editingFinished, this, [this] {
+        field_->setText(formatted(value_));
+        emit finished();
+    });
+    // Return applies and lets go of the keyboard, so the tool keys work again.
+    connect(field_, &QLineEdit::returnPressed, field_, [this] { field_->clearFocus(); });
+    row->addWidget(field_);
+    if (!suffix.isEmpty()) {
+        auto* unit = new QLabel(suffix, this);
+        unit->setObjectName(QStringLiteral("ToolHeaderUnit"));
+        row->addWidget(unit);
+    }
+}
+
+QString ValueField::formatted(double value) {
+    return std::abs(value - std::round(value)) < 0.005 ? QString::number(qint64(std::round(value))) : QString::number(value, 'f', 2);
+}
+
+void ValueField::setValue(double value) {
+    value_ = value;
+    if (!field_->hasFocus()) field_->setText(formatted(value));
+}
+
 // MARK: - SegmentedControl
 
 SegmentedControl::SegmentedControl(const QStringList& titles, QWidget* parent) : QWidget(parent) {

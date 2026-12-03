@@ -7,6 +7,7 @@
 #include "ui/Controls.h"
 
 #include <QApplication>
+#include <QGuiApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
@@ -45,6 +46,8 @@ ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
     pages_->addWidget(selection_);
     crop_ = makeCropControls();
     pages_->addWidget(crop_);
+    move_ = makeMoveControls();
+    pages_->addWidget(move_);
     layout->addWidget(pages_, 1);
     // The Mode picker shows Shift (add) and Alt (subtract) while they're held.
     qApp->installEventFilter(this);
@@ -55,6 +58,11 @@ bool ToolHeaderBar::eventFilter(QObject* watched, QEvent* event) {
     if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) && pages_->currentWidget() == selection_) {
         const int key = static_cast<QKeyEvent*>(event)->key();
         if (key == Qt::Key_Shift || key == Qt::Key_Alt) QMetaObject::invokeMethod(this, &ToolHeaderBar::syncSelection, Qt::QueuedConnection);
+    }
+    // Ctrl turns Auto Select the other way and Shift the ratio lock while held, and the bar shows them turned.
+    if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) && pages_->currentWidget() == move_) {
+        const int key = static_cast<QKeyEvent*>(event)->key();
+        if (key == Qt::Key_Shift || key == Qt::Key_Control) QMetaObject::invokeMethod(this, &ToolHeaderBar::syncMove, Qt::QueuedConnection);
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -69,20 +77,26 @@ void ToolHeaderBar::setSession(EditorSession* session) {
         connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncSelection);
         connect(session_, &EditorSession::selectionDraftChanged, this, &ToolHeaderBar::syncSelection);
         connect(session_, &EditorSession::cropChanged, this, &ToolHeaderBar::syncCrop);
+        connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncMove);
+        connect(session_, &EditorSession::overlayChanged, this, &ToolHeaderBar::syncMove);
+        connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncMove);
         connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncCrop);
     }
     syncBrush();
     syncSelection();
     syncCrop();
+    syncMove();
 }
 
 void ToolHeaderBar::setTool(Tool tool) {
     tool_ = tool;
     const bool selecting = tool == Tool::Marquee || tool == Tool::Lasso;
-    pages_->setCurrentWidget(tool == Tool::Brush ? brush_ : selecting ? selection_ : tool == Tool::Crop ? crop_ : empty_);
+    pages_->setCurrentWidget(tool == Tool::Brush ? brush_ : selecting ? selection_ : tool == Tool::Crop ? crop_
+                                                                              : tool == Tool::Move ? move_ : empty_);
     syncBrush();
     syncSelection();
     syncCrop();
+    syncMove();
 }
 
 void ToolHeaderBar::setPenSeen(bool seen) {
@@ -441,6 +455,211 @@ void ToolHeaderBar::showCustomRatio() {
     popup->show();
     field->setFocus();
     field->selectAll();
+}
+
+// The Move tool's bar (TransformInspector.swift): Auto Select, the box's position, size, scale and angle as numbers,
+// sampling, flips, and Align. Typed values show on the canvas at once and apply as one step when the field lets go.
+QWidget* ToolHeaderBar::makeMoveControls() {
+    auto* page = new QWidget(pages_);
+    page->setObjectName(QStringLiteral("MoveControls"));
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(token("size.toolHeader.groupSpacing"));
+    autoSelect_ = new QCheckBox(tr("Auto Select"), page);
+    autoSelect_->setFocusPolicy(Qt::NoFocus);
+    autoSelect_->setToolTip(tr("Select layers by clicking the canvas. Hold Ctrl to turn it the other way while you click."));
+    connect(autoSelect_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!session_) return;
+        const bool ctrl = QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier;
+        session_->transformAutoSelect = on != ctrl;
+    });
+    row->addWidget(autoSelect_);
+
+    transformValues_ = new QWidget(page);
+    auto* values = new QHBoxLayout(transformValues_);
+    values->setContentsMargins(0, 0, 0, 0);
+    values->setSpacing(token("size.toolHeader.groupSpacing"));
+    const int longField = token("size.transformField.long");
+    const auto addField = [&](ValueField*& field, const QString& title, double minimum, double maximum, const QString& suffix, int width,
+                              std::function<void(LayerTransform&, double)> set) {
+        field = new ValueField(title, minimum, maximum, suffix, width, transformValues_);
+        connect(field, &ValueField::changed, this, [this, set](double value) {
+            if (session_) session_->changeTransformFromFields([&](LayerTransform& t) { set(t, value); });
+        });
+        connect(field, &ValueField::finished, this, [this] {
+            if (session_) session_->finishTransformFields();
+        });
+        values->addWidget(field);
+    };
+    addField(x_, QStringLiteral("X"), -30000, 30000, {}, longField, [](LayerTransform& t, double v) { t.origin.setX(v); });
+    addField(y_, QStringLiteral("Y"), -30000, 30000, {}, longField, [](LayerTransform& t, double v) { t.origin.setY(v); });
+    const auto resize = [this](LayerTransform& t, double v, bool width) {
+        if (v < 1) return;
+        const bool lock = session_->locksTransformRatio;
+        if (width) {
+            if (lock) t.size.setHeight(t.size.height() * v / t.size.width());
+            t.size.setWidth(v);
+        } else {
+            if (lock) t.size.setWidth(t.size.width() * v / t.size.height());
+            t.size.setHeight(v);
+        }
+    };
+    addField(w_, QStringLiteral("W"), 1, 30000, {}, longField, [resize](LayerTransform& t, double v) { resize(t, v, true); });
+    addField(h_, QStringLiteral("H"), 1, 30000, {}, longField, [resize](LayerTransform& t, double v) { resize(t, v, false); });
+    lockRatio_ = new QToolButton(transformValues_);
+    lockRatio_->setObjectName(QStringLiteral("PressureButton"));
+    lockRatio_->setCheckable(true);
+    lockRatio_->setIcon(Icons::get(Icon::Link));
+    connect(&Theme::instance(), &Theme::changed, lockRatio_, [this] { lockRatio_->setIcon(Icons::get(Icon::Link)); });
+    lockRatio_->setFocusPolicy(Qt::NoFocus);
+    lockRatio_->setToolTip(tr("Lock aspect ratio. Hold Shift while dragging a handle to turn it the other way."));
+    lockRatio_->setAccessibleName(tr("Lock aspect ratio"));
+    connect(lockRatio_, &QToolButton::toggled, this, [this](bool on) {
+        if (!session_) return;
+        const bool shift = QGuiApplication::queryKeyboardModifiers() & Qt::ShiftModifier;
+        session_->locksTransformRatio = on != shift;
+    });
+    values->addWidget(lockRatio_);
+    addField(scale_, tr("Scale"), 0.1, 30000, QStringLiteral("%"), token("size.transformField.scale"), [this](LayerTransform& t, double v) {
+        const auto pixels = session_->transformPixelSize();
+        if (v <= 0 || !pixels) return;
+        const QPointF center = t.center();
+        t.size = QSizeF(pixels->width() * v / 100, pixels->height() * v / 100);
+        t.origin = center - QPointF(t.size.width() / 2, t.size.height() / 2);
+    });
+    scale_->setToolTip(tr("Scale width and height together, about the center"));
+    addField(rotation_, QStringLiteral("°"), -360, 360, {}, token("size.transformField.short"),
+             [](LayerTransform& t, double v) { t.rotation = std::fmod(v, 360.0); });
+    sampling_ = new QComboBox(transformValues_);
+    sampling_->setObjectName(QStringLiteral("TransformSampling"));
+    sampling_->setFocusPolicy(Qt::NoFocus);
+    sampling_->setFixedWidth(token("size.transformSampling.width"));
+    for (Sampling sampling : {Sampling::Nearest, Sampling::Smooth, Sampling::High}) sampling_->addItem(samplingName(sampling), int(sampling));
+    connect(sampling_, &QComboBox::activated, this, [this](int index) {
+        if (!session_) return;
+        const Sampling sampling = Sampling(sampling_->itemData(index).toInt());
+        session_->changeTransformFromFields([&](LayerTransform& t) { t.sampling = sampling; });
+        session_->finishTransformFields();
+    });
+    values->addWidget(sampling_);
+    auto* flips = new QWidget(transformValues_);
+    flips->setObjectName(QStringLiteral("SelectionModifyPill"));
+    flips->setAttribute(Qt::WA_StyledBackground);
+    auto* flipRow = new QHBoxLayout(flips);
+    flipRow->setContentsMargins(0, 0, 0, 0);
+    flipRow->setSpacing(0);
+    for (const bool horizontal : {true, false}) {
+        auto* button = new QToolButton(flips);
+        button->setObjectName(QStringLiteral("SelectionModifyButton"));
+        const Icon icon = horizontal ? Icon::FlipHorizontal : Icon::FlipVertical;
+        button->setIcon(Icons::get(icon));
+        connect(&Theme::instance(), &Theme::changed, button, [button, icon] { button->setIcon(Icons::get(icon)); });
+        const QString name = horizontal ? tr("Flip Horizontal") : tr("Flip Vertical");
+        button->setToolTip(name);
+        button->setAccessibleName(name);
+        button->setFocusPolicy(Qt::NoFocus);
+        connect(button, &QToolButton::clicked, this, [this, horizontal] {
+            if (!session_) return;
+            session_->changeTransformFromFields([&](LayerTransform& t) { (horizontal ? t.flipX : t.flipY) = !(horizontal ? t.flipX : t.flipY); });
+            session_->finishTransformFields();
+        });
+        flipRow->addWidget(button);
+    }
+    values->addWidget(flips, 0, Qt::AlignVCenter);
+    row->addWidget(transformValues_);
+
+    auto* divider = new QWidget(page);
+    divider->setObjectName(QStringLiteral("ToolHeaderDivider"));
+    divider->setAttribute(Qt::WA_StyledBackground);
+    row->addWidget(divider, 0, Qt::AlignVCenter);
+    align_ = new QPushButton(tr("Align"), page);
+    align_->setObjectName(QStringLiteral("ToolHeaderButton"));
+    align_->setFocusPolicy(Qt::NoFocus);
+    align_->setToolTip(tr("Line layers up with each other, the selection, or the canvas when one is selected"));
+    connect(align_, &QPushButton::clicked, this, &ToolHeaderBar::showAlignPopup);
+    row->addWidget(align_, 0, Qt::AlignVCenter);
+    row->addStretch(1);
+    return page;
+}
+
+void ToolHeaderBar::syncMove() {
+    if (!move_ || !session_) return;
+    const Qt::KeyboardModifiers held = QGuiApplication::queryKeyboardModifiers();
+    {
+        const QSignalBlocker a(autoSelect_), b(lockRatio_), c(sampling_);
+        autoSelect_->setChecked(session_->transformAutoSelect != bool(held & Qt::ControlModifier));
+        lockRatio_->setChecked(session_->locksTransformRatio != bool(held & Qt::ShiftModifier));
+    }
+    const auto value = session_->editedTransform();
+    transformValues_->setEnabled(value.has_value());
+    align_->setEnabled(session_->canAlignLayers());
+    move_->setEnabled(session_->document().has_value());
+    if (!value) return;
+    x_->setValue(value->origin.x());
+    y_->setValue(value->origin.y());
+    w_->setValue(value->size.width());
+    h_->setValue(value->size.height());
+    const auto pixels = session_->transformPixelSize();
+    scale_->setValue(value->size.width() / std::max(1.0, pixels ? pixels->width() : value->size.width()) * 100);
+    rotation_->setValue(value->rotation);
+    const QSignalBlocker blocker(sampling_);
+    sampling_->setCurrentIndex(sampling_->findData(int(value->sampling)));
+}
+
+// Horizontal on the top row, vertical below: align three ways, then distribute two (three or more layers).
+void ToolHeaderBar::showAlignPopup() {
+    if (!session_) return;
+    auto* popup = new QFrame(this, Qt::Popup);
+    popup->setObjectName(QStringLiteral("AlignPopup"));
+    popup->setAttribute(Qt::WA_DeleteOnClose);
+    popup->setAttribute(Qt::WA_StyledBackground);
+    auto* column = new QVBoxLayout(popup);
+    const int padding = token("size.alignPopup.padding");
+    column->setContentsMargins(padding, padding, padding, padding);
+    column->setSpacing(token("size.alignPopup.spacing"));
+    struct Entry {
+        Icon icon;
+        QString title;
+        std::function<void(EditorSession*)> run;
+        bool distribute;
+    };
+    const auto alignEntry = [](Icon icon, LayerAlignment alignment) {
+        return Entry{icon, tr("Align %1").arg(alignmentName(alignment)), [alignment](EditorSession* s) { s->alignLayers(alignment); }, false};
+    };
+    const auto distributeEntry = [](Icon icon, LayerDistribution distribution) {
+        return Entry{icon, tr("Distribute %1 (three or more layers)").arg(distributionName(distribution)),
+                     [distribution](EditorSession* s) { s->distributeLayers(distribution); }, true};
+    };
+    const QList<QList<Entry>> rows{
+        {alignEntry(Icon::AlignLeft, LayerAlignment::Left), alignEntry(Icon::AlignHorizontalCenter, LayerAlignment::HorizontalCenter),
+         alignEntry(Icon::AlignRight, LayerAlignment::Right),
+         distributeEntry(Icon::DistributeHorizontalCenters, LayerDistribution::HorizontalCenters),
+         distributeEntry(Icon::DistributeHorizontalSpacing, LayerDistribution::HorizontalSpacing)},
+        {alignEntry(Icon::AlignTop, LayerAlignment::Top), alignEntry(Icon::AlignVerticalCenter, LayerAlignment::VerticalCenter),
+         alignEntry(Icon::AlignBottom, LayerAlignment::Bottom),
+         distributeEntry(Icon::DistributeVerticalCenters, LayerDistribution::VerticalCenters),
+         distributeEntry(Icon::DistributeVerticalSpacing, LayerDistribution::VerticalSpacing)}};
+    for (const QList<Entry>& entries : rows) {
+        auto* line = new QHBoxLayout;
+        line->setSpacing(token("size.alignPopup.buttonSpacing"));
+        for (const Entry& entry : entries) {
+            auto* button = new QToolButton(popup);
+            button->setObjectName(QStringLiteral("AlignPopupButton"));
+            button->setIcon(Icons::get(entry.icon));
+            button->setToolTip(entry.title);
+            button->setAccessibleName(entry.title);
+            button->setEnabled(entry.distribute ? session_->canDistributeLayers() : session_->canAlignLayers());
+            const auto run = entry.run;
+            connect(button, &QToolButton::clicked, this, [this, run] {
+                if (session_) run(session_.data());
+            });
+            line->addWidget(button);
+        }
+        column->addLayout(line);
+    }
+    popup->adjustSize();
+    popup->move(align_->mapToGlobal(QPoint(0, align_->height() + token("size.customRatio.gap"))));
+    popup->show();
 }
 
 void ToolHeaderBar::syncBrush() {
