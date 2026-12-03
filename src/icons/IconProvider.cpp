@@ -65,6 +65,8 @@ QString iconName(Icon icon) {
     case Icon::FlipHorizontal: return QStringLiteral("flip.horizontal");
     case Icon::FlipVertical: return QStringLiteral("flip.vertical");
     case Icon::TargetedAdjustment: return QStringLiteral("adjust.targeted");
+    case Icon::Reset: return QStringLiteral("adjust.reset");
+    case Icon::GuideLine: return QStringLiteral("adjust.guideLine");
     }
     return {};
 }

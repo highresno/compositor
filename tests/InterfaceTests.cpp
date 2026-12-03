@@ -16,6 +16,7 @@
 #include "ui/ExportDialog.h"
 #include "ui/AdjustmentControls.h"
 #include "ui/AdjustmentPanel.h"
+#include "ui/CameraRawPanel.h"
 #include "ui/Controls.h"
 #include "ui/ProjectTabs.h"
 #include "ui/ToolHeaderBar.h"
@@ -1257,6 +1258,60 @@ private slots:
         QCOMPARE(session().history().undoLabel(), QString("Remove Background"));
         QVERIFY(session().document()->layer(id)->mask);
         QVERIFY(session().isMaskSelected());
+    }
+
+    void cameraRawPanelEditsTheGrade() {
+        const QUuid id = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(0, 0, 0, 0));
+        session().edit("Photo", [&](Document& doc) {
+            QImage& image = doc.layer(id)->image;
+            QPainter painter(&image);
+            QLinearGradient sky(0, 0, 400, 300);
+            sky.setColorAt(0, QColor(40, 70, 120));
+            sky.setColorAt(1, QColor(230, 180, 120));
+            painter.fillRect(image.rect(), sky);
+        });
+        window_->canvas()->fit(true);
+        auto* action = window_->findChild<QAction*>(QStringLiteral("filter.Camera Raw Filter"));
+        QVERIFY(action && action->isEnabled());
+        action->trigger();
+        AdjustmentPanel* panel = window_->adjustmentPanel();
+        QVERIFY(panel);
+        QCOMPARE(panel->kind(), AdjustmentKind::CameraRaw);
+        auto* raw = panel->findChild<CameraRawPanel*>();
+        QVERIFY(raw);
+        QVERIFY(raw->isExpanded(CameraRawGroup::Light) && raw->isExpanded(CameraRawGroup::Grading));
+        QVERIFY(!raw->isExpanded(CameraRawGroup::Detail));
+        // A slider edits the grade, and the section's reset puts it back.
+        AdjustmentSlider* exposure = nullptr;
+        for (AdjustmentSlider* slider : raw->findChildren<AdjustmentSlider*>())
+            if (slider->accessibleName() == QStringLiteral("Exposure")) exposure = slider;
+        QVERIFY(exposure);
+        emit exposure->edited(0.8);
+        QTest::qWait(20);
+        QCOMPARE(session().adjustmentEdit()->settings.filter.cameraRaw.exposure, 0.8);
+        QToolButton* reset = nullptr;
+        for (QToolButton* button : raw->findChildren<QToolButton*>(QStringLiteral("CameraRawReset")))
+            if (button->accessibleName() == QStringLiteral("Reset Light")) reset = button;
+        QVERIFY(reset && reset->isVisible());
+        shoot(panel, "camera-raw-panel");
+        reset->click();
+        QTest::qWait(20);
+        QCOMPARE(session().adjustmentEdit()->settings.filter.cameraRaw.exposure, 0.0);
+        QVERIFY(!reset->isVisible());
+        // Every section opens and lays out.
+        for (int group = 0; group < cameraRawGroupCount; ++group) raw->setExpanded(CameraRawGroup(group), true);
+        session().updateCameraRawView([](CameraRawView& v) { v.pointCurve = true, v.mixerPage = 2; });
+        QTest::qWait(20);
+        panel->resize(panel->width(), 4000);
+        panel->setFixedHeight(4000);
+        QTest::qWait(20);
+        shoot(panel, "camera-raw-sections");
+        AdjustmentSettings warm = session().adjustmentEdit()->settings;
+        warm.filter.cameraRaw.temperature = 30;
+        session().updateAdjustment(warm, true);
+        panel->accept();
+        QTest::qWait(10);
+        QCOMPARE(session().history().undoLabel(), QString("Camera Raw Filter"));
     }
 
     void selectSubjectOutlinesTheCutOut() {

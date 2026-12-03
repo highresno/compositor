@@ -126,6 +126,7 @@ set(UI_SOURCES
     src/ui/ExportDialog.cpp
     src/ui/AdjustmentControls.cpp
     src/ui/AdjustmentPanel.cpp
+    src/ui/CameraRawPanel.cpp
     src/ui/ModelDownloads.cpp
     src/render/CanvasView.cpp
     src/render/CanvasRulers.cpp

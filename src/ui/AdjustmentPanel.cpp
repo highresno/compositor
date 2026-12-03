@@ -4,6 +4,7 @@
 #include "icons/IconProvider.h"
 #include "theme/Theme.h"
 #include "ui/AdjustmentControls.h"
+#include "ui/CameraRawPanel.h"
 #include "ui/Controls.h"
 
 #include <QCheckBox>
@@ -113,6 +114,7 @@ AdjustmentPanel::AdjustmentPanel(EditorSession* session, QWidget* parent)
     case AdjustmentKind::Levels: buildLevels(); break;
     case AdjustmentKind::Curves: buildCurves(); break;
     case AdjustmentKind::HueSaturation: buildHueSaturation(); break;
+    case AdjustmentKind::CameraRaw: body_->addWidget(new CameraRawPanel(session_, this), 1); break;
     default: buildFilter(); break;
     }
     if (const auto filter = filterKind(kind_)) {
@@ -135,8 +137,11 @@ AdjustmentPanel::AdjustmentPanel(EditorSession* session, QWidget* parent)
     alignLabels();
     const int width = kind_ == AdjustmentKind::Levels ? token("size.adjust.levelsWidth")
         : kind_ == AdjustmentKind::HueSaturation   ? token("size.adjust.hueWidth")
+        : kind_ == AdjustmentKind::CameraRaw       ? token("size.adjust.cameraRawWidth")
                                                    : token("size.adjust.filterWidth");
     setFixedWidth(width);
+    // Camera Raw's sections scroll inside a tall column.
+    if (kind_ == AdjustmentKind::CameraRaw) setFixedHeight(token("size.adjust.cameraRawHeight"));
     connect(session_, &EditorSession::adjustmentChanged, this, [this] {
         if (!session_->adjustmentEdit()) {
             // Ended elsewhere (undo, another project): nothing left to apply or cancel.
