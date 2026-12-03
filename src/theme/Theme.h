@@ -9,7 +9,7 @@ class QApplication;
 
 namespace pe {
 
-enum class FontRole { Title, Control, Small };
+enum class FontRole { Title, Control, ControlStrong, Small, Caption, LayerName };
 
 // The active theme: tokens for the current mode, applied to the application as a palette and a style sheet.
 // Widgets that paint themselves read colors and sizes from here and repaint on changed().

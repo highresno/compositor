@@ -82,7 +82,7 @@ void CanvasView::documentChanged() {
         emit viewportChanged();
         return;
     }
-    flattened_ = flattenDocument(*document);
+    flattened_ = flattenDocument(session_->displayDocument());
 #ifdef PE_HAS_RHI
     if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) surface->setDocumentImage(flattened_);
 #endif

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "ui/Tools.h"
 
 #include <QMainWindow>
@@ -62,6 +64,8 @@ private:
     QSplitter* splitter_ = nullptr;
     QList<QAction*> documentActions_;
     QList<QPushButton*> zoomButtons_;
+    QList<std::pair<QAction*, std::function<bool()>>> layerActions_;
+    QAction* visibilityAction_ = nullptr;
     QAction* undo_ = nullptr;
     QAction* redo_ = nullptr;
     Tool tool_ = Tool::Move;

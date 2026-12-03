@@ -56,8 +56,18 @@ QFont Theme::font(FontRole role) {
         font.setPixelSize(t.size(QStringLiteral("font.size.control")));
         font.setWeight(QFont::Weight(t.size(QStringLiteral("font.weight.control"))));
         break;
+    case FontRole::ControlStrong:
+        font.setPixelSize(t.size(QStringLiteral("font.size.control")));
+        font.setWeight(QFont::Weight(t.size(QStringLiteral("font.weight.title"))));
+        break;
     case FontRole::Small:
         font.setPixelSize(t.size(QStringLiteral("font.size.small")));
+        break;
+    case FontRole::Caption:
+        font.setPixelSize(t.size(QStringLiteral("font.size.caption")));
+        break;
+    case FontRole::LayerName:
+        font.setPixelSize(t.size(QStringLiteral("font.size.layerName")));
         break;
     }
     return font;

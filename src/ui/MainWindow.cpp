@@ -90,7 +90,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new Edit
     stack->addWidget(canvas_, 0, 0);
     stack->addWidget(welcome_, 0, 0, Qt::AlignCenter);
 
-    layers_ = new LayersPanel(splitter_);
+    layers_ = new LayersPanel(session_, splitter_);
     splitter_->addWidget(canvasArea);
     splitter_->addWidget(layers_);
     splitter_->setStretchFactor(0, 1);
@@ -109,6 +109,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new Edit
     connect(rail_, &ToolRail::toolSelected, this, &MainWindow::selectTool);
     connect(session_, &EditorSession::documentChanged, this, &MainWindow::refresh);
     connect(session_, &EditorSession::fileChanged, this, &MainWindow::refresh);
+    connect(session_, &EditorSession::activeLayerChanged, this, &MainWindow::refresh);
     connect(canvas_, &CanvasView::viewportChanged, this, &MainWindow::refreshStatus);
     connect(welcome_, &NewCanvasPanel::createRequested, this,
             [this](int w, int h, double resolution, std::optional<QColor> background) { session_->newDocument(w, h, resolution, background); });
@@ -149,6 +150,9 @@ void MainWindow::refresh() {
     for (QAction* action : documentActions_) action->setEnabled(open);
     for (QPushButton* button : zoomButtons_) button->setEnabled(open);
     const History& history = session_->history();
+    for (const auto& [action, enabled] : layerActions_) action->setEnabled(enabled());
+    if (const Layer* active = session_->activeLayer())
+        visibilityAction_->setText(active->visible ? tr("&Hide Layer") : tr("&Show Layer"));
     undo_->setEnabled(open && history.canUndo());
     redo_->setEnabled(open && history.canRedo());
     undo_->setText(history.canUndo() ? tr("&Undo %1").arg(history.undoLabel()) : tr("&Undo"));
@@ -330,7 +334,34 @@ void MainWindow::buildMenus() {
                 [this] { session_->redo(); }, false);
 
     menuBar()->addMenu(tr("&Image"));
-    menuBar()->addMenu(tr("&Layer"));
+    QMenu* layer = menuBar()->addMenu(tr("&Layer"));
+    const auto addLayerAction = [&](const QString& text, const QList<QKeySequence>& keys, auto slot, std::function<bool()> enabled) {
+        QAction* action = add(layer, text, keys, slot, false);
+        layerActions_.append({action, std::move(enabled)});
+        return action;
+    };
+    EditorSession* session = session_;
+    addLayerAction(tr("New Blank &Layer"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N)}, [session] { session->addBlankLayer(); },
+                   [session] { return session->canEditLayers(); });
+    addLayerAction(tr("&Group Selected Layers"), {QKeySequence(Qt::CTRL | Qt::Key_G)}, [session] { session->groupSelectedLayers(); },
+                   [session] { return session->canEditLayers(); });
+    addLayerAction(tr("&Ungroup Layers"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G)}, [session] { session->ungroupLayers(); },
+                   [session] { return session->canUngroupLayers(); });
+    addLayerAction(tr("Move &Out of Folder"), {}, [session] { session->moveActiveLayerOutOfGroup(); },
+                   [session] { return session->activeLayer() && !session->activeLayer()->parentID.isNull(); });
+    addLayerAction(tr("&Rename Layer…"), {}, [this] { layers_->renameActiveLayer(); },
+                   [session] { return session->activeLayer() != nullptr; });
+    visibilityAction_ = addLayerAction(tr("&Hide Layer"), {QKeySequence(Qt::CTRL | Qt::Key_Comma)},
+                                       [session] { session->toggleSelectedLayersVisibility(); },
+                                       [session] { return session->activeLayer() != nullptr; });
+    layer->addSeparator();
+    addLayerAction(tr("Move Layer &Up"), {QKeySequence(Qt::CTRL | Qt::Key_BracketRight)}, [session] { session->moveActiveLayer(1); },
+                   [session] { return session->canMoveActiveLayer(1); });
+    addLayerAction(tr("Move Layer &Down"), {QKeySequence(Qt::CTRL | Qt::Key_BracketLeft)}, [session] { session->moveActiveLayer(-1); },
+                   [session] { return session->canMoveActiveLayer(-1); });
+    layer->addSeparator();
+    addLayerAction(tr("&Delete Layer"), {}, [session] { session->deleteSelectedLayers(); },
+                   [session] { return session->activeLayer() != nullptr; });
     menuBar()->addMenu(tr("&Select"));
     menuBar()->addMenu(tr("Fil&ter"));
 

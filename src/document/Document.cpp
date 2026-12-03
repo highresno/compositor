@@ -1,5 +1,7 @@
 #include "document/Document.h"
 
+#include <QHash>
+
 #include <cmath>
 
 namespace pe {
@@ -59,6 +61,47 @@ bool Document::isEffectivelyVisible(const Layer& start) const {
         current = layer(current->parentID);
     }
     return true;
+}
+
+QSet<QUuid> Document::descendantIDs(const QUuid& folderID) const {
+    QSet<QUuid> result;
+    QList<QUuid> pending{folderID};
+    while (!pending.isEmpty()) {
+        const QUuid parent = pending.takeLast();
+        for (const Layer& child : layers)
+            if (!child.parentID.isNull() && child.parentID == parent && !result.contains(child.id)) {
+                result.insert(child.id);
+                pending.append(child.id);
+            }
+    }
+    return result;
+}
+
+QList<LayerEntry> layerEntries(const Document& document, bool topFirst, const QSet<QUuid>& collapsed) {
+    QHash<QUuid, QList<int>> children;
+    for (int i = 0; i < document.layers.size(); ++i) children[document.layers[i].parentID].append(i);
+    QList<LayerEntry> result;
+    const auto visit = [&](auto&& self, const QUuid& parent, int depth, bool visible) -> void {
+        if (depth > DocumentLimits::maxGroupDepth) return;
+        const QList<int> siblings = children.value(parent);
+        // Bottom up: a layer clipped to one below it that doesn't show is hidden too.
+        QSet<QUuid> shown, below;
+        for (int i : siblings) {
+            const Layer& layer = document.layers[i];
+            const bool baseHidden = !layer.maskSourceID.isNull() && below.contains(layer.maskSourceID) && !shown.contains(layer.maskSourceID);
+            if (visible && layer.visible && !baseHidden) shown.insert(layer.id);
+            below.insert(layer.id);
+        }
+        for (int k = 0; k < siblings.size(); ++k) {
+            const int i = siblings[topFirst ? siblings.size() - 1 - k : k];
+            const Layer& layer = document.layers[i];
+            const bool effective = shown.contains(layer.id);
+            result.append(LayerEntry{i, depth, effective});
+            if (layer.isGroup && !collapsed.contains(layer.id)) self(self, layer.id, depth + 1, effective);
+        }
+    };
+    visit(visit, QUuid(), 0, true);
+    return result;
 }
 
 } // namespace pe

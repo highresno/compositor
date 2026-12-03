@@ -37,6 +37,16 @@ QString iconName(Icon icon) {
     case Icon::Delete: return QStringLiteral("delete");
     case Icon::ChevronDown: return QStringLiteral("chevron.down");
     case Icon::ChevronRight: return QStringLiteral("chevron.right");
+    case Icon::LayerNew: return QStringLiteral("layer.new");
+    case Icon::FolderNew: return QStringLiteral("folder.new");
+    case Icon::LayerAdjustment: return QStringLiteral("layer.adjustment");
+    case Icon::LayerFilter: return QStringLiteral("layer.filter");
+    case Icon::LayerEffects: return QStringLiteral("layer.effects");
+    case Icon::Search: return QStringLiteral("search");
+    case Icon::FilterList: return QStringLiteral("filter.list");
+    case Icon::Link: return QStringLiteral("link");
+    case Icon::Layers: return QStringLiteral("layers");
+    case Icon::FilterNone: return QStringLiteral("filter.none");
     }
     return {};
 }

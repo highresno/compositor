@@ -28,6 +28,8 @@ void EditorSession::newDocument(int width, int height, double resolution, std::o
     }
     doc.layers.append(layer);
     doc.activeLayerID = layer.id;
+    resetEditing();
+    collapsed_.clear();
     document_ = std::move(doc);
     history_ = History();
     savedPosition_ = history_.position();
@@ -39,6 +41,8 @@ void EditorSession::newDocument(int width, int height, double resolution, std::o
 QString EditorSession::open(const QString& packagePath) {
     ProjectStore::LoadResult result = ProjectStore::load(packagePath);
     if (!result.document) return result.error;
+    resetEditing();
+    collapsed_.clear();
     document_ = std::move(result.document);
     if (document_->activeLayerID.isNull() && !document_->layers.isEmpty()) document_->activeLayerID = document_->layers.last().id;
     history_ = History();
@@ -50,6 +54,7 @@ QString EditorSession::open(const QString& packagePath) {
 }
 
 QString EditorSession::save(const QString& packagePath) {
+    finishOpacityEdit();
     if (!document_) return QStringLiteral("There is nothing to save.");
     const QString path = packagePath.isEmpty() ? filePath_ : packagePath;
     if (path.isEmpty()) return QStringLiteral("Choose where to save the project.");
@@ -62,6 +67,8 @@ QString EditorSession::save(const QString& packagePath) {
 }
 
 void EditorSession::close() {
+    resetEditing();
+    collapsed_.clear();
     document_.reset();
     history_ = History();
     filePath_.clear();
@@ -97,6 +104,8 @@ QString EditorSession::importImage(const QString& path, std::optional<QPointF> c
         }
         doc.layers.append(layer);
         doc.activeLayerID = layer.id;
+        resetEditing();
+        collapsed_.clear();
         document_ = std::move(doc);
         history_ = History();
         savedPosition_ = -1; // A new, unsaved document made from the image.
@@ -129,23 +138,60 @@ QString EditorSession::exportPng(const QString& path) const {
 
 bool EditorSession::edit(const QString& label, const std::function<void(Document&)>& change) {
     if (!document_) return false;
-    const Document before = *document_;
+    beginEdit(label);
     change(*document_);
-    history_.record(before, label);
+    changed();
+    const bool recorded = editDepth_ == 1 && editStart_ && !(*editStart_ == *document_);
+    endEdit();
+    return recorded;
+}
+
+void EditorSession::beginEdit(const QString& label) {
+    if (!document_) return;
+    if (editDepth_++ == 0) {
+        editStart_ = *document_;
+        editLabel_ = label;
+    }
+}
+
+void EditorSession::endEdit() {
+    if (editDepth_ == 0) return;
+    if (--editDepth_ > 0) return;
+    if (document_ && editStart_ && !(*editStart_ == *document_)) {
+        // Choosing a layer alone isn't a step; it rides along with the next real change.
+        Document before = *editStart_;
+        before.activeLayerID = document_->activeLayerID;
+        if (!(before == *document_)) {
+            history_.record(*editStart_, editLabel_);
+            emit fileChanged();
+        }
+    }
+    editStart_.reset();
+    editLabel_.clear();
+}
+
+void EditorSession::changed() {
     emit documentChanged();
-    emit fileChanged();
-    return true;
+}
+
+void EditorSession::resetEditing() {
+    editDepth_ = 0;
+    editStart_.reset();
+    opacityEditLayer_ = QUuid();
+    blendPreview_.reset();
 }
 
 void EditorSession::undo() {
-    if (!document_ || !history_.canUndo()) return;
+    finishOpacityEdit();
+    if (!document_ || editDepth_ > 0 || !history_.canUndo()) return;
     document_ = history_.undo(*document_);
     emit documentChanged();
     emit fileChanged();
 }
 
 void EditorSession::redo() {
-    if (!document_ || !history_.canRedo()) return;
+    finishOpacityEdit();
+    if (!document_ || editDepth_ > 0 || !history_.canRedo()) return;
     document_ = history_.redo(*document_);
     emit documentChanged();
     emit fileChanged();
@@ -153,8 +199,19 @@ void EditorSession::redo() {
 
 void EditorSession::setActiveLayer(const QUuid& id) {
     if (!document_ || !document_->layer(id) || document_->activeLayerID == id) return;
+    finishOpacityEdit();
+    blendPreview_.reset();
     document_->activeLayerID = id;
-    emit documentChanged();
+    if (!selected_.contains(id)) selected_.clear();
+    emit activeLayerChanged();
+}
+
+Document EditorSession::displayDocument() const {
+    if (!document_) return {};
+    Document shown = *document_;
+    if (blendPreview_)
+        if (Layer* layer = shown.layer(shown.activeLayerID)) layer->blendMode = *blendPreview_;
+    return shown;
 }
 
 } // namespace pe

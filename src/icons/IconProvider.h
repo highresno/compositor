@@ -13,7 +13,8 @@ enum class Icon {
     ToolEraser, ToolSpotHealing, ToolCloneStamp, ToolBlur, ToolGradient, ToolShape, ToolType, ToolEyedropper,
     ToolHand, ToolZoom,
     ZoomIn, ZoomOut, Add, Close, Visible, Hidden, Folder, FolderOpen, Image, Lock, Mask, Adjustment, Delete,
-    ChevronDown, ChevronRight,
+    ChevronDown, ChevronRight, LayerNew, FolderNew, LayerAdjustment, LayerFilter, LayerEffects, Search, FilterList,
+    Link, Layers, FilterNone,
 };
 
 // The stable name an Icon has in map.json files ("tool.brush", "zoom.in", ...).

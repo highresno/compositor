@@ -7,6 +7,7 @@
 #include <QList>
 #include <QMap>
 #include <QPointF>
+#include <QSet>
 #include <QSizeF>
 #include <QString>
 #include <QUuid>
@@ -37,6 +38,7 @@ struct LayerTransform {
 struct LayerMask {
     QImage pixels; // Format_Grayscale8.
     bool enabled = true;
+    friend bool operator==(const LayerMask&, const LayerMask&) = default;
 };
 
 // One entry in the layer stack (EditorSession.swift, ImageLayer). Folders are layers with isGroup set and no
@@ -59,6 +61,10 @@ struct Layer {
     QMap<QString, QByteArray> extraFiles; // Files in images/ that `extra` refers to, by file name.
 
     bool hasAdjustment() const { return extra.contains(QStringLiteral("adjustment")); }
+    bool hasText() const { return extra.contains(QStringLiteral("text")); }   // Editable text.
+    bool hasShape() const { return extra.contains(QStringLiteral("shape")); }
+    // Same values; images compare by their shared data first, so an unchanged layer compares quickly.
+    friend bool operator==(const Layer&, const Layer&) = default;
 };
 
 struct Guide {
@@ -80,6 +86,8 @@ struct Document {
     QUuid activeLayerID;
     QJsonObject extra;   // Top-level manifest fields not modelled above.
 
+    friend bool operator==(const Document&, const Document&) = default;
+
     QSize size() const { return QSize(width, height); }
     int indexOf(const QUuid& layerID) const;
     const Layer* layer(const QUuid& layerID) const;
@@ -88,7 +96,19 @@ struct Document {
     QList<int> childIndexes(const QUuid& parentID) const;
     // Hidden itself or inside a hidden folder.
     bool isEffectivelyVisible(const Layer& layer) const;
+    // Every folder inside `folderID`, at any depth, and the layers in them.
+    QSet<QUuid> descendantIDs(const QUuid& folderID) const;
 };
+
+// One row of the Layers panel: a layer, how deep in folders it sits, and whether it shows on the canvas (its own
+// eye, its folders', and a clipped layer's base all count) (LayerHierarchy.entries).
+struct LayerEntry {
+    int index = -1; // In Document::layers.
+    int depth = 0;
+    bool visible = true;
+};
+// Top to bottom when `topFirst`, as the panel lists them; collapsed folders' contents are left out.
+QList<LayerEntry> layerEntries(const Document& document, bool topFirst, const QSet<QUuid>& collapsed = {});
 
 namespace DocumentLimits {
 constexpr int maxSide = 30000;

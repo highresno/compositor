@@ -19,6 +19,7 @@ add_library(pe_core STATIC
     src/document/History.cpp
     src/document/ProjectStore.cpp
     src/document/EditorSession.cpp
+    src/document/LayerActions.cpp
     src/document/Viewport.cpp
 )
 target_include_directories(pe_core PUBLIC src)
@@ -38,6 +39,7 @@ set(SOURCES
     src/ui/ToolRail.cpp
     src/ui/ToolHeaderBar.cpp
     src/ui/LayersPanel.cpp
+    src/ui/LayerList.cpp
     src/ui/StatusBar.cpp
     src/ui/Tools.cpp
     src/ui/NewCanvasPanel.cpp
@@ -78,7 +80,7 @@ foreach(target IN ITEMS pe_core ${APP_TARGET})
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS DocumentTests FlattenTests)
+foreach(test IN ITEMS DocumentTests FlattenTests LayerTests)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
     if(MSVC)

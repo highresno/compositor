@@ -73,8 +73,72 @@ QPushButton#ToolbarPill:disabled {
 }
 
 #LayersPanelHeader {
-    font-size: {{font.size.title}}px;
+    font-size: {{font.size.control}}px;
     font-weight: {{font.weight.title}};
+}
+
+#CaptionLabel {
+    font-size: {{font.size.small}}px;
+}
+
+#EmptyTitle {
+    color: {{color.ink.muted}};
+    font-weight: 500;
+}
+
+QToolButton#LayersHeaderButton, QToolButton#LayersFooterButton {
+    background: transparent;
+    border: none;
+    border-radius: {{size.radius.button}}px;
+}
+
+QToolButton#LayersHeaderButton:hover, QToolButton#LayersFooterButton:hover {
+    background: {{color.control.hover}};
+}
+
+QToolButton#LayersHeaderButton:pressed, QToolButton#LayersFooterButton:pressed {
+    background: {{color.control.pressed}};
+}
+
+QPushButton#BlendModeButton {
+    background: {{color.control.pill}};
+    border: none;
+    border-radius: {{size.radius.pill}}px;
+    min-height: {{size.toolHeader.pillHeight}}px;
+    padding: 0 26px 0 10px;
+    text-align: left;
+}
+
+QPushButton#BlendModeButton:disabled {
+    background: {{color.control.pillDisabled}};
+    color: {{color.ink.disabled}};
+}
+
+QPushButton#BlendModeButton::menu-indicator {
+    image: none;
+    width: 0;
+}
+
+QListView#LayerList {
+    background: transparent;
+    border: none;
+    outline: none;
+}
+
+QLineEdit#LayerRenameField {
+    background: {{color.layer.renameField}};
+    border-radius: 3px;
+    padding: 0 2px;
+}
+
+QLineEdit#PercentField {
+    padding: 2px 4px;
+}
+
+QLineEdit#LayerSearchField {
+    border: 1px solid {{color.accent}};
+    border-radius: {{size.radius.button}}px;
+    background: transparent;
 }
 
 #EmptyHint {

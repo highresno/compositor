@@ -5,6 +5,7 @@
 
 #include <QColor>
 #include <QObject>
+#include <QSet>
 #include <functional>
 #include <optional>
 
@@ -39,19 +40,91 @@ public:
     // Apply `change` to the document as one undoable step named `label`. Returns false (and records nothing)
     // when there is no document or the change leaves it as it was.
     bool edit(const QString& label, const std::function<void(Document&)>& change);
+    // A step made of many changes (a slider drag, an eye swipe): everything between beginEdit and the matching
+    // endEdit is one undo step, recorded only if the document ended up different. Steps nest.
+    void beginEdit(const QString& label);
+    void endEdit();
     void undo();
     void redo();
     void setActiveLayer(const QUuid& id); // Not an undo step, as in the original.
 
+    // The document as the canvas shows it: with a blend mode being previewed from the blend menu.
+    Document displayDocument() const;
+
+    // Layers panel actions (EditorSession.swift, LayerGroups.swift, LayerAppearance.swift). Each is one undo step
+    // named as in the original and does nothing when it can't apply.
+    const Layer* activeLayer() const;
+    // The layers chosen in the panel (Ctrl- and Shift-click): always the active one too, bottom-to-top order
+    // doesn't matter. Not part of undo, as in the original.
+    QSet<QUuid> selectedLayerIDs() const;
+    void selectLayers(const QSet<QUuid>& ids, const QUuid& primary);
+    void toggleLayerSelection(const QUuid& id);
+    bool canEditLayers() const { return document_.has_value(); }
+    bool canEditAppearance() const; // Blend mode: a single layer, not a folder.
+    bool canEditOpacity() const;    // Opacity: any layer, folders too.
+    QString nextLayerName() const;
+    void addBlankLayer();
+    void addGroup();
+    // The selected layers (folders with their contents) into a new folder where the topmost of them was.
+    void groupSelectedLayers();
+    bool canUngroupLayers() const { const Layer* layer = activeLayer(); return layer && layer->isGroup; }
+    void ungroupLayers();
+    void moveActiveLayerOutOfGroup();
+    bool canMoveActiveLayer(int offset) const;
+    void moveActiveLayer(int offset); // Up (+1) or down (-1) among its siblings.
+    void deleteSelectedLayers();
+    // Hide Layer / Show Layer from the menu: the selected layers all hidden, or with the active one hidden, all shown.
+    void toggleSelectedLayersVisibility();
+    void deleteLayer(const QUuid& id);
+    void deleteActiveLayer();
+    void renameLayer(const QUuid& id, const QString& name);
+    void toggleLayerVisibility(const QUuid& id);
+    // The base and the layers clipped to it, when `id` is a clipped layer whose base is hidden.
+    QList<QUuid> hiddenClippingStack(const QUuid& id) const;
+    // Press on an eye: shows or hides the layer and returns the state it got; dragging on gives every eye passed
+    // over that state; all of it one undo step.
+    std::optional<bool> beginVisibilitySwipe(const QUuid& id);
+    void setVisibilityInSwipe(const QUuid& id, bool visible);
+    void endVisibilitySwipe() { endEdit(); }
+    void beginOpacityEdit();
+    void finishOpacityEdit();
+    void setLayerOpacity(double opacity);
+    void setLayerBlendMode(BlendMode mode);
+    void previewBlendMode(std::optional<BlendMode> mode);
+    // Move a layer (a folder with its contents) into `parent` (null: the root), just above `above`, or at the
+    // bottom, or else on top.
+    bool canPlaceLayer(const QUuid& id, const QUuid& parent) const;
+    bool placeLayer(const QUuid& id, const QUuid& parent, const QUuid& above = {}, bool atBottom = false);
+    const QSet<QUuid>& collapsedGroups() const { return collapsed_; }
+    void toggleGroupExpansion(const QUuid& id);
+
+    // Where a new layer goes: just above the active layer, or at the top of an active folder.
+    static int newLayerIndex(const Document& document);
+    // A layer put between a clipping base and its clipped layers joins the clipping group.
+    static void adoptClipping(const QUuid& id, QList<Layer>& layers);
+    // Clipped layers whose base is no longer just below them are released.
+    static void releaseDetachedClipping(QList<Layer>& layers);
+
 signals:
     void documentChanged();
     void fileChanged();
+    void activeLayerChanged();
+    void layerListChanged(); // Folders opened or closed: only the panel's list changes.
 
 private:
     std::optional<Document> document_;
     History history_;
     QString filePath_;
     int savedPosition_ = 0;
+    std::optional<Document> editStart_;
+    QString editLabel_;
+    int editDepth_ = 0;
+    QUuid opacityEditLayer_;
+    std::optional<BlendMode> blendPreview_;
+    QSet<QUuid> collapsed_;
+    QSet<QUuid> selected_; // Meaningful only while it holds the active layer.
+    void resetEditing();
+    void changed(); // Tell the interface the document changed (now, or at the end of an open step).
 };
 
 } // namespace pe

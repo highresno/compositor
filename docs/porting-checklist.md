@@ -10,10 +10,10 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Window layout: tool header, tool rail (one or two columns), canvas, Layers panel, status bar
 - [x] Document model, undo/redo, `.comp` read/write, PNG/JPEG import, PNG export
 - [x] Canvas: zoom, pan, fit, checkerboard, shadow (Qt painting)
-- [ ] GPU canvas with Qt RHI (Direct3D 12 on Windows, Vulkan on Linux): tiles, high-quality downsampling, pixel grid
+- [x] GPU canvas with Qt RHI (Direct3D 12 on Windows, OpenGL on Linux): mipmapped downsampling, square pixels when zoomed in. Still to do: tiles for documents larger than a GPU texture, pixel grid, Vulkan on Linux
 - [x] New canvas panel with units, DPI, background and presets; File menu, drag and drop
 - [x] Blend modes in Photoshop's order (CPU reference with formula tests; reference images from the original still to compare)
-- [ ] Layers panel: list, drag and drop, rename, right-click menu, visibility, opacity
+- [x] Layers panel: list with canvas-shaped thumbnails, folders (open/close), clipping indent, Ctrl/Shift multiple selection, drag and drop (onto a folder to nest), inline rename, eye swipe, blend mode with live preview, opacity (slider, scrub, field), search and type filter, footer, Layer menu (new, group, ungroup, move out, rename, hide, up/down, delete). Still to do: right-click menu, Alt-drag duplicate, dragging several layers at once; the mask, adjustment, filter and effects buttons wait for their parts
 - [ ] Move tool: move, scale, rotate, flip, snapping
 - [ ] Brush and eraser with pressure (ported from `BrushPixels.c`)
 - [ ] Layer masks and clipping masks; rectangle and ellipse marquee

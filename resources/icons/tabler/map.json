@@ -34,6 +34,16 @@
     "adjustment": "adjustments.svg",
     "delete": "trash.svg",
     "chevron.down": "chevron-down.svg",
-    "chevron.right": "chevron-right.svg"
+    "chevron.right": "chevron-right.svg",
+    "layer.new": "square-plus.svg",
+    "folder.new": "folder-plus.svg",
+    "layer.adjustment": "circle-half-2.svg",
+    "layer.filter": "filters.svg",
+    "layer.effects": "sparkles.svg",
+    "search": "search.svg",
+    "filter.list": "filter.svg",
+    "link": "link.svg",
+    "layers": "stack-2.svg",
+    "filter.none": "filter-off.svg"
   }
 }
