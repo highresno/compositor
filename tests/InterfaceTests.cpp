@@ -13,6 +13,7 @@
 #include "ui/CommandPalette.h"
 #include "ui/LayersPanel.h"
 #include "ui/MainWindow.h"
+#include "ui/ToolRail.h"
 #include "ui/ExportDialog.h"
 #include "ui/AdjustmentControls.h"
 #include "ui/AdjustmentPanel.h"
@@ -706,6 +707,19 @@ private slots:
         QCOMPARE(session().layoutGrid().spacing(), 32);
         QCOMPARE(session().gridAppearance().style, GridAppearance::Style::DashedLines);
         QCOMPARE(QSettings().value("view/gridSpacing").toInt(), 32);
+    }
+
+    void toolRailFoldsIntoTwoColumns() {
+        auto* rail = window_->findChild<ToolRail*>();
+        QVERIFY(rail);
+        window_->resize(1180, 1400);
+        QApplication::processEvents();
+        QCOMPARE(rail->width(), Theme::size(QStringLiteral("size.toolRail.width")));
+        window_->resize(1180, 600);
+        QApplication::processEvents();
+        QCOMPARE(rail->width(), Theme::size(QStringLiteral("size.toolRail.widthTwoColumns")));
+        window_->resize(1180, 760);
+        QApplication::processEvents();
     }
 
     void pixelGridFromEightHundredPercent() {
