@@ -15,6 +15,7 @@ class QSplitter;
 namespace pe {
 
 class CanvasView;
+class CommandPalette;
 class EditorSession;
 class LayersPanel;
 class NewCanvasPanel;
@@ -28,6 +29,7 @@ class ToolRail;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    CommandPalette* commandPalette() const { return palette_; }
     explicit MainWindow(QWidget* parent = nullptr);
 
     EditorSession* session() const { return session_; }
@@ -76,6 +78,8 @@ private:
     static constexpr const char* copyMarker = "application/x-photoeditor-copy";
     void putOnClipboard(const std::optional<QImage>& copied);
     void pasteFromClipboard();
+    void searchCommands();
+    CommandPalette* palette_ = nullptr;
     QList<QPushButton*> zoomButtons_;
     QList<std::pair<QAction*, std::function<bool()>>> layerActions_;
     QAction* visibilityAction_ = nullptr;

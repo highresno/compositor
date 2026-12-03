@@ -8,6 +8,7 @@
 #include "theme/Theme.h"
 #include "ui/LayerList.h"
 #include "ui/ColorPalette.h"
+#include "ui/CommandPalette.h"
 #include "ui/LayersPanel.h"
 #include "ui/MainWindow.h"
 #include "ui/ToolHeaderBar.h"
@@ -445,6 +446,44 @@ private slots:
         action("Rotate Canvas 90° Clockwise")->trigger();
         QCOMPARE(session().document()->width, 300);
         shoot(window_.get(), "rotated");
+    }
+
+    void searchRanksLikeALauncher() {
+        // Whole at a word's start beats letters spread through a longer title.
+        QVERIFY(*CommandSearch::score("lasso", "Tool › Lasso") > *CommandSearch::score("lasso", "Layer › New Adjustment Layer › Hue/Saturation"));
+        QVERIFY(*CommandSearch::score("gb", "Filter › Gaussian Blur…") > 0);
+        QVERIFY(!CommandSearch::score("xyz", "Edit › Copy"));
+        // Each typed word starting a word, in order.
+        QVERIFY(*CommandSearch::score("new layer", "Layer › New Blank Layer") > 3900000);
+        QVERIFY(!CommandSearch::score("new layer", "File › New Canvas…"));
+    }
+
+    void searchCommandsRunsWhatIsChosen() {
+        addPixels(session(), "Red", QRectF(0, 0, 100, 100), Qt::red);
+        QTest::keyClick(window_.get(), Qt::Key_F, Qt::ControlModifier);
+        CommandPalette* palette = window_->commandPalette();
+        QVERIFY(palette && palette->isVisible());
+        QTest::keyClicks(palette->field(), "merge down");
+        QVERIFY2(!palette->results().isEmpty(), qPrintable(palette->field()->text()));
+        QCOMPARE(palette->results().first().title, QString("Layer › Merge Down"));
+        shoot(palette, "search-commands");
+        QTest::keyClick(palette->field(), Qt::Key_Return);
+        QVERIFY(!palette->isVisible());
+        QTRY_COMPARE(session().history().undoLabel(), QString("Merge Down"));
+        // Tools are there too.
+        QAction* search = nullptr;
+        for (QAction* a : window_->findChildren<QAction*>())
+            if (a->text().startsWith(QLatin1String("&Search Commands"))) search = a;
+        QVERIFY(search);
+        search->trigger();
+        QVERIFY(palette->isVisible());
+        QTest::keyClicks(palette->field(), "polygonal");
+        QCOMPARE(palette->results().first().title, QString("Tool › Polygonal Lasso"));
+        QTest::keyClick(palette->field(), Qt::Key_Return);
+        QTRY_COMPARE(session().lassoKind, OutlineKind::Polygonal);
+        search->trigger();
+        QTest::keyClick(palette->field(), Qt::Key_Escape);
+        QVERIFY(!palette->isVisible());
     }
 
 private:

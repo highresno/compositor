@@ -49,6 +49,7 @@ set(UI_SOURCES
     src/ui/ToolHeaderBar.cpp
     src/ui/Controls.cpp
     src/ui/ColorPalette.cpp
+    src/ui/CommandPalette.cpp
     src/ui/LayersPanel.cpp
     src/ui/LayerList.cpp
     src/ui/StatusBar.cpp

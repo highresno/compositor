@@ -5,6 +5,7 @@
 #include "render/CanvasView.h"
 #include "theme/Theme.h"
 #include "ui/ColorPalette.h"
+#include "ui/CommandPalette.h"
 #include "ui/Controls.h"
 #include "ui/LayersPanel.h"
 #include "ui/NewCanvasPanel.h"
@@ -495,6 +496,8 @@ void MainWindow::buildMenus() {
     menuBar()->addMenu(tr("Fil&ter"));
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
+    add(view, tr("&Search Commands…"), {QKeySequence(Qt::CTRL | Qt::Key_F)}, &MainWindow::searchCommands, false);
+    view->addSeparator();
     add(view, tr("&Fit on Screen"), {QKeySequence(Qt::CTRL | Qt::Key_0)}, [this] { canvas_->fit(true); }, true);
     add(view, tr("&Actual Pixels"), {QKeySequence(Qt::CTRL | Qt::Key_1)}, [this] { canvas_->zoomToActualPixels(); }, true);
     add(view, tr("Zoom &In"), {QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)},
@@ -556,6 +559,60 @@ void MainWindow::buildMenus() {
     none->setShortcut(QKeySequence(Qt::Key_A));
     connect(none, &QAction::triggered, this, [this] { selectTool(Tool::Idle); });
     addAction(none);
+}
+
+// Search Commands (Ctrl+F): every menu command and tool, by name.
+void MainWindow::searchCommands() {
+    if (!palette_) palette_ = new CommandPalette(this);
+    if (palette_->isVisible()) {
+        palette_->hide();
+        return;
+    }
+    refresh(); // Menu titles and states as they are now.
+    QList<CommandEntry> entries =
+        CommandSearch::menuEntries(menuBar(), {tr("Search Commands…"), tr("Window"), tr("Help"), tr("Appearance")});
+    const bool open = session_->document().has_value();
+    // Tools, with their modes as separate entries.
+    struct ToolEntry {
+        QString name;
+        Tool tool;
+        std::function<void()> mode;
+    };
+    const QList<ToolEntry> tools = {
+        {tr("Move / Transform"), Tool::Move, {}},
+        {tr("Rectangular Marquee"), Tool::Marquee, [this] { session_->marqueeKind = OutlineKind::Rectangle; }},
+        {tr("Elliptical Marquee"), Tool::Marquee, [this] { session_->marqueeKind = OutlineKind::Ellipse; }},
+        {tr("Lasso"), Tool::Lasso, [this] { session_->lassoKind = OutlineKind::Freehand; }},
+        {tr("Polygonal Lasso"), Tool::Lasso, [this] { session_->lassoKind = OutlineKind::Polygonal; }},
+        {tr("Magic Wand"), Tool::Wand, {}},
+        {tr("Crop"), Tool::Crop, {}},
+        {tr("Brush"), Tool::Brush, [this] { session_->setBrushErasing(false); }},
+        {tr("Eraser"), Tool::Brush, [this] { session_->setBrushErasing(true); }},
+        {tr("Spot Healing Brush"), Tool::SpotHealing, {}},
+        {tr("Clone Stamp"), Tool::CloneStamp, {}},
+        {tr("Blur"), Tool::Blur, {}},
+        {tr("Gradient"), Tool::Gradient, {}},
+        {tr("Shape"), Tool::Shape, {}},
+        {tr("Type"), Tool::Type, {}},
+        {tr("Eyedropper"), Tool::Eyedropper, {}},
+        {tr("Hand"), Tool::Hand, {}},
+        {tr("Zoom"), Tool::Zoom, {}},
+    };
+    for (const ToolEntry& tool : tools) {
+        CommandEntry entry;
+        entry.title = tr("Tool › %1").arg(tool.name);
+        entry.shortcut = toolInfo(tool.tool).shortcut.toString(QKeySequence::NativeText);
+        entry.enabled = open;
+        const Tool which = tool.tool;
+        const auto mode = tool.mode;
+        entry.perform = [this, which, mode] {
+            if (mode) mode();
+            selectTool(which);
+            emit header_->selectionShapesChanged();
+        };
+        entries.append(entry);
+    }
+    palette_->open(entries);
 }
 
 // Copied pixels go on the system clipboard as an image for other apps, marked so Paste here knows they're its own and

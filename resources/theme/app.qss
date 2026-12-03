@@ -320,3 +320,24 @@ QToolButton#SelectionModifyButton:pressed {
     min-height: {{size.toolHeader.divider}}px;
     max-height: {{size.toolHeader.divider}}px;
 }
+
+/* Search Commands: a search field over the ranked commands. */
+#CommandPalette {
+    background: {{color.commandPalette.background}};
+    border: 1px solid {{color.divider}};
+    border-radius: {{size.commandPalette.radius}}px;
+}
+
+#CommandPaletteField {
+    background: transparent;
+    border: none;
+}
+
+#CommandPaletteDivider {
+    background: {{color.divider}};
+}
+
+#CommandPaletteList {
+    background: transparent;
+    padding: {{size.commandPalette.listPadding}}px {{size.commandPalette.listPadding}}px 0 {{size.commandPalette.listPadding}}px;
+}
