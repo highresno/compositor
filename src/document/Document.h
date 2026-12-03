@@ -116,6 +116,7 @@ QList<LayerEntry> layerEntries(const Document& document, bool topFirst, const QS
 
 namespace DocumentLimits {
 constexpr int maxSide = 30000;
+constexpr qint64 maxSurfacePixels = 200000000; // A flattened image, as export makes one.
 constexpr int maxLayers = 10000;
 constexpr int maxGroupDepth = 64;
 constexpr int maxGuides = 1000;

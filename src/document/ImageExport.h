@@ -1,0 +1,64 @@
+#pragma once
+
+#include "document/Document.h"
+
+#include <QByteArray>
+#include <QColor>
+#include <QImage>
+#include <QList>
+#include <QString>
+#include <QUuid>
+
+namespace pe {
+
+// File › Export As (ExportAsSheet.swift, ImageExporter.swift): the flattened canvas written as an image file, at any
+// size, previewed as it's written.
+enum class ExportFormat { PNG, JPEG, TIFF, PDF, ChannelPack };
+
+QString exportFormatName(ExportFormat format);    // "PNG", "Channel Pack", …
+QString exportFormatExtension(ExportFormat format); // "png", "jpg", …
+std::optional<ExportFormat> exportFormatNamed(const QString& name);
+// The formats Export As offers, in its order: JPEG and PNG side by side, the rest in a menu.
+QList<ExportFormat> exportFormats();
+
+// Channel Pack (ChannelPack.swift): a game texture's red, green, blue and alpha, each from a layer read as grayscale,
+// or solid black or white.
+struct ChannelSource {
+    enum Kind { Black, White, Layer } kind = Black;
+    QUuid layer;
+    friend bool operator==(const ChannelSource&, const ChannelSource&) = default;
+};
+
+struct ExportSettings {
+    ExportFormat format = ExportFormat::PNG;
+    int width = 0, height = 0;
+    double quality = 0.85;             // JPEG.
+    QColor background = Qt::white;     // JPEG and PDF fill transparency with it.
+    QList<ChannelSource> channels;     // Channel Pack: red, green, blue, alpha.
+    friend bool operator==(const ExportSettings&, const ExportSettings&) = default;
+};
+
+struct ExportResult {
+    QByteArray data;
+    QImage preview; // What was written, as it looks: a JPEG decoded with its artifacts, a PDF on its background.
+    QString error;  // Empty when it worked.
+};
+
+namespace ImageExport {
+// Both sides of a scaled export, within the limits, keeping the canvas's proportions.
+QSize scaledSize(QSize canvas, double scale);
+// The scale that keeps an export within maxSide a side and maxSurfacePixels.
+double largestScale(QSize canvas);
+// A channel's source when none has been chosen: a layer named for it (R, Red, …), otherwise black, or white for alpha.
+ChannelSource defaultChannelSource(int channel, const Document& document);
+// Writes `flattened` (the document as the canvas shows it) or, for Channel Pack, the layers of `document`.
+ExportResult encode(const Document& document, const QImage& flattened, const ExportSettings& settings);
+// The encoders, exposed for tests: straight (not premultiplied) RGBA kept exactly, color under clear pixels too.
+QByteArray straightPng(const QImage& rgba, double resolution);
+QByteArray tiff(const QImage& image, double resolution);
+// `document` with only `id` showing: it and the folders it's in shown, what's inside it as it is, every other layer
+// hidden (ChannelPack.isolating).
+Document isolating(const QUuid& id, const Document& document);
+} // namespace ImageExport
+
+} // namespace pe

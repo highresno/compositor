@@ -1,0 +1,156 @@
+#include "document/Document.h"
+#include "document/EditorSession.h"
+#include "document/Flatten.h"
+#include "document/ImageExport.h"
+
+#include <QBuffer>
+#include <QImageReader>
+#include <QtEndian>
+#include <QtTest>
+
+using namespace pe;
+
+namespace {
+QUuid addLayer(EditorSession& session, const QString& name, const QRect& rect, QColor color) {
+    session.addBlankLayer();
+    const QUuid id = session.activeLayer()->id;
+    session.edit("Paint", [&](Document& doc) {
+        Layer* layer = doc.layer(id);
+        layer->name = name;
+        layer->image = QImage(rect.size(), QImage::Format_RGBA8888_Premultiplied);
+        layer->image.fill(color);
+        layer->transform.origin = rect.topLeft();
+        layer->transform.size = rect.size();
+    });
+    return id;
+}
+
+quint16 u16(const QByteArray& data, int at) { return qFromLittleEndian<quint16>(data.constData() + at); }
+quint32 u32(const QByteArray& data, int at) { return qFromLittleEndian<quint32>(data.constData() + at); }
+} // namespace
+
+class ExportTests : public QObject {
+    Q_OBJECT
+private slots:
+    void straightPngKeepsColorUnderClearPixels() {
+        QImage image(2, 1, QImage::Format_RGBA8888);
+        image.setPixelColor(0, 0, QColor(200, 100, 50, 0)); // Color with no coverage: a packed texture needs it.
+        image.setPixelColor(1, 0, QColor(10, 20, 30, 128));
+        const QByteArray png = ImageExport::straightPng(image, 144);
+        QVERIFY(png.startsWith("\x89PNG"));
+        QImage read = QImage::fromData(png, "png").convertToFormat(QImage::Format_RGBA8888);
+        QCOMPARE(read.size(), QSize(2, 1));
+        const uchar* row = read.constScanLine(0);
+        QCOMPARE(int(row[0]), 200);
+        QCOMPARE(int(row[1]), 100);
+        QCOMPARE(int(row[3]), 0);
+        QCOMPARE(int(row[6]), 30);
+        QCOMPARE(int(row[7]), 128);
+        QCOMPARE(qRound(read.dotsPerMeterX() * 0.0254), 144);
+    }
+
+    void tiffIsBaselineAndDeflated() {
+        QImage image(3, 2, QImage::Format_RGBA8888);
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 3; ++x) image.setPixelColor(x, y, QColor(x * 80, y * 100, 7, 255 - x));
+        const QByteArray tiff = ImageExport::tiff(image, 300);
+        QVERIFY(tiff.startsWith("II*"));
+        const quint32 ifd = u32(tiff, 4);
+        const int count = u16(tiff, int(ifd));
+        QHash<int, quint32> tags;
+        for (int i = 0; i < count; ++i) {
+            const int at = int(ifd) + 2 + i * 12;
+            const quint16 type = u16(tiff, at + 2);
+            tags.insert(u16(tiff, at), type == 3 && u32(tiff, at + 4) == 1 ? u16(tiff, at + 8) : u32(tiff, at + 8));
+        }
+        QCOMPARE(tags.value(256), 3u);
+        QCOMPARE(tags.value(257), 2u);
+        QCOMPARE(tags.value(259), 8u);   // Deflate.
+        QCOMPARE(tags.value(317), 2u);   // Predictor.
+        QCOMPARE(tags.value(338), 2u);   // Straight alpha.
+        QCOMPARE(u32(tiff, int(tags.value(282))) / u32(tiff, int(tags.value(282)) + 4), 300u);
+        // The strip inflates back to the pixels once the differences are added up.
+        QByteArray stream = tiff.mid(int(tags.value(273)), int(tags.value(279)));
+        QByteArray sized(4, 0);
+        qToBigEndian<quint32>(3 * 2 * 4, sized.data());
+        QByteArray raw = qUncompress(sized + stream);
+        QCOMPARE(raw.size(), 24);
+        for (int y = 0; y < 2; ++y)
+            for (int x = 1; x < 3; ++x)
+                for (int c = 0; c < 4; ++c) raw[y * 12 + x * 4 + c] = char(quint8(raw[y * 12 + x * 4 + c] + raw[y * 12 + (x - 1) * 4 + c]));
+        QCOMPARE(QByteArray(reinterpret_cast<const char*>(image.constBits()), 24), raw);
+    }
+
+    void formatsEncodeAtTheChosenSize() {
+        EditorSession session;
+        session.newDocument(100, 50, 72, std::nullopt);
+        addLayer(session, "Red", QRect(0, 0, 50, 50), Qt::red);
+        const Document& document = *session.document();
+        const QImage flat = flattenDocument(document);
+        ExportSettings settings;
+        settings.width = 40;
+        settings.height = 20;
+
+        settings.format = ExportFormat::PNG;
+        ExportResult png = ImageExport::encode(document, flat, settings);
+        QVERIFY(png.error.isEmpty());
+        QImage read = QImage::fromData(png.data, "png");
+        QCOMPARE(read.size(), QSize(40, 20));
+        QCOMPARE(read.pixelColor(35, 10).alpha(), 0); // Transparency kept.
+
+        settings.format = ExportFormat::JPEG;
+        settings.quality = 0.9;
+        settings.background = QColor(0, 0, 255);
+        ExportResult jpeg = ImageExport::encode(document, flat, settings);
+        QVERIFY(jpeg.data.startsWith("\xFF\xD8"));
+        QCOMPARE(jpeg.preview.size(), QSize(40, 20));
+        QVERIFY(jpeg.preview.pixelColor(35, 10).blue() > 200); // The background fills the clear half.
+        QVERIFY(jpeg.preview.pixelColor(5, 10).red() > 200);
+        settings.quality = 0.1;
+        QVERIFY(ImageExport::encode(document, flat, settings).data.size() < jpeg.data.size());
+
+        settings.format = ExportFormat::PDF;
+        ExportResult pdf = ImageExport::encode(document, flat, settings);
+        QVERIFY(pdf.error.isEmpty());
+        QVERIFY(pdf.data.startsWith("%PDF"));
+        QCOMPARE(pdf.preview.pixelColor(35, 10), QColor(0, 0, 255));
+
+        settings.format = ExportFormat::TIFF;
+        QVERIFY(ImageExport::encode(document, flat, settings).data.startsWith("II*"));
+
+        // Too large is refused, with the limits.
+        settings.width = DocumentLimits::maxSide + 1;
+        QVERIFY(!ImageExport::encode(document, flat, settings).error.isEmpty());
+        QCOMPARE(ImageExport::scaledSize(QSize(100, 50), 0.5), QSize(50, 25));
+        QVERIFY(qint64(ImageExport::scaledSize(QSize(20000, 10000), 4).width()) * ImageExport::scaledSize(QSize(20000, 10000), 4).height() <= DocumentLimits::maxSurfacePixels);
+    }
+
+    void channelPackReadsLayersAsGray() {
+        EditorSession session;
+        session.newDocument(4, 2, 72, std::nullopt);
+        const QUuid white = addLayer(session, "R", QRect(0, 0, 2, 2), Qt::white);
+        const QUuid red = addLayer(session, "Other", QRect(0, 0, 4, 2), Qt::red);
+        session.edit("Hide", [&](Document& doc) { doc.layer(white)->visible = false; });
+        const Document& document = *session.document();
+        // A layer named for a channel is picked for it; alpha starts white, the rest black.
+        QCOMPARE(ImageExport::defaultChannelSource(0, document), (ChannelSource{ChannelSource::Layer, white}));
+        QCOMPARE(ImageExport::defaultChannelSource(1, document).kind, ChannelSource::Black);
+        QCOMPARE(ImageExport::defaultChannelSource(3, document).kind, ChannelSource::White);
+        ExportSettings settings;
+        settings.format = ExportFormat::ChannelPack;
+        settings.channels = {{ChannelSource::Layer, white}, {ChannelSource::Layer, red}, {ChannelSource::Black, {}}, {ChannelSource::Black, {}}};
+        const ExportResult packed = ImageExport::encode(document, flattenDocument(document), settings);
+        QVERIFY(packed.error.isEmpty());
+        QImage read = QImage::fromData(packed.data, "png").convertToFormat(QImage::Format_RGBA8888);
+        const uchar* row = read.constScanLine(0);
+        // Red: the hidden white layer still read, on its own; black where it has no pixels.
+        QCOMPARE(int(row[0]), 255);
+        QCOMPARE(int(row[8]), 0);
+        // Green: pure red's brightness; alpha 0 everywhere and the color kept anyway.
+        QCOMPARE(int(row[1]), 54);
+        QCOMPARE(int(row[3]), 0);
+    }
+};
+
+QTEST_GUILESS_MAIN(ExportTests)
+#include "ExportTests.moc"

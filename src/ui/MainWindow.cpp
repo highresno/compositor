@@ -13,6 +13,7 @@
 #include "ui/LayersPanel.h"
 #include "ui/NewCanvasPanel.h"
 #include "ui/ProjectTabs.h"
+#include "ui/ExportDialog.h"
 #include "ui/StatusBar.h"
 #include "ui/ToolHeaderBar.h"
 #include "ui/ToolRail.h"
@@ -36,6 +37,7 @@
 #include <QMimeData>
 #include <QPushButton>
 #include <QSettings>
+#include <QSaveFile>
 #include <QSet>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -594,6 +596,37 @@ void MainWindow::exportPng() {
 }
 
 // File › Close Project: the tab showing; the last one leaves a blank tab behind.
+// File › Export As…: the dialog previews and encodes; the file is written where the person chooses.
+void MainWindow::exportAs() {
+    if (!session_->document() || !current_) return;
+    if (session_->transformEdit()) session_->commitTransform();
+    const QString remembered = QSettings().value(QStringLiteral("export/lastFormat")).toString();
+    const ExportFormat format = current_->exportedFormat.value_or(exportFormatNamed(remembered).value_or(ExportFormat::PNG));
+    ExportDialog dialog(*session_->document(), format, this);
+    exportDialog_ = &dialog;
+    const int answer = dialog.exec();
+    exportDialog_ = nullptr;
+    if (answer != QDialog::Accepted || !dialog.isReady()) return;
+    const ExportFormat chosen = dialog.settings().format;
+    current_->exportedFormat = chosen;
+    QSettings().setValue(QStringLiteral("export/lastFormat"), exportFormatName(chosen));
+    const QString extension = exportFormatExtension(chosen);
+    QString path = exportPathChooser_
+        ? exportPathChooser_(chosen)
+        : QFileDialog::getSaveFileName(this, tr("Export %1").arg(exportFormatName(chosen)),
+                                       QDir(lastFolder()).filePath(pageTitle(current_) + u'.' + extension),
+                                       tr("%1 (*.%2)").arg(exportFormatName(chosen), extension));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(u'.' + extension, Qt::CaseInsensitive) &&
+        !(chosen == ExportFormat::JPEG && path.endsWith(QLatin1String(".jpeg"), Qt::CaseInsensitive)) &&
+        !(chosen == ExportFormat::TIFF && path.endsWith(QLatin1String(".tif"), Qt::CaseInsensitive)))
+        path += u'.' + extension;
+    rememberFolder(path);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(dialog.result().data) != dialog.result().data.size() || !file.commit())
+        showError(tr("Couldn’t export"), file.errorString());
+}
+
 void MainWindow::closeProject() {
     if (current_) closeProjectTab(current_->id);
 }
@@ -661,6 +694,10 @@ void MainWindow::buildMenus() {
     add(file, tr("Save &As…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S)}, [this] { save(true); }, true);
     file->addSeparator();
     add(file, tr("&Export PNG…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E)}, &MainWindow::exportPng, true);
+    // Ctrl+Alt+Shift+S, Photoshop's long-standing Save for Web; its newer Export As key, Ctrl+Alt+Shift+W, works too.
+    add(file, tr("Export &As…"),
+        {QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_S), QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_W)},
+        [this] { exportAs(); }, true);
     file->addSeparator();
     closeAction_ = add(file, tr("&Close Project"), {QKeySequence(Qt::CTRL | Qt::Key_W)}, &MainWindow::closeProject, false);
     file->addSeparator();

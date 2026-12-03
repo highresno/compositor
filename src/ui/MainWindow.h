@@ -3,6 +3,7 @@
 #include <functional>
 #include <optional>
 
+#include "document/ImageExport.h"
 #include "ui/Tools.h"
 
 #include <QImage>
@@ -77,6 +78,13 @@ private:
     void importImages();
     bool save(bool asNew);
     void exportPng();
+public:
+    void exportAs();
+    // For tests: Export As's dialog while it's open, and where its file goes instead of asking.
+    class ExportDialog* exportDialog() const { return exportDialog_; }
+    std::function<QString(ExportFormat)> exportPathChooser_;
+private:
+    class ExportDialog* exportDialog_ = nullptr;
     void closeProject();
 
     struct Page {
@@ -93,6 +101,7 @@ private:
         QSplitter* splitter = nullptr;
         ColorPickerPanel* picker = nullptr;
         QList<QWidget*> rulers, chrome;
+        std::optional<ExportFormat> exportedFormat; // What Export As starts on next time.
     };
     Page* createPage(const QString& name);
     void showPage(Page* page);

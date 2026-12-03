@@ -378,3 +378,23 @@ QToolButton#AlignPopupButton:hover {
 #ToolHeaderScroll, #ToolHeaderStrip {
     background: transparent;
 }
+
+QPushButton#ExportMoreFormats[chosen="true"] {
+    background: {{color.accent}};
+    color: {{color.onAccent}};
+}
+
+QToolButton#ExportBackground {
+    border: 1px solid {{color.divider}};
+    border-radius: {{size.radius.control}}px;
+}
+
+QPushButton#ExportMoreFormats, QPushButton#ExportScale {
+    padding-right: {{size.exportAs.menuPadding}}px;
+}
+
+QPushButton#ExportMoreFormats::menu-indicator, QPushButton#ExportScale::menu-indicator {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    right: {{size.exportAs.menuIndicatorInset}}px;
+}

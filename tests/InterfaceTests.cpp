@@ -12,11 +12,15 @@
 #include "ui/CommandPalette.h"
 #include "ui/LayersPanel.h"
 #include "ui/MainWindow.h"
+#include "ui/ExportDialog.h"
+#include "ui/Controls.h"
 #include "ui/ProjectTabs.h"
 #include "ui/ToolHeaderBar.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QSlider>
+#include <QTimer>
 #include <QDropEvent>
 #include <QMimeData>
 #include <QTemporaryDir>
@@ -944,6 +948,50 @@ private slots:
         QVERIFY(!strip->tabs()[0].closable);
         QVERIFY(!strip->closeRect(strip->tabs()[0].id));
         session().newDocument(400, 300, 72, QColor(Qt::white)); // As init() left it, for cleanup().
+    }
+
+    void exportAsPreviewsAndWrites() {
+        addPixels(session(), "Red", QRectF(0, 0, 200, 300), Qt::red);
+        QTemporaryDir folder;
+        window_->exportPathChooser_ = [&](ExportFormat format) { return folder.filePath("Out." + exportFormatExtension(format)); };
+        bool checked = false;
+        QTimer::singleShot(0, this, [&] {
+            ExportDialog* dialog = window_->exportDialog();
+            QVERIFY(dialog);
+            QCOMPARE(dialog->settings().format, ExportFormat::PNG); // The first time.
+            QTRY_VERIFY(dialog->isReady());
+            QCOMPARE(dialog->settings().width, 400);
+            // JPEG at half size: the quality shows, and a new preview follows.
+            auto* everyday = dialog->findChild<SegmentedControl*>("ExportFormat");
+            QVERIFY(everyday);
+            everyday->findChildren<QPushButton*>().first()->click();
+            QCOMPARE(dialog->settings().format, ExportFormat::JPEG);
+            QVERIFY(dialog->findChild<QSlider*>("ExportQuality")->isVisible());
+            auto* width = dialog->findChild<QLineEdit*>("ExportWidth");
+            width->setFocus();
+            width->clear();
+            QTest::keyClicks(width, "200");
+            QCOMPARE(dialog->settings().height, 150);
+            QVERIFY(!dialog->isReady());
+            QTRY_VERIFY(dialog->isReady());
+            QCOMPARE(dialog->preview()->zoom(), std::nullopt);
+            dialog->preview()->setZoom(1);
+            shoot(dialog, "export-as");
+            // The other formats come from the menu beside them.
+            dialog->setFormat(ExportFormat::PDF);
+            QCOMPARE(dialog->findChild<QPushButton*>("ExportMoreFormats")->text(), QString("PDF"));
+            dialog->setFormat(ExportFormat::JPEG);
+            QTRY_VERIFY(dialog->isReady());
+            checked = true;
+            dialog->findChildren<QPushButton*>("PrimaryButton").first()->click();
+        });
+        window_->exportAs();
+        QVERIFY(checked);
+        QImage written(folder.filePath("Out.jpg"));
+        QCOMPARE(written.size(), QSize(200, 150));
+        QVERIFY(written.pixelColor(50, 75).red() > 200);
+        // Next time it starts on the format used.
+        QCOMPARE(QSettings().value("export/lastFormat").toString(), QString("JPEG"));
     }
 
 private:
