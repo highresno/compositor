@@ -1298,6 +1298,25 @@ private slots:
         QTest::qWait(20);
         QCOMPARE(session().adjustmentEdit()->settings.filter.cameraRaw.exposure, 0.0);
         QVERIFY(!reset->isVisible());
+        // On the canvas: the pointer reads out its color, the white balance eyedropper neutralizes the clicked pixel,
+        // and a drag with Draw Guides places a guide.
+        CanvasView* canvas = window_->canvas();
+        const QPoint corner = canvas->viewPoint(QPointF(380, 280)).toPoint();
+        QTest::mouseMove(canvas, corner);
+        QVERIFY(session().adjustmentEdit()->cameraRaw.readout.has_value());
+        session().updateCameraRawView([](CameraRawView& v) { v.samplesWhiteBalance = true; });
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, corner);
+        QTest::qWait(20);
+        QVERIFY(session().adjustmentEdit()->settings.filter.cameraRaw.temperature < 0);
+        session().updateCameraRawView([](CameraRawView& v) { v.samplesWhiteBalance = false, v.drawingGuide = true; });
+        const QPoint from = canvas->viewPoint(QPointF(60, 40)).toPoint(), to = canvas->viewPoint(QPointF(80, 260)).toPoint();
+        QTest::mousePress(canvas, Qt::LeftButton, {}, from);
+        QTest::mouseMove(canvas, to);
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, to);
+        QTest::qWait(20);
+        QCOMPARE(session().adjustmentEdit()->settings.filter.cameraRaw.geometry.guides.size(), size_t(1));
+        QCOMPARE(session().adjustmentEdit()->settings.filter.cameraRaw.geometry.upright, CameraRawUpright::Guided);
+        shoot(window_.get(), "camera-raw-window");
         // Every section opens and lays out.
         for (int group = 0; group < cameraRawGroupCount; ++group) raw->setExpanded(CameraRawGroup(group), true);
         session().updateCameraRawView([](CameraRawView& v) { v.pointCurve = true, v.mixerPage = 2; });

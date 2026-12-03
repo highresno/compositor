@@ -207,6 +207,33 @@ private:
         painter.restore();
     }
 
+    // Camera Raw's Guided Upright lines, stored as 0–1 image coordinates from the lower left of the layer, with the one
+    // being drawn (CameraRawGeometryGuideOverlay).
+    void paintCameraRawGuides(QPainter& painter, const EditorSession::AdjustmentEdit& edit) {
+        const CameraRawGeometrySettings& geometry = edit.settings.filter.cameraRaw.geometry;
+        const auto& draft = edit.cameraRaw.guideDraft;
+        if (geometry.upright != CameraRawUpright::Guided && !draft) return;
+        const QSizeF size = edit.original.size();
+        const auto toView = [&](double x, double y) {
+            return canvas_->viewPoint(edit.pixelToDocument.map(QPointF(x * size.width(), (1 - y) * size.height())));
+        };
+        std::vector<std::pair<QPointF, QPointF>> lines;
+        for (const CameraRawGeometryGuide& g : geometry.guides) lines.emplace_back(toView(g.startX, g.startY), toView(g.endX, g.endY));
+        if (draft) lines.emplace_back(toView(draft->first.x(), draft->first.y()), toView(draft->second.x(), draft->second.y()));
+        painter.setBrush(Qt::NoBrush);
+        for (const auto& [a, b] : lines) {
+            painter.setPen(QPen(QColor(0, 0, 0, 160), 3));
+            painter.drawLine(a, b);
+            painter.setPen(QPen(QColor(255, 214, 10), 1.5));
+            painter.drawLine(a, b);
+            painter.setBrush(QColor(255, 214, 10));
+            painter.setPen(QPen(QColor(0, 0, 0, 160), 1));
+            painter.drawEllipse(a, 3.5, 3.5);
+            painter.drawEllipse(b, 3.5, 3.5);
+            painter.setBrush(Qt::NoBrush);
+        }
+    }
+
     // The crop frame: everything outside it shaded, a white edge, thirds, and square handles.
     // Progressive Blur's line, sharp end solid and blurred end a soft ring, with Radial's circle; RGB Split's Radial
     // center as a crosshair (TransformOverlay.swift drawProgressiveLine, drawRGBSplitCenter).
@@ -245,6 +272,7 @@ private:
         const std::optional<QPointF> marked = edit->settings.kind == AdjustmentKind::RGBSplit && f.rgbSplitRadial ? f.rgbSplitCenter
                                               : edit->settings.kind == AdjustmentKind::VolumetricLight      ? f.volumetric.center
                                                                                                              : std::nullopt;
+        if (edit->settings.kind == AdjustmentKind::CameraRaw) paintCameraRawGuides(painter, *edit);
         if (marked) {
             const QPointF c = canvas_->viewPoint(*marked);
             painter.setBrush(Qt::NoBrush);
@@ -639,6 +667,14 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
             overlay_->update();
             return;
         }
+        // Camera Raw's eyedroppers, targeted drags and guide drawing.
+        if (settings.kind == AdjustmentKind::CameraRaw) {
+            if (session_->cameraRawCanvasPress(at)) {
+                cameraRawDrag_ = true;
+                overlay_->update();
+                return;
+            }
+        }
         if (settings.kind == AdjustmentKind::VolumetricLight) {
             session_->moveVolumetricLight(at);
             rgbSplitDrag_ = true;
@@ -715,6 +751,14 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         lastPointer_ = event->position();
         refreshView();
         emit viewportChanged();
+        return;
+    }
+    // Camera Raw reads out the color under the pointer.
+    if (session_ && session_->adjustmentEdit() && session_->adjustmentEdit()->settings.kind == AdjustmentKind::CameraRaw)
+        session_->updateCameraRawReadout(documentPoint(event->position()));
+    if (cameraRawDrag_ && session_) {
+        session_->cameraRawCanvasDrag(documentPoint(event->position()));
+        overlay_->update();
         return;
     }
     if (rgbSplitDrag_ && session_) {
@@ -810,6 +854,12 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    if (cameraRawDrag_ && event->button() == Qt::LeftButton) {
+        cameraRawDrag_ = false;
+        if (session_) session_->cameraRawCanvasRelease();
+        overlay_->update();
+        return;
+    }
     if ((progressiveDrag_ || rgbSplitDrag_) && event->button() == Qt::LeftButton) {
         progressiveDrag_.reset();
         rgbSplitDrag_ = false;
@@ -958,6 +1008,7 @@ void CanvasView::focusOutEvent(QFocusEvent* event) {
 void CanvasView::leaveEvent(QEvent* event) {
     hoverPoint_ = QPointF(-1e9, -1e9);
     if (session_ && !drag_) session_->setDistanceLines({});
+    if (session_) session_->updateCameraRawReadout(std::nullopt);
     overlay_->update();
     QWidget::leaveEvent(event);
 }
@@ -1223,10 +1274,18 @@ QCursor CanvasView::transformCursor(QPointF point) const {
     return rotationCursor(std::atan2(-(nearest.y() - middle.y()), nearest.x() - middle.x()));
 }
 
+bool CanvasView::cameraRawToolArmed() const {
+    const auto* edit = session_ ? session_->adjustmentEdit() : nullptr;
+    if (!edit || edit->settings.kind != AdjustmentKind::CameraRaw) return false;
+    const CameraRawView& v = edit->cameraRaw;
+    return v.samplesWhiteBalance || v.samplesDefringe || v.samplesPointColor || v.targetsCurve || v.targetsMixer || v.drawingGuide;
+}
+
 void CanvasView::updateCursor() {
     if (panning_) setCursor(Qt::ClosedHandCursor);
     else if (spaceHeld_ || tool_ == Tool::Hand) setCursor(Qt::OpenHandCursor);
     else if (session_ && session_->colorPicker()) setCursor(Qt::CrossCursor);
+    else if (cameraRawToolArmed()) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Brush) setCursor(Qt::CrossCursor);
     else if (isSelectionTool()) {
