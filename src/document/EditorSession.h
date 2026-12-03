@@ -2,8 +2,10 @@
 
 #include "document/Document.h"
 #include "document/History.h"
+#include "document/TransformMath.h"
 
 #include <QColor>
+#include <QHash>
 #include <QObject>
 #include <QSet>
 #include <functional>
@@ -98,6 +100,50 @@ public:
     const QSet<QUuid>& collapsedGroups() const { return collapsed_; }
     void toggleGroupExpansion(const QUuid& id);
 
+    // MARK: Move tool (EditorSession.swift transform parts, Crop.swift snapping, SelectionClipboard.swift duplicate)
+    struct TransformEdit {
+        QUuid layerID;
+        LayerTransform draft;
+        // Several layers, or a folder's contents: the draft is the upright box around them all when the edit
+        // began, and each member follows it from where it was.
+        bool group = false;
+        LayerTransform box;
+        QHash<QUuid, LayerTransform> originals;
+    };
+    // Several selected layers, or a folder, transform together.
+    bool transformsAsGroup() const;
+    // The visible pixel layers a group transform moves: selected ones and those inside selected folders.
+    QList<QUuid> groupTransformMembers() const;
+    std::optional<LayerTransform> groupTransformBox() const;
+    bool canTransform() const;
+    const std::optional<TransformEdit>& transformEdit() const { return transform_; }
+    // Where the Move tool's box sits: the pending draft, else the group's box, else the active layer.
+    std::optional<LayerTransform> editedTransform() const;
+    QSet<QUuid> movingLayerIDs() const;
+    void beginTransform();
+    void previewTransform(const LayerTransform& draft); // Shown on the canvas, not yet a step.
+    void commitTransform();                             // "Transform Layer(s)", one undo step.
+    void cancelTransform();
+    void nudgeLayer(double dx, double dy);              // Arrow keys.
+    // Alt-drag: copies of the selected layers, which the drag then moves; one undo step with the move.
+    void beginDuplicateTransform();
+    void duplicateAndNudgeLayer(double dx, double dy);  // Alt-arrow.
+    void duplicateLayers(const QList<QUuid>& ids, const QString& label = QStringLiteral("Duplicate Layer"));
+    // Snapping to the canvas and other layers, within `tolerance` document pixels; the lines it lands on are kept
+    // for the canvas to draw.
+    LayerTransform snappedMove(const LayerTransform& draft, double tolerance);
+    QPointF snappedResizePoint(QPointF point, const TransformMath::Drag& drag, bool proportional, double tolerance,
+                               const std::function<LayerTransform(QPointF)>& update);
+    void clearSnapGuides();
+    const QList<double>& snapGuidesX() const { return snapX_; }
+    const QList<double>& snapGuidesY() const { return snapY_; }
+    bool snappingEnabled = true;
+    bool locksTransformRatio = true;
+    bool transformAutoSelect = false; // Ctrl held at the press does the opposite.
+    // 1–9 set the selected layers' opacity in tens, 0 to 100%; two quick digits set it exactly (45 → 45%).
+    void typeOpacityDigit(int digit, qint64 timeMs);
+    void setSelectedLayersOpacity(double opacity);
+
     // Where a new layer goes: just above the active layer, or at the top of an active folder.
     static int newLayerIndex(const Document& document);
     // A layer put between a clipping base and its clipped layers joins the clipping group.
@@ -110,6 +156,8 @@ signals:
     void fileChanged();
     void activeLayerChanged();
     void layerListChanged(); // Folders opened or closed: only the panel's list changes.
+    void canvasPreviewChanged(); // What the canvas shows changed without the document changing (previews).
+    void overlayChanged();       // Transform box, snap lines.
 
 private:
     std::optional<Document> document_;
@@ -123,6 +171,10 @@ private:
     std::optional<BlendMode> blendPreview_;
     QSet<QUuid> collapsed_;
     QSet<QUuid> selected_; // Meaningful only while it holds the active layer.
+    std::optional<TransformEdit> transform_;
+    bool transformDuplicate_ = false;
+    QList<double> snapX_, snapY_;
+    std::optional<std::pair<int, qint64>> pendingOpacityDigit_;
     void resetEditing();
     void changed(); // Tell the interface the document changed (now, or at the end of an open step).
 };

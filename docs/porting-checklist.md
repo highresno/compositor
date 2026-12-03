@@ -14,7 +14,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] New canvas panel with units, DPI, background and presets; File menu, drag and drop
 - [x] Blend modes in Photoshop's order (CPU reference with formula tests; reference images from the original still to compare)
 - [x] Layers panel: list with canvas-shaped thumbnails, folders (open/close), clipping indent, Ctrl/Shift multiple selection, drag and drop (onto a folder to nest), inline rename, eye swipe, blend mode with live preview, opacity (slider, scrub, field), search and type filter, footer, Layer menu (new, group, ungroup, move out, rename, hide, up/down, delete). Still to do: right-click menu, Alt-drag duplicate, dragging several layers at once; the mask, adjustment, filter and effects buttons wait for their parts
-- [ ] Move tool: move, scale, rotate, flip, snapping
+- [x] Move tool: move, scale (proportional; Shift frees, Alt from the center), rotate (Shift 15°), flip by dragging past the other side, snapping to the canvas and layers (Ctrl while dragging turns it off), Auto Select (Ctrl-click), Alt-drag and Alt-arrow duplicates, arrow-key nudges, digit keys for opacity, several layers or a folder together. Still to do: the Move tool's option bar (Auto Select, exact values), free distort, distances, guides
 - [ ] Brush and eraser with pressure (ported from `BrushPixels.c`)
 - [ ] Layer masks and clipping masks; rectangle and ellipse marquee
 - [ ] Menus and keyboard shortcuts as in the original (Ctrl for Cmd, Alt for Option)

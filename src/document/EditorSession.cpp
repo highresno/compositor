@@ -54,6 +54,7 @@ QString EditorSession::open(const QString& packagePath) {
 }
 
 QString EditorSession::save(const QString& packagePath) {
+    commitTransform();
     finishOpacityEdit();
     if (!document_) return QStringLiteral("There is nothing to save.");
     const QString path = packagePath.isEmpty() ? filePath_ : packagePath;
@@ -175,6 +176,10 @@ void EditorSession::changed() {
 }
 
 void EditorSession::resetEditing() {
+    transform_.reset();
+    transformDuplicate_ = false;
+    snapX_.clear();
+    snapY_.clear();
     editDepth_ = 0;
     editStart_.reset();
     opacityEditLayer_ = QUuid();
@@ -182,6 +187,7 @@ void EditorSession::resetEditing() {
 }
 
 void EditorSession::undo() {
+    commitTransform();
     finishOpacityEdit();
     if (!document_ || editDepth_ > 0 || !history_.canUndo()) return;
     document_ = history_.undo(*document_);
@@ -190,6 +196,7 @@ void EditorSession::undo() {
 }
 
 void EditorSession::redo() {
+    commitTransform();
     finishOpacityEdit();
     if (!document_ || editDepth_ > 0 || !history_.canRedo()) return;
     document_ = history_.redo(*document_);
@@ -199,6 +206,7 @@ void EditorSession::redo() {
 
 void EditorSession::setActiveLayer(const QUuid& id) {
     if (!document_ || !document_->layer(id) || document_->activeLayerID == id) return;
+    commitTransform();
     finishOpacityEdit();
     blendPreview_.reset();
     document_->activeLayerID = id;
@@ -211,6 +219,17 @@ Document EditorSession::displayDocument() const {
     Document shown = *document_;
     if (blendPreview_)
         if (Layer* layer = shown.layer(shown.activeLayerID)) layer->blendMode = *blendPreview_;
+    if (transform_) {
+        if (transform_->group) {
+            for (auto it = transform_->originals.cbegin(); it != transform_->originals.cend(); ++it)
+                if (Layer* layer = shown.layer(it.key())) {
+                    const LayerTransform moved = TransformMath::following(it.value(), transform_->box, transform_->draft);
+                    if (moved.isValid()) layer->transform = moved;
+                }
+        } else if (Layer* layer = shown.layer(transform_->layerID)) {
+            layer->transform = transform_->draft;
+        }
+    }
     return shown;
 }
 

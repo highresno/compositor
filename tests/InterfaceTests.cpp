@@ -1,0 +1,196 @@
+// The window driven as a person would, on the offscreen platform: the Layers panel's rows and buttons, and the Move
+// tool's drags on the canvas. Screenshots of each state go to the folder in PE_TEST_SHOTS, when it's set.
+
+#include "document/EditorSession.h"
+#include "icons/SvgIconProvider.h"
+#include "render/CanvasView.h"
+#include "theme/Theme.h"
+#include "ui/LayerList.h"
+#include "ui/LayersPanel.h"
+#include "ui/MainWindow.h"
+
+#include <QApplication>
+#include <QToolButton>
+#include <QtTest>
+
+using namespace pe;
+
+namespace {
+
+QUuid addPixels(EditorSession& session, const QString& name, const QRectF& rect, QColor color) {
+    session.addBlankLayer();
+    const QUuid id = session.activeLayer()->id;
+    session.edit("Paint", [&](Document& doc) {
+        Layer* layer = doc.layer(id);
+        layer->name = name;
+        layer->image = QImage(int(rect.width()), int(rect.height()), QImage::Format_RGBA8888_Premultiplied);
+        layer->image.fill(color);
+        layer->transform.origin = rect.topLeft();
+        layer->transform.size = rect.size();
+    });
+    return id;
+}
+
+void shoot(QWidget* window, const QString& name) {
+    const QString folder = qEnvironmentVariable("PE_TEST_SHOTS");
+    if (!folder.isEmpty()) window->grab().save(folder + QLatin1Char('/') + name + QStringLiteral(".png"));
+}
+
+} // namespace
+
+class InterfaceTests : public QObject {
+    Q_OBJECT
+private slots:
+    void initTestCase() {
+        Icons::install(std::make_unique<SvgIconProvider>(QStringLiteral(":/icons/tabler")));
+        Theme::instance().apply(*qApp, ThemeMode::Dark);
+    }
+
+    void init() {
+        window_ = std::make_unique<MainWindow>();
+        window_->resize(1180, 760);
+        window_->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window_.get()));
+        session().newDocument(400, 300, 72, QColor(Qt::white));
+        QTest::qWait(20);
+    }
+
+    void cleanup() {
+        session().close(); // No save prompt on the way out.
+        window_.reset();
+    }
+
+    void dragMovesTheActiveLayerAndSnaps() {
+        const QUuid id = addPixels(session(), "Box", QRectF(50, 50, 100, 80), Qt::red);
+        window_->selectTool(Tool::Move);
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        const QPointF start = canvas->viewPoint(QPointF(100, 90));
+        // Moved by about (+30, +20) document pixels.
+        const QPointF end = canvas->viewPoint(QPointF(130, 110));
+        QTest::mousePress(canvas, Qt::LeftButton, {}, start.toPoint());
+        QTest::mouseMove(canvas, ((start + end) / 2).toPoint());
+        QTest::mouseMove(canvas, end.toPoint());
+        shoot(window_.get(), "move-dragging");
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, end.toPoint());
+        const QPointF origin = session().document()->layer(id)->transform.origin;
+        QVERIFY2(std::abs(origin.x() - 80) <= 2 && std::abs(origin.y() - 70) <= 2, qPrintable(QString("%1,%2").arg(origin.x()).arg(origin.y())));
+        QCOMPARE(session().history().undoLabel(), QString("Transform Layer"));
+        // Dragged near the canvas's left edge, it snaps to it.
+        const QPointF from = canvas->viewPoint(QPointF(100, 100));
+        const QPointF to = canvas->viewPoint(QPointF(100 - 78, 100));
+        QTest::mousePress(canvas, Qt::LeftButton, {}, from.toPoint());
+        QTest::mouseMove(canvas, to.toPoint());
+        QVERIFY(!session().snapGuidesX().isEmpty());
+        shoot(window_.get(), "move-snapping");
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, to.toPoint());
+        QCOMPARE(session().document()->layer(id)->transform.origin.x(), 0.0);
+    }
+
+    void cornerHandleResizesInProportion() {
+        const QUuid id = addPixels(session(), "Box", QRectF(50, 50, 100, 50), Qt::blue);
+        window_->selectTool(Tool::Move);
+        CanvasView* canvas = window_->canvas();
+        const QPointF corner = canvas->viewPoint(QPointF(150, 100));
+        const QPointF out = canvas->viewPoint(QPointF(250, 150));
+        QTest::mousePress(canvas, Qt::LeftButton, {}, corner.toPoint());
+        QTest::mouseMove(canvas, out.toPoint());
+        QVERIFY(canvas->dragLabel().endsWith(QStringLiteral("px")));
+        shoot(window_.get(), "move-resizing");
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, out.toPoint());
+        const LayerTransform t = session().document()->layer(id)->transform;
+        QCOMPARE(t.origin, QPointF(50, 50));
+        QVERIFY2(std::abs(t.size.width() / t.size.height() - 2) < 0.05, qPrintable(QString::number(t.size.width() / t.size.height())));
+        QVERIFY(t.size.width() > 150);
+    }
+
+    void autoSelectPicksTheLayerUnderThePointerWithCtrl() {
+        const QUuid lower = addPixels(session(), "Lower", QRectF(20, 20, 60, 60), Qt::green);
+        const QUuid upper = addPixels(session(), "Upper", QRectF(200, 150, 60, 60), Qt::yellow);
+        session().setActiveLayer(lower);
+        window_->selectTool(Tool::Move);
+        CanvasView* canvas = window_->canvas();
+        const QPointF on = canvas->viewPoint(QPointF(230, 180));
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::ControlModifier, on.toPoint());
+        QCOMPARE(session().activeLayer()->id, upper);
+    }
+
+    void arrowKeysNudge() {
+        const QUuid id = addPixels(session(), "Box", QRectF(10, 10, 20, 20), Qt::red);
+        window_->selectTool(Tool::Move);
+        CanvasView* canvas = window_->canvas();
+        canvas->setFocus();
+        QTest::keyClick(canvas, Qt::Key_Right);
+        QTest::keyClick(canvas, Qt::Key_Down, Qt::ShiftModifier);
+        QCOMPARE(session().document()->layer(id)->transform.origin, QPointF(11, 20));
+        QTest::keyClick(canvas, Qt::Key_5);
+        QCOMPARE(session().document()->layer(id)->opacity, 0.5);
+    }
+
+    void layerRowsChooseAndHide() {
+        const QUuid a = addPixels(session(), "A", QRectF(0, 0, 50, 50), Qt::red);
+        const QUuid b = addPixels(session(), "B", QRectF(60, 0, 50, 50), Qt::blue);
+        auto* list = window_->layersPanel()->findChild<LayerListView*>();
+        QVERIFY(list);
+        auto* model = static_cast<LayerListModel*>(list->model());
+        QCOMPARE(model->rowCount(), 3);
+        QCOMPARE(model->layerAt(0)->id, b);
+        // A click on the second row's name chooses A.
+        const QRect row = list->visualRect(model->index(1));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, QPoint(row.right() - 30, row.center().y()));
+        QCOMPARE(session().activeLayer()->id, a);
+        // Its eye hides it.
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, QPoint(row.left() + 18, row.center().y()));
+        QVERIFY(!session().document()->layer(a)->visible);
+        // Ctrl-click adds B to the selection.
+        const QRect top = list->visualRect(model->index(0));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::ControlModifier, QPoint(top.right() - 30, top.center().y()));
+        QCOMPARE(session().selectedLayerIDs().size(), 2);
+        shoot(window_.get(), "layers-selection");
+    }
+
+    void draggingARowOntoAFolderNestsIt() {
+        addPixels(session(), "Inside", QRectF(0, 0, 50, 50), Qt::red);
+        session().addGroup();
+        const QUuid folder = session().activeLayer()->id;
+        auto* list = window_->layersPanel()->findChild<LayerListView*>();
+        auto* model = static_cast<LayerListModel*>(list->model());
+        // Rows: Folder 1, Inside, Background. Drag Inside onto the folder's middle.
+        QCOMPARE(model->layerAt(1)->name, QString("Inside"));
+        const QRect from = list->visualRect(model->index(1));
+        const QRect onto = list->visualRect(model->index(0));
+        QTest::mousePress(list->viewport(), Qt::LeftButton, {}, QPoint(from.right() - 30, from.center().y()));
+        QTest::mouseMove(list->viewport(), QPoint(from.right() - 30, from.center().y() - 10));
+        QTest::mouseMove(list->viewport(), QPoint(onto.right() - 30, onto.center().y()));
+        shoot(window_.get(), "layers-dragging");
+        QTest::mouseRelease(list->viewport(), Qt::LeftButton, {}, QPoint(onto.right() - 30, onto.center().y()));
+        const Layer* inside = nullptr;
+        for (const Layer& layer : session().document()->layers)
+            if (layer.name == QLatin1String("Inside")) inside = &layer;
+        QVERIFY(inside);
+        QCOMPARE(inside->parentID, folder);
+    }
+
+    void footerButtonsAddAndDelete() {
+        auto* panel = window_->layersPanel();
+        const int before = int(session().document()->layers.size());
+        QToolButton* add = nullptr;
+        QToolButton* remove = nullptr;
+        for (QToolButton* button : panel->findChildren<QToolButton*>(QStringLiteral("LayersFooterButton"))) {
+            if (button->toolTip().startsWith(QStringLiteral("New blank layer"))) add = button;
+            if (button->toolTip().startsWith(QStringLiteral("Delete"))) remove = button;
+        }
+        QVERIFY(add && remove);
+        QTest::mouseClick(add, Qt::LeftButton);
+        QCOMPARE(int(session().document()->layers.size()), before + 1);
+        QTest::mouseClick(remove, Qt::LeftButton);
+        QCOMPARE(int(session().document()->layers.size()), before);
+    }
+
+private:
+    EditorSession& session() { return *window_->session(); }
+    std::unique_ptr<MainWindow> window_;
+};
+
+QTEST_MAIN(InterfaceTests)
+#include "InterfaceTests.moc"

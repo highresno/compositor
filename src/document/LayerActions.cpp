@@ -455,7 +455,7 @@ void EditorSession::setLayerBlendMode(BlendMode mode) {
     if (!canEditAppearance()) return;
     finishOpacityEdit();
     if (activeLayer()->blendMode == mode) {
-        changed(); // Drop the preview.
+        emit canvasPreviewChanged(); // Drop the preview.
         return;
     }
     edit(QStringLiteral("Layer Blend Mode"), [&](Document& doc) { doc.layer(doc.activeLayerID)->blendMode = mode; });
@@ -465,7 +465,7 @@ void EditorSession::previewBlendMode(std::optional<BlendMode> mode) {
     const std::optional<BlendMode> next = mode && canEditAppearance() ? mode : std::nullopt;
     if (next == blendPreview_) return;
     blendPreview_ = next;
-    changed();
+    emit canvasPreviewChanged();
 }
 
 bool EditorSession::canPlaceLayer(const QUuid& id, const QUuid& parent) const {

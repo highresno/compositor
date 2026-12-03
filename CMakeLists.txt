@@ -20,6 +20,8 @@ add_library(pe_core STATIC
     src/document/ProjectStore.cpp
     src/document/EditorSession.cpp
     src/document/LayerActions.cpp
+    src/document/TransformActions.cpp
+    src/document/TransformMath.cpp
     src/document/Viewport.cpp
 )
 target_include_directories(pe_core PUBLIC src)
@@ -28,8 +30,8 @@ target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui)
 # Generic internal name: nothing in the code depends on the product name.
 set(APP_TARGET PhotoEditor)
 
-set(SOURCES
-    src/main.cpp
+# Everything but main(): the window and its widgets, in a library the interface tests link too.
+set(UI_SOURCES
     src/app/Brand.cpp
     src/theme/Tokens.cpp
     src/theme/Theme.cpp
@@ -46,16 +48,20 @@ set(SOURCES
     src/render/CanvasView.cpp
 )
 
-qt_add_executable(${APP_TARGET} WIN32 ${SOURCES} resources/resources.qrc)
+add_library(pe_ui STATIC ${UI_SOURCES})
+target_include_directories(pe_ui PUBLIC src)
+target_link_libraries(pe_ui PUBLIC pe_core Qt6::Widgets Qt6::Svg)
+
+qt_add_executable(${APP_TARGET} WIN32 src/main.cpp resources/resources.qrc)
 target_include_directories(${APP_TARGET} PRIVATE src)
 
 # The GPU canvas needs Qt 6.7+ (QRhiWidget) and Qt Shader Tools. Without them the canvas is painted by Qt,
 # which is enough for building and testing on older systems.
 find_package(Qt6 QUIET COMPONENTS ShaderTools)
 if(Qt6_VERSION VERSION_GREATER_EQUAL 6.7 AND TARGET Qt6::ShaderTools)
-    target_sources(${APP_TARGET} PRIVATE src/render/GpuCanvasSurface.cpp)
-    target_compile_definitions(${APP_TARGET} PRIVATE PE_HAS_RHI)
-    target_link_libraries(${APP_TARGET} PRIVATE Qt6::GuiPrivate)
+    target_sources(pe_ui PRIVATE src/render/GpuCanvasSurface.cpp)
+    target_compile_definitions(pe_ui PRIVATE PE_HAS_RHI)
+    target_link_libraries(pe_ui PUBLIC Qt6::GuiPrivate)
     qt_add_shaders(${APP_TARGET} "canvas_shaders"
         PREFIX "/shaders"
         BASE shaders
@@ -65,13 +71,13 @@ if(Qt6_VERSION VERSION_GREATER_EQUAL 6.7 AND TARGET Qt6::ShaderTools)
 else()
     message(STATUS "GPU canvas: off (needs Qt 6.7+ with Shader Tools); the canvas is painted by Qt")
 endif()
-target_link_libraries(${APP_TARGET} PRIVATE pe_core Qt6::Widgets Qt6::Svg)
+target_link_libraries(${APP_TARGET} PRIVATE pe_ui)
 
 if(WIN32)
-    target_compile_definitions(${APP_TARGET} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    target_compile_definitions(pe_ui PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 endif()
 
-foreach(target IN ITEMS pe_core ${APP_TARGET})
+foreach(target IN ITEMS pe_core pe_ui ${APP_TARGET})
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
     else()
@@ -80,7 +86,7 @@ foreach(target IN ITEMS pe_core ${APP_TARGET})
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS DocumentTests FlattenTests LayerTests)
+foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
     if(MSVC)
@@ -88,3 +94,12 @@ foreach(test IN ITEMS DocumentTests FlattenTests LayerTests)
     endif()
     add_test(NAME ${test} COMMAND ${test})
 endforeach()
+
+# The interface, driven with simulated mouse and keys on the offscreen platform.
+qt_add_executable(InterfaceTests tests/InterfaceTests.cpp resources/resources.qrc)
+target_link_libraries(InterfaceTests PRIVATE pe_ui Qt6::Test)
+if(MSVC)
+    target_compile_options(InterfaceTests PRIVATE /utf-8)
+endif()
+add_test(NAME InterfaceTests COMMAND InterfaceTests)
+set_tests_properties(InterfaceTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

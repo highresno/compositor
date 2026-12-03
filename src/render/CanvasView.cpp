@@ -13,9 +13,82 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QWheelEvent>
+#include <QDateTime>
+#include <QLineF>
+#include <QPolygonF>
 #include <cmath>
+#include <numbers>
 
 namespace pe {
+
+namespace {
+
+double token(const char* key) { return Theme::size(QString::fromLatin1(key)); }
+
+// Drawn over the canvas (and over the GPU surface): the Move tool's box and handles, snap lines and the drag's size
+// label (TransformOverlay.swift). It never takes the mouse.
+class CanvasOverlay : public QWidget {
+public:
+    explicit CanvasOverlay(CanvasView* canvas) : QWidget(canvas), canvas_(canvas) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setFocusPolicy(Qt::NoFocus);
+    }
+    EditorSession* session = nullptr;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        if (!session || !session->document()) return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QColor accent = Theme::color(QStringLiteral("color.accent"));
+        const QList<QPointF> handles = canvas_->transformHandles();
+        if (handles.size() == 8) {
+            // Just the accent line: a dark line behind it read as a grey halo around the box.
+            QPolygonF box{handles[0], handles[2], handles[4], handles[6]};
+            painter.setPen(QPen(accent, 1));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPolygon(box);
+            const double side = token("size.transform.handle");
+            painter.setBrush(Theme::color(QStringLiteral("color.overlay.handleFill")));
+            painter.setRenderHint(QPainter::Antialiasing, false);
+            for (const QPointF& point : handles)
+                painter.drawRect(QRectF(std::round(point.x() - side / 2), std::round(point.y() - side / 2), side, side));
+            painter.setRenderHint(QPainter::Antialiasing);
+        }
+        // Snap lines across the canvas.
+        const QSizeF size = QSizeF(session->document()->size());
+        painter.setPen(QPen(accent, 1));
+        for (double x : session->snapGuidesX())
+            painter.drawLine(canvas_->viewPoint(QPointF(x, 0)), canvas_->viewPoint(QPointF(x, size.height())));
+        for (double y : session->snapGuidesY())
+            painter.drawLine(canvas_->viewPoint(QPointF(0, y)), canvas_->viewPoint(QPointF(size.width(), y)));
+        // The size or angle beside the pointer, the other side of it near the view's edge.
+        if (!canvas_->dragLabel().isEmpty()) {
+            QFont font = Theme::font(FontRole::Small);
+            font.setWeight(QFont::Medium);
+            painter.setFont(font);
+            const QSizeF text = painter.fontMetrics().size(Qt::TextSingleLine, canvas_->dragLabel());
+            const double padX = token("size.transform.labelPaddingX"), padY = token("size.transform.labelPaddingY");
+            const double offset = token("size.transform.labelOffset");
+            const QPointF corner = canvas_->dragLabelPoint();
+            QRectF label(corner.x() + offset, corner.y() - offset - (text.height() + padY * 2), text.width() + padX * 2, text.height() + padY * 2);
+            if (label.right() > width() - 4) label.moveLeft(corner.x() - offset - label.width());
+            if (label.top() < 4) label.moveTop(corner.y() + offset);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(Theme::color(QStringLiteral("color.overlay.labelBackground")));
+            const double radius = token("size.transform.labelRadius");
+            painter.drawRoundedRect(label, radius, radius);
+            painter.setPen(Theme::color(QStringLiteral("color.overlay.labelText")));
+            painter.drawText(label, Qt::AlignCenter, canvas_->dragLabel());
+        }
+    }
+
+private:
+    CanvasView* canvas_;
+};
+
+} // namespace
 
 CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("Canvas"));
@@ -32,6 +105,15 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
         gpu_ = surface;
     }
 #endif
+    overlay_ = new CanvasOverlay(this);
+    overlay_->raise();
+}
+
+void CanvasView::setTool(Tool tool) {
+    if (drag_) finishTransformDrag(true);
+    tool_ = tool;
+    updateCursor();
+    overlay_->update();
 }
 
 QString CanvasView::rendererDescription() const {
@@ -49,6 +131,7 @@ void CanvasView::dropGpuSurface() {
 }
 
 void CanvasView::refreshView() {
+    overlay_->update();
 #ifdef PE_HAS_RHI
     if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) {
         GpuCanvasSurface::Frame frame;
@@ -64,7 +147,13 @@ void CanvasView::refreshView() {
 void CanvasView::setSession(EditorSession* session) {
     if (session_) disconnect(session_, nullptr, this, nullptr);
     session_ = session;
-    if (session_) connect(session_, &EditorSession::documentChanged, this, &CanvasView::documentChanged);
+    if (session_) {
+        connect(session_, &EditorSession::documentChanged, this, &CanvasView::documentChanged);
+        connect(session_, &EditorSession::canvasPreviewChanged, this, &CanvasView::documentChanged);
+        connect(session_, &EditorSession::overlayChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::activeLayerChanged, overlay_, qOverload<>(&QWidget::update));
+    }
+    static_cast<CanvasOverlay*>(overlay_)->session = session;
     documentChanged();
 }
 
@@ -79,6 +168,7 @@ void CanvasView::documentChanged() {
         lastDocumentID_ = {};
         lastDocumentSize_ = {};
         refreshView();
+        overlay_->update();
         emit viewportChanged();
         return;
     }
@@ -122,6 +212,8 @@ void CanvasView::zoomByStep(int step) {
 void CanvasView::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     if (gpu_) gpu_->setGeometry(rect());
+    overlay_->setGeometry(rect());
+    overlay_->raise();
     const QSizeF doc = documentSize();
     viewport_.resize(QSizeF(size()), devicePixelRatioF(), doc.isEmpty() ? nullptr : &doc,
                      Theme::size(QStringLiteral("size.canvas.fitMargin")));
@@ -213,18 +305,29 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         viewport_.setZoom(viewport_.keyboardZoomTarget(step), event->position(), documentSize());
         refreshView();
         emit viewportChanged();
+        return;
     }
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Move) beginTransformDrag(event->position(), event->modifiers());
 }
 
 void CanvasView::mouseMoveEvent(QMouseEvent* event) {
-    if (!panning_) return;
-    viewport_.translate(event->position() - lastPointer_);
-    lastPointer_ = event->position();
-    refreshView();
-    emit viewportChanged();
+    hoverPoint_ = event->position();
+    if (panning_) {
+        viewport_.translate(event->position() - lastPointer_);
+        lastPointer_ = event->position();
+        refreshView();
+        emit viewportChanged();
+        return;
+    }
+    if (drag_) {
+        dragTransform(event->position(), event->modifiers());
+        return;
+    }
+    updateCursor();
 }
 
-void CanvasView::mouseReleaseEvent(QMouseEvent*) {
+void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    if (drag_ && event->button() == Qt::LeftButton) finishTransformDrag(true);
     panning_ = false;
     updateCursor();
 }
@@ -233,6 +336,27 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         spaceHeld_ = true;
         updateCursor();
+        return;
+    }
+    if (event->key() == Qt::Key_Escape && drag_) {
+        finishTransformDrag(false);
+        return;
+    }
+    const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
+    // Arrow keys nudge the layer a pixel, ten with Shift; Alt moves a copy, leaving the layer where it was.
+    const int key = event->key();
+    if (session_ && tool_ == Tool::Move && !drag_ && (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down) &&
+        !(modifiers & Qt::ControlModifier)) {
+        const double step = (modifiers & Qt::ShiftModifier) ? 10 : 1;
+        const double dx = key == Qt::Key_Left ? -step : key == Qt::Key_Right ? step : 0;
+        const double dy = key == Qt::Key_Up ? -step : key == Qt::Key_Down ? step : 0;
+        if (modifiers & Qt::AltModifier) session_->duplicateAndNudgeLayer(dx, dy);
+        else session_->nudgeLayer(dx, dy);
+        return;
+    }
+    // Digits set the selected layers' opacity: 5 is 50%, 0 is 100%, 4 then 5 quickly is 45%.
+    if (session_ && key >= Qt::Key_0 && key <= Qt::Key_9 && !(modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier))) {
+        session_->typeOpacityDigit(key - Qt::Key_0, QDateTime::currentMSecsSinceEpoch());
         return;
     }
     QWidget::keyPressEvent(event);
@@ -250,15 +374,236 @@ void CanvasView::keyReleaseEvent(QKeyEvent* event) {
 void CanvasView::focusOutEvent(QFocusEvent* event) {
     spaceHeld_ = false;
     panning_ = false;
+    if (drag_) finishTransformDrag(true);
     updateCursor();
     QWidget::focusOutEvent(event);
+}
+
+void CanvasView::leaveEvent(QEvent* event) {
+    hoverPoint_ = QPointF(-1e9, -1e9);
+    QWidget::leaveEvent(event);
+}
+
+// MARK: - Move tool
+
+QPointF CanvasView::documentPoint(QPointF point) const { return viewport_.documentPoint(point, documentSize()); }
+QPointF CanvasView::viewPoint(QPointF point) const { return viewport_.viewPoint(point, documentSize()); }
+
+QList<QPointF> CanvasView::transformHandles() const {
+    if (!session_ || tool_ != Tool::Move || documentSize().isEmpty()) return {};
+    const auto transform = session_->editedTransform();
+    if (!transform) return {};
+    QList<QPointF> points;
+    for (const QPointF& unit : TransformMath::handles()) points.append(viewPoint(TransformMath::point(*transform, unit)));
+    return points;
+}
+
+std::optional<CanvasView::Hit> CanvasView::hitTransform(QPointF point) const {
+    const QList<QPointF> handles = transformHandles();
+    if (handles.size() != 8) return std::nullopt;
+    const double reach = token("size.transform.hitRadius");
+    const auto distance = [](QPointF a, QPointF b) { return std::hypot(a.x() - b.x(), a.y() - b.y()); };
+    for (int i = 0; i < 8; ++i)
+        if (distance(point, handles[i]) <= reach) return Hit{TransformMath::Drag::Mode::Resize, i};
+    // Whole edges resize too.
+    const int edges[4][3] = {{0, 2, 1}, {2, 4, 3}, {4, 6, 5}, {6, 0, 7}};
+    for (const auto& edge : edges) {
+        const QPointF a = handles[edge[0]], b = handles[edge[1]];
+        const double dx = b.x() - a.x(), dy = b.y() - a.y();
+        const double lengthSquared = dx * dx + dy * dy;
+        if (lengthSquared <= 0) continue;
+        const double t = ((point.x() - a.x()) * dx + (point.y() - a.y()) * dy) / lengthSquared;
+        if (t >= 0 && t <= 1 && std::hypot(point.x() - a.x() - t * dx, point.y() - a.y() - t * dy) <= reach)
+            return Hit{TransformMath::Drag::Mode::Resize, edge[2]};
+    }
+    // Just outside the box, around a corner: rotates.
+    const QPolygonF box{handles[0], handles[2], handles[4], handles[6]};
+    if (!box.containsPoint(point, Qt::OddEvenFill))
+        for (int corner : {0, 2, 4, 6})
+            if (distance(point, handles[corner]) <= token("size.transform.rotationReach")) return Hit{TransformMath::Drag::Mode::Rotate, corner};
+    return std::nullopt;
+}
+
+// Which layer a press drags: the active one, or with Auto Select (Ctrl flips it) the topmost one under the pointer
+// (EditorCanvas.transformPressLayer).
+std::optional<QUuid> CanvasView::pressLayer(QPointF pixel, Qt::KeyboardModifiers modifiers, bool& picked) const {
+    picked = false;
+    const auto& document = session_->document();
+    if (!document) return std::nullopt;
+    QUuid underPointer;
+    int underIndex = -1;
+    for (qsizetype i = document->layers.size() - 1; i >= 0; --i) {
+        const Layer& layer = document->layers[i];
+        if (layer.isGroup || layer.image.isNull() || !document->isEffectivelyVisible(layer)) continue;
+        if (TransformMath::contains(layer.transform, pixel)) {
+            underPointer = layer.id;
+            underIndex = int(i);
+            break;
+        }
+    }
+    const bool ctrl = modifiers & Qt::ControlModifier;
+    const bool autoSelect = session_->transformAutoSelect != ctrl;
+    if (ctrl && ((modifiers & Qt::ShiftModifier) || !session_->transformAutoSelect) && !underPointer.isNull()) {
+        picked = true;
+        return underPointer;
+    }
+    if (session_->transformsAsGroup()) {
+        const auto box = session_->groupTransformBox();
+        if ((box && TransformMath::contains(*box, pixel)) || !autoSelect || underPointer.isNull()) return document->activeLayerID;
+    }
+    const Layer* active = session_->activeLayer();
+    const bool activeMovable = active && !active->isGroup && !active->image.isNull() && document->isEffectivelyVisible(*active);
+    if (activeMovable && TransformMath::contains(active->transform, pixel)) {
+        // A full-canvas background contains every press; a layer above it under the pointer wins with Auto Select.
+        if (autoSelect && !underPointer.isNull() && underPointer != active->id && underIndex > document->indexOf(active->id)) {
+            picked = true;
+            return underPointer;
+        }
+        return active->id;
+    }
+    if (autoSelect && !underPointer.isNull()) {
+        picked = true;
+        return underPointer;
+    }
+    if (activeMovable) return active->id;
+    return std::nullopt;
+}
+
+void CanvasView::beginTransformDrag(QPointF point, Qt::KeyboardModifiers modifiers) {
+    if (!session_ || !session_->document()) return;
+    const QPointF pixel = documentPoint(point);
+    std::optional<Hit> hit = hitTransform(point);
+    if (!hit) {
+        bool picked = false;
+        const auto target = pressLayer(pixel, modifiers, picked);
+        if (!target) return;
+        if (picked && (modifiers & Qt::ControlModifier) && (modifiers & Qt::ShiftModifier)) session_->toggleLayerSelection(*target);
+        else if (picked) session_->selectLayers({*target}, *target);
+        hit = Hit{TransformMath::Drag::Mode::Move, 0};
+    }
+    duplicateOnDrag_ = hit->mode == TransformMath::Drag::Mode::Move && (modifiers & Qt::AltModifier);
+    session_->beginTransform();
+    if (!session_->transformEdit()) return;
+    drag_ = TransformMath::Drag{session_->transformEdit()->draft, pixel, hit->mode, hit->handle};
+    if (hit->mode == TransformMath::Drag::Mode::Resize) setCursor(resizeCursor(hit->handle));
+    else if (hit->mode == TransformMath::Drag::Mode::Rotate) setCursor(transformCursor(point));
+    else setCursor(duplicateOnDrag_ ? Qt::DragCopyCursor : Qt::SizeAllCursor);
+}
+
+void CanvasView::dragTransform(QPointF point, Qt::KeyboardModifiers modifiers) {
+    using Mode = TransformMath::Drag::Mode;
+    if (!drag_ || !session_) return;
+    if (duplicateOnDrag_) {
+        duplicateOnDrag_ = false;
+        session_->beginDuplicateTransform();
+        if (!session_->transformEdit()) {
+            drag_.reset();
+            return;
+        }
+    }
+    const QPointF pixel = documentPoint(point);
+    const bool shift = modifiers & Qt::ShiftModifier, alt = modifiers & Qt::AltModifier;
+    // Ctrl while dragging lets go of snapping.
+    const bool snap = !(modifiers & Qt::ControlModifier);
+    const double tolerance = token("size.transform.snapDistance") / std::max(viewport_.pointsPerPixel(), 0.0001);
+    const bool lockRatio = session_->locksTransformRatio;
+    const TransformMath::Drag drag = *drag_;
+    QPointF target = pixel;
+    if (drag.mode == Mode::Resize && snap)
+        target = session_->snappedResizePoint(pixel, drag, lockRatio != shift, tolerance,
+                                              [&](QPointF p) { return drag.updated(p, lockRatio, shift, alt); });
+    // Dragging, scaling and rotating land on whole pixels and whole degrees.
+    LayerTransform draft = TransformMath::rounded(drag.updated(target, lockRatio, shift, alt));
+    if (drag.mode == Mode::Move && snap) draft = session_->snappedMove(draft, tolerance);
+    if (!snap || drag.mode == Mode::Rotate) session_->clearSnapGuides();
+    if (drag.mode == Mode::Resize) {
+        dragLabel_ = QStringLiteral("%1 × %2 px").arg(qRound(std::abs(draft.size.width()))).arg(qRound(std::abs(draft.size.height())));
+    } else if (drag.mode == Mode::Rotate) {
+        const int degrees = qRound(draft.rotation);
+        dragLabel_ = QStringLiteral("%1°").arg(((degrees + 180) % 360 + 360) % 360 - 180);
+    } else {
+        dragLabel_.clear();
+    }
+    dragLabelPoint_ = point;
+    session_->previewTransform(draft);
+    overlay_->update();
+}
+
+void CanvasView::finishTransformDrag(bool commit) {
+    drag_.reset();
+    duplicateOnDrag_ = false;
+    dragLabel_.clear();
+    if (session_) {
+        if (commit) session_->commitTransform();
+        else session_->cancelTransform();
+    }
+    overlay_->update();
+    updateCursor();
+}
+
+QCursor CanvasView::resizeCursor(int handle) const {
+    const QList<QPointF> handles = transformHandles();
+    if (handles.size() != 8) return Qt::SizeAllCursor;
+    const double angle = std::atan2(handles[2].y() - handles[0].y(), handles[2].x() - handles[0].x());
+    const double pi = std::numbers::pi;
+    const double offsets[8] = {pi / 4, pi / 2, 3 * pi / 4, 0, pi / 4, pi / 2, 3 * pi / 4, 0};
+    const int direction = (int(std::lround((angle + offsets[handle]) / (pi / 4))) % 4 + 4) % 4;
+    const Qt::CursorShape shapes[4] = {Qt::SizeHorCursor, Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor};
+    return shapes[direction];
+}
+
+// A curved double arrow turned to face out from the box through its nearest corner, as Photoshop's rotate pointer.
+QCursor CanvasView::rotationCursor(double angle) {
+    const int side = 24;
+    QPixmap pixmap(side * 2, side * 2);
+    pixmap.setDevicePixelRatio(2);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.translate(side / 2.0, side / 2.0);
+    painter.rotate(-angle * 180 / std::numbers::pi + 45);
+    QPainterPath arc;
+    arc.arcMoveTo(QRectF(-7, -7, 14, 14), 200);
+    arc.arcTo(QRectF(-7, -7, 14, 14), 200, -130);
+    const auto arrowHead = [](QPainterPath& path, QPointF tip, double direction) {
+        const QPointF a = tip + QPointF(std::cos(direction + 2.5) * 4, -std::sin(direction + 2.5) * 4);
+        const QPointF b = tip + QPointF(std::cos(direction - 2.5) * 4, -std::sin(direction - 2.5) * 4);
+        path.moveTo(a);
+        path.lineTo(tip);
+        path.lineTo(b);
+    };
+    QPainterPath heads;
+    const double pi = std::numbers::pi;
+    arrowHead(heads, QPointF(std::cos(200 * pi / 180) * 7, -std::sin(200 * pi / 180) * 7), 290 * pi / 180);
+    arrowHead(heads, QPointF(std::cos(70 * pi / 180) * 7, -std::sin(70 * pi / 180) * 7), -20 * pi / 180);
+    for (const auto& [color, width] : {std::pair{QColor(Qt::white), 3.5}, std::pair{QColor(Qt::black), 1.5}}) {
+        painter.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPath(arc);
+        painter.drawPath(heads);
+    }
+    painter.end();
+    return QCursor(pixmap, side / 2, side / 2);
+}
+
+QCursor CanvasView::transformCursor(QPointF point) const {
+    const auto hit = hitTransform(point);
+    if (!hit) return Qt::ArrowCursor;
+    if (hit->mode == TransformMath::Drag::Mode::Resize) return resizeCursor(hit->handle);
+    const QList<QPointF> handles = transformHandles();
+    QPointF middle;
+    for (int corner : {0, 2, 4, 6}) middle += handles[corner] / 4;
+    QPointF nearest = handles[0];
+    for (int corner : {2, 4, 6})
+        if (QLineF(point, handles[corner]).length() < QLineF(point, nearest).length()) nearest = handles[corner];
+    return rotationCursor(std::atan2(-(nearest.y() - middle.y()), nearest.x() - middle.x()));
 }
 
 void CanvasView::updateCursor() {
     if (panning_) setCursor(Qt::ClosedHandCursor);
     else if (spaceHeld_ || tool_ == Tool::Hand) setCursor(Qt::OpenHandCursor);
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
-    else unsetCursor();
+    else if (tool_ == Tool::Move && !drag_ && rect().contains(hoverPoint_.toPoint())) setCursor(transformCursor(hoverPoint_));
+    else if (!drag_) unsetCursor();
 }
 
 } // namespace pe
