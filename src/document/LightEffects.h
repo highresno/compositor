@@ -63,11 +63,15 @@ struct VolumetricLightSettings {
 // (white over the subject, or white near), or a null image when it finds none.
 namespace SubjectFinder {
 using Finder = std::function<QImage(const QImage& picture)>;
-// Installed by the app when a model is available; none leaves the layer's own transparency.
-void setSubjectFinder(Finder finder);
-void setDepthFinder(Finder finder);
+using Ready = std::function<bool()>;
+// Installed by the app when it can run a model; `ready` says whether the model is here yet. None, or not ready,
+// leaves the layer's own transparency.
+void setSubjectFinder(Finder finder, Ready ready = {});
+void setDepthFinder(Finder finder, Ready ready = {});
 bool hasSubjectModel();
 bool hasDepthModel();
+// The subject as the picture's own transparency shows it (a cut-out layer), without asking a model.
+QImage fromTransparency(const QImage& picture);
 // The subject in `picture`: from the model when there is one, otherwise from the picture's own transparency (a
 // cut-out layer); null when neither finds one.
 QImage subject(const QImage& picture);

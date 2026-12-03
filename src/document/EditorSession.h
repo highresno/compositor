@@ -14,6 +14,7 @@
 #include <QColor>
 #include <QHash>
 #include <QJsonObject>
+#include <QFutureWatcher>
 #include <QObject>
 #include <QSet>
 #include <functional>
@@ -255,7 +256,8 @@ public:
         std::optional<QRectF> frame;
         bool failed = false; // Content-Aware Fill found nothing to draw from.
         bool previewScaled = false;
-        QImage subject, depth; // Rim Light's and Volumetric Light's, found as it opened. // `shown` is a smaller copy, which OK makes again at full size.
+        QImage subject, depth; // Rim Light's and Volumetric Light's, found as it opened.
+        bool finding = false;  // A model is still looking for them; the layer's transparency stands in meanwhile. // `shown` is a smaller copy, which OK makes again at full size.
     };
     // Layer › New Adjustment Layer: above the active layer, named for its kind ("New Levels Adjustment"); Gradient Map
     // runs from the foreground to the background color, Grain gets a pattern of its own. Returns the new layer.
@@ -279,6 +281,8 @@ public:
     // Progressive Blur's line ends and RGB Split's Radial center, dragged on the canvas (document coordinates).
     void moveProgressiveBlur(std::optional<QPointF> start, std::optional<QPointF> end);
     // Volumetric Light: the light moved to a document point, clicked or dragged on the canvas.
+    // Looks for the open Rim Light's or Volumetric Light's subject and depth again: a model has just arrived.
+    void refindSubject();
     void moveVolumetricLight(QPointF point);
     void moveRGBSplitCenter(QPointF point);
     const AdjustmentEdit* adjustmentEdit() const { return adjustment_ ? &*adjustment_ : nullptr; }
@@ -524,6 +528,13 @@ private:
     std::optional<TransformEdit> transform_;
     std::optional<AdjustmentEdit> adjustment_;
     std::optional<AdjustmentSettings> lastFilter_;
+    // The subject (and depth) a model is finding for the open Rim Light or Volumetric Light, off the main thread.
+    struct Found {
+        QImage subject, depth;
+    };
+    QFutureWatcher<Found>* finding_ = nullptr;
+    void findSubject();
+    void takeFound(const Found& found);
     FilterSettings filterSettings_; // The filters' settings as last applied, which each opens with.
     void growForFilter(AdjustmentEdit& edit);
     struct HueTarget { ColorRange range; RangeAdjustment start; };

@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg Test)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg Test Concurrent Network)
 
 # The original's pixel routines (Rendering/*.c), brought over as C++: no Qt, nothing but the pixels they're handed.
 add_library(pe_pixels STATIC
@@ -57,11 +57,42 @@ add_library(pe_core STATIC
     src/document/AdjustmentJson.cpp
     src/document/AdjustmentActions.cpp
     src/document/Viewport.cpp
+    src/ml/Models.cpp
 )
 target_include_directories(pe_core PUBLIC src)
 find_package(Threads REQUIRED)
 target_link_libraries(pe_pixels PUBLIC Threads::Threads)
-target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui Threads::Threads pe_pixels)
+target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Concurrent Threads::Threads pe_pixels)
+
+# ONNX Runtime, which runs the subject and depth models (src/ml): the Microsoft.ML.OnnxRuntime NuGet package unpacked
+# at PE_ONNXRUNTIME_DIR (see .github/workflows). Without it the app builds and runs, and the filters that want a
+# subject use the layer's transparency instead.
+set(PE_ONNXRUNTIME_DIR "" CACHE PATH "The unpacked Microsoft.ML.OnnxRuntime NuGet package")
+set(PE_ONNXRUNTIME_RUNTIME "")
+if(PE_ONNXRUNTIME_DIR)
+    if(WIN32)
+        set(ort_native "${PE_ONNXRUNTIME_DIR}/runtimes/win-x64/native")
+        add_library(onnxruntime SHARED IMPORTED)
+        set_target_properties(onnxruntime PROPERTIES IMPORTED_LOCATION "${ort_native}/onnxruntime.dll"
+                                                     IMPORTED_IMPLIB "${ort_native}/onnxruntime.lib")
+        set(PE_ONNXRUNTIME_RUNTIME "${ort_native}/onnxruntime.dll")
+    else()
+        # The package's library answers to libonnxruntime.so.1, a name it doesn't ship under: copied in as that.
+        set(ort_native "${PE_ONNXRUNTIME_DIR}/runtimes/linux-x64/native")
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/onnxruntime")
+        file(COPY_FILE "${ort_native}/libonnxruntime.so" "${CMAKE_BINARY_DIR}/onnxruntime/libonnxruntime.so.1" ONLY_IF_DIFFERENT)
+        add_library(onnxruntime SHARED IMPORTED)
+        set_target_properties(onnxruntime PROPERTIES IMPORTED_LOCATION "${CMAKE_BINARY_DIR}/onnxruntime/libonnxruntime.so.1"
+                                                     IMPORTED_SONAME "libonnxruntime.so.1")
+        set(PE_ONNXRUNTIME_RUNTIME "${CMAKE_BINARY_DIR}/onnxruntime/libonnxruntime.so.1")
+    endif()
+    set_target_properties(onnxruntime PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${PE_ONNXRUNTIME_DIR}/build/native/include")
+    target_link_libraries(pe_core PUBLIC onnxruntime)
+    target_compile_definitions(pe_core PUBLIC PE_HAS_ONNXRUNTIME)
+    message(STATUS "Subject and depth models: ONNX Runtime from ${PE_ONNXRUNTIME_DIR}")
+else()
+    message(STATUS "Subject and depth models: off (set PE_ONNXRUNTIME_DIR to the unpacked Microsoft.ML.OnnxRuntime package)")
+endif()
 
 # Generic internal name: nothing in the code depends on the product name.
 set(APP_TARGET PhotoEditor)
@@ -89,6 +120,7 @@ set(UI_SOURCES
     src/ui/ExportDialog.cpp
     src/ui/AdjustmentControls.cpp
     src/ui/AdjustmentPanel.cpp
+    src/ui/ModelDownloads.cpp
     src/render/CanvasView.cpp
     src/render/CanvasRulers.cpp
     src/render/Navigator.cpp
@@ -96,7 +128,7 @@ set(UI_SOURCES
 
 add_library(pe_ui STATIC ${UI_SOURCES})
 target_include_directories(pe_ui PUBLIC src)
-target_link_libraries(pe_ui PUBLIC pe_core Qt6::Widgets Qt6::Svg)
+target_link_libraries(pe_ui PUBLIC pe_core Qt6::Widgets Qt6::Svg Qt6::Network)
 
 qt_add_executable(${APP_TARGET} WIN32 src/main.cpp resources/resources.qrc)
 target_include_directories(${APP_TARGET} PRIVATE src)
@@ -141,6 +173,15 @@ foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests Brush
     add_test(NAME ${test} COMMAND ${test})
 endforeach()
 
+# The models' plumbing, with stand-in models in tests/data.
+qt_add_executable(ModelTests tests/ModelTests.cpp)
+target_link_libraries(ModelTests PRIVATE pe_ui Qt6::Test)
+target_compile_definitions(ModelTests PRIVATE PE_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
+if(MSVC)
+    target_compile_options(ModelTests PRIVATE /utf-8)
+endif()
+add_test(NAME ModelTests COMMAND ModelTests)
+
 # The interface, driven with simulated mouse and keys on the offscreen platform.
 qt_add_executable(InterfaceTests tests/InterfaceTests.cpp resources/resources.qrc)
 target_link_libraries(InterfaceTests PRIVATE pe_ui Qt6::Test)
@@ -148,4 +189,12 @@ if(MSVC)
     target_compile_options(InterfaceTests PRIVATE /utf-8)
 endif()
 add_test(NAME InterfaceTests COMMAND InterfaceTests)
+
+# The runtime beside each program that loads it, as the installer puts it beside the app.
+if(PE_ONNXRUNTIME_RUNTIME AND WIN32)
+    foreach(target IN ITEMS ${APP_TARGET} FilterTests ModelTests InterfaceTests)
+        add_custom_command(TARGET ${target} POST_BUILD
+                           COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PE_ONNXRUNTIME_RUNTIME}" "$<TARGET_FILE_DIR:${target}>")
+    endforeach()
+endif()
 set_tests_properties(InterfaceTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

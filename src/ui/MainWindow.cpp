@@ -14,6 +14,7 @@
 #include "ui/NewCanvasPanel.h"
 #include "ui/ProjectTabs.h"
 #include "ui/AdjustmentPanel.h"
+#include "ui/ModelDownloads.h"
 #include "ui/ExportDialog.h"
 #include "ui/StatusBar.h"
 #include "ui/ToolHeaderBar.h"
@@ -79,6 +80,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     pages_ = new QStackedWidget(this);
     pages_->setObjectName(QStringLiteral("ProjectPages"));
     setCentralWidget(pages_);
+    models_ = new ModelDownloads(this);
+    connect(models_, &ModelDownloads::progress, this, [this](ml::Model model, qint64 received, qint64 total) {
+        if (status_)
+            status_->setHint(tr("Downloading the %1 model… %2%").arg(ml::modelName(model).toLower()).arg(total > 0 ? received * 100 / total : 0));
+    });
+    connect(models_, &ModelDownloads::finished, this, [this](ml::Model model, const QString& error) {
+        if (status_)
+            status_->setHint(error.isEmpty() ? tr("The %1 model is ready").arg(ml::modelName(model).toLower())
+                                             : tr("Couldn’t download the %1 model: %2").arg(ml::modelName(model).toLower(), error));
+        if (error.isEmpty() && session_) session_->refindSubject();
+    });
 
     QSettings settings;
     if (!restoreGeometry(settings.value(QStringLiteral("window/geometry")).toByteArray())) resize(1180, 760);
@@ -456,6 +468,10 @@ void MainWindow::beginAdjustment(AdjustmentKind kind) {
     // One at a time; one that just closed is only waiting to be deleted.
     if (adjustmentPanel_ && adjustmentPanel_->isVisible()) return;
     if (!session_->beginAdjustment(kind)) return;
+    // The models these find the subject and depth with, fetched the first time; the layer's transparency and a guess
+    // at the depth stand in until they're here.
+    if (kind == AdjustmentKind::RimLight || kind == AdjustmentKind::VolumetricLight) models_->ensure(ml::Model::Subject);
+    if (kind == AdjustmentKind::VolumetricLight) models_->ensure(ml::Model::Depth);
     showAdjustmentPanel();
 }
 

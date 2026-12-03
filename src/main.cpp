@@ -1,5 +1,6 @@
 #include "app/Brand.h"
 #include "icons/SvgIconProvider.h"
+#include "ml/Models.h"
 #include "theme/Theme.h"
 #include "ui/MainWindow.h"
 
@@ -18,6 +19,9 @@ int main(int argc, char* argv[]) {
     QApplication::setApplicationName(brand.settingsKey);
     QApplication::setApplicationDisplayName(brand.displayName);
     QApplication::setOrganizationName(brand.organization);
+
+    // The subject and depth models, for the filters that light or cut out the subject, once they're downloaded.
+    pe::ml::install();
 
     // The icon library: swap this folder (and its map.json) to change every icon in the app.
     pe::Icons::install(std::make_unique<pe::SvgIconProvider>(QStringLiteral(":/icons/tabler")));

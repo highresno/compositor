@@ -121,9 +121,14 @@ AdjustmentPanel::AdjustmentPanel(EditorSession* session, QWidget* parent)
         failure->setObjectName(QStringLiteral("FilterFailure"));
         failure->hide();
         body_->addWidget(failure);
-        syncs_.append([this, failure](const AdjustmentSettings&) {
+        QLabel* finding = caption(this, tr("Finding the subject…"));
+        finding->setObjectName(QStringLiteral("FindingSubject"));
+        finding->hide();
+        body_->addWidget(finding);
+        syncs_.append([this, failure, finding](const AdjustmentSettings&) {
             const auto* edit = session_->adjustmentEdit();
-            failure->setVisible(edit && edit->failed);
+            finding->setVisible(edit && edit->finding);
+            failure->setVisible(edit && edit->failed && !edit->finding);
         });
     }
     addFooter();

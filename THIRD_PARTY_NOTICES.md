@@ -24,3 +24,21 @@ The full license text is in [resources/icons/tabler/LICENSE](resources/icons/tab
 
 Built with [Qt 6](https://www.qt.io) under the GNU Lesser General Public License v3, linked dynamically.
 Qt's source code is available from https://download.qt.io.
+
+## ONNX Runtime
+
+The subject and depth models run on [ONNX Runtime](https://onnxruntime.ai) 1.20.1, shipped beside the app as
+`onnxruntime.dll`.
+
+    MIT License
+    Copyright (c) Microsoft Corporation
+
+## Models downloaded on first use
+
+These aren't part of the app. The first time a filter needs one, it is downloaded into the app's data folder from
+Hugging Face:
+
+- Subject: [BiRefNet lite](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX), from
+  [BiRefNet](https://github.com/ZhengPeng7/BiRefNet), MIT License, Copyright (c) 2024 ZhengPeng.
+- Depth: [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small), from
+  [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2), Apache License 2.0 (the Small model).

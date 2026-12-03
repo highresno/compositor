@@ -24,6 +24,7 @@ class QToolBar;
 namespace pe {
 
 class CanvasView;
+class ModelDownloads;
 class CommandPalette;
 class EditorSession;
 class LayersPanel;
@@ -140,6 +141,7 @@ private:
     NewCanvasPanel* welcome_ = nullptr;
     LayersPanel* layers_ = nullptr;
     StatusBar* status_ = nullptr;
+    ModelDownloads* models_ = nullptr; // The subject and depth models, fetched the first time a filter wants them.
     QSplitter* splitter_ = nullptr;
     QList<QWidget*> rulers_; // Both rulers and their corner.
     QList<std::pair<QAction*, int>> viewToggles_; // Checkable View items and the EditorSession::ViewOption each shows.

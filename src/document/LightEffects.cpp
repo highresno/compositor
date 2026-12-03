@@ -70,27 +70,30 @@ namespace {
 
 std::mutex findersLock;
 SubjectFinder::Finder subjectFinder, depthFinder;
+SubjectFinder::Ready subjectReady, depthReady;
 
 } // namespace
 
-void SubjectFinder::setSubjectFinder(Finder finder) {
+void SubjectFinder::setSubjectFinder(Finder finder, Ready ready) {
     std::lock_guard lock(findersLock);
     subjectFinder = std::move(finder);
+    subjectReady = std::move(ready);
 }
 
-void SubjectFinder::setDepthFinder(Finder finder) {
+void SubjectFinder::setDepthFinder(Finder finder, Ready ready) {
     std::lock_guard lock(findersLock);
     depthFinder = std::move(finder);
+    depthReady = std::move(ready);
 }
 
 bool SubjectFinder::hasSubjectModel() {
     std::lock_guard lock(findersLock);
-    return bool(subjectFinder);
+    return subjectFinder && (!subjectReady || subjectReady());
 }
 
 bool SubjectFinder::hasDepthModel() {
     std::lock_guard lock(findersLock);
-    return bool(depthFinder);
+    return depthFinder && (!depthReady || depthReady());
 }
 
 QImage SubjectFinder::subject(const QImage& picture) {
@@ -104,8 +107,12 @@ QImage SubjectFinder::subject(const QImage& picture) {
         QImage found = finder(picture);
         if (!found.isNull()) return found.convertToFormat(QImage::Format_Grayscale8).scaled(picture.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     }
+    return fromTransparency(picture);
+}
+
+QImage SubjectFinder::fromTransparency(const QImage& picture) {
     // A cut-out layer: what's there is the subject. A layer with no transparency has none to tell.
-    if (!picture.hasAlphaChannel()) return {};
+    if (picture.isNull() || !picture.hasAlphaChannel()) return {};
     const QImage alpha = picture.convertToFormat(QImage::Format_Alpha8);
     bool clear = false, solid = false;
     for (int y = 0; y < alpha.height() && !(clear && solid); ++y) {

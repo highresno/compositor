@@ -1235,7 +1235,7 @@ private slots:
         AdjustmentPanel* panel = window_->adjustmentPanel();
         QVERIFY(panel);
         QCOMPARE(panel->kind(), AdjustmentKind::ContentAwareFill);
-        QVERIFY(!panel->findChild<QLabel*>(QStringLiteral("ContentFillFailure"))->isVisible());
+        QVERIFY(!panel->findChild<QLabel*>(QStringLiteral("FilterFailure"))->isVisible());
         window_->canvas()->fit(true);
         QTest::qWait(20);
         shoot(window_.get(), "content-aware-fill-window");

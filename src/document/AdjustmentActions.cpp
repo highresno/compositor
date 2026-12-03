@@ -3,6 +3,7 @@
 #include "document/Flatten.h"
 
 #include <QPainter>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QRandomGenerator>
 #include <cmath>
 
@@ -145,17 +146,61 @@ bool EditorSession::beginAdjustment(AdjustmentKind kind) {
     }
     // Rim Light and Volumetric Light: the subject (and the depth) found once, as the panel opens; the light starts on
     // the layer's brightest area.
-    if (kind == AdjustmentKind::RimLight || kind == AdjustmentKind::VolumetricLight) edit.subject = SubjectFinder::subject(edit.original);
-    if (kind == AdjustmentKind::VolumetricLight) {
-        edit.depth = SubjectFinder::depth(edit.original);
+    const bool lights = kind == AdjustmentKind::RimLight || kind == AdjustmentKind::VolumetricLight;
+    if (lights) edit.subject = SubjectFinder::fromTransparency(edit.original);
+    if (kind == AdjustmentKind::VolumetricLight)
         edit.settings.filter.volumetric.center = edit.pixelToDocument.map(LightEffects::brightestPoint(edit.original));
-    }
     if (kind == AdjustmentKind::Levels)
         edit.histogram = Adjustments::histogram(edit.original, edit.pixelToDocument, edit.clip ? &*edit.clip : nullptr);
     adjustment_ = std::move(edit);
+    if (lights) findSubject();
     renderAdjustmentPreview();
     emit adjustmentChanged();
     return true;
+}
+
+// The models take seconds, so they look off the main thread, the layer's transparency standing in until they answer
+// (the original's Volumetric Light also lights from a guess until its depth model is ready).
+void EditorSession::findSubject() {
+    if (!adjustment_) return;
+    const AdjustmentKind kind = adjustment_->settings.kind;
+    const bool subject = SubjectFinder::hasSubjectModel();
+    const bool depth = kind == AdjustmentKind::VolumetricLight && SubjectFinder::hasDepthModel();
+    if (!subject && !depth) return;
+    adjustment_->finding = true;
+    const QImage image = adjustment_->original;
+    const qint64 key = adjustment_->layerKey;
+    auto* watcher = new QFutureWatcher<Found>(this);
+    finding_ = watcher;
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, key, kind] {
+        watcher->deleteLater();
+        if (finding_ == watcher) finding_ = nullptr;
+        if (!adjustment_ || !adjustment_->finding || adjustment_->layerKey != key || adjustment_->settings.kind != kind) return;
+        takeFound(watcher->result());
+        renderAdjustmentPreview();
+        emit adjustmentChanged();
+    });
+    watcher->setFuture(QtConcurrent::run([image, subject, depth] {
+        Found found;
+        if (subject) found.subject = SubjectFinder::subject(image);
+        if (depth) found.depth = SubjectFinder::depth(image);
+        return found;
+    }));
+}
+
+void EditorSession::takeFound(const Found& found) {
+    if (!adjustment_) return;
+    if (!found.subject.isNull()) adjustment_->subject = found.subject;
+    if (!found.depth.isNull()) adjustment_->depth = found.depth;
+    adjustment_->finding = false;
+}
+
+void EditorSession::refindSubject() {
+    if (!adjustment_ || adjustment_->finding) return;
+    const AdjustmentKind kind = adjustment_->settings.kind;
+    if (kind != AdjustmentKind::RimLight && kind != AdjustmentKind::VolumetricLight) return;
+    findSubject();
+    emit adjustmentChanged();
 }
 
 // Pads the layer out so a blur has somewhere to spread, on the sides that aren't at the canvas's edge; only ever grows,
@@ -297,6 +342,12 @@ void EditorSession::commitAdjustment() {
         endEdit();
         emit adjustmentChanged();
         return;
+    }
+    // OK while a model is still looking: its answer is waited for, so the result is what the finished preview shows.
+    if (adjustment_->finding && finding_) {
+        finding_->waitForFinished();
+        takeFound(finding_->result());
+        adjustment_->shown = QImage();
     }
     AdjustmentEdit job = std::move(*adjustment_);
     adjustment_.reset();

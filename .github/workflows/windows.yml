@@ -23,8 +23,15 @@ jobs:
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
+      - name: Get ONNX Runtime
+        shell: pwsh
+        run: |
+          # The NuGet package carries the headers and the runtime for every platform.
+          Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.20.1/microsoft.ml.onnxruntime.1.20.1.nupkg -OutFile onnxruntime.zip
+          Expand-Archive onnxruntime.zip -DestinationPath onnxruntime
+
       - name: Configure
-        run: cmake --preset windows-release
+        run: cmake --preset windows-release -DPE_ONNXRUNTIME_DIR="${{ github.workspace }}/onnxruntime"
 
       - name: Build
         run: cmake --build --preset windows-release
@@ -37,6 +44,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build/release/PhotoEditor.exe dist/
+          Copy-Item onnxruntime/runtimes/win-x64/native/onnxruntime.dll dist/
           windeployqt --release --no-translations --no-opengl-sw dist/PhotoEditor.exe
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist/
 
