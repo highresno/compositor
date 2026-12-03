@@ -1,9 +1,11 @@
 #include "ui/MainWindow.h"
 
 #include "app/Brand.h"
+#include "document/EditorSession.h"
 #include "render/CanvasView.h"
 #include "theme/Theme.h"
 #include "ui/LayersPanel.h"
+#include "ui/NewCanvasPanel.h"
 #include "ui/StatusBar.h"
 #include "ui/ToolHeaderBar.h"
 #include "ui/ToolRail.h"
@@ -11,20 +13,53 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QImageReader>
 #include <QMenuBar>
+#include <QMessageBox>
+#include <QMimeData>
 #include <QPushButton>
 #include <QSettings>
 #include <QSplitter>
+#include <QStandardPaths>
 #include <QToolBar>
 #include <QVBoxLayout>
 
 namespace pe {
 
-MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-    setWindowTitle(Brand::current().untitledDocument + QStringLiteral(" — ") + Brand::current().displayName);
+namespace {
+
+bool isProjectFolder(const QString& path) {
+    const QFileInfo info(path);
+    return info.isDir() && QFileInfo::exists(info.filePath() + QStringLiteral("/manifest.json"));
+}
+
+QString imageFilter() {
+    QStringList patterns;
+    for (const QByteArray& format : QImageReader::supportedImageFormats()) patterns << QStringLiteral("*.") + QString::fromLatin1(format);
+    return QObject::tr("Images (%1)").arg(patterns.join(u' '));
+}
+
+QString lastFolder() {
+    return QSettings().value(QStringLiteral("files/lastFolder"),
+                             QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)).toString();
+}
+
+void rememberFolder(const QString& path) {
+    QSettings().setValue(QStringLiteral("files/lastFolder"), QFileInfo(path).absolutePath());
+}
+
+} // namespace
+
+MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new EditorSession(this)) {
     setMinimumSize(Theme::size(QStringLiteral("size.window.minWidth")), Theme::size(QStringLiteral("size.window.minHeight")));
+    setAcceptDrops(true);
 
     auto* root = new QWidget(this);
     root->setObjectName(QStringLiteral("EditorRoot"));
@@ -45,9 +80,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     splitter_ = new QSplitter(Qt::Horizontal, root);
     splitter_->setHandleWidth(Theme::size(QStringLiteral("size.divider")));
     splitter_->setChildrenCollapsible(false);
-    canvas_ = new CanvasView(splitter_);
+
+    // The canvas, with New Canvas over its middle while nothing is open.
+    auto* canvasArea = new QWidget(splitter_);
+    auto* stack = new QGridLayout(canvasArea);
+    stack->setContentsMargins(0, 0, 0, 0);
+    canvas_ = new CanvasView(canvasArea);
+    welcome_ = new NewCanvasPanel(canvasArea);
+    stack->addWidget(canvas_, 0, 0);
+    stack->addWidget(welcome_, 0, 0, Qt::AlignCenter);
+
     layers_ = new LayersPanel(splitter_);
-    splitter_->addWidget(canvas_);
+    splitter_->addWidget(canvasArea);
     splitter_->addWidget(layers_);
     splitter_->setStretchFactor(0, 1);
     splitter_->setStretchFactor(1, 0);
@@ -59,9 +103,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     column->addWidget(status_);
     setCentralWidget(root);
 
+    canvas_->setSession(session_);
     buildToolbar();
     buildMenus();
     connect(rail_, &ToolRail::toolSelected, this, &MainWindow::selectTool);
+    connect(session_, &EditorSession::documentChanged, this, &MainWindow::refresh);
+    connect(session_, &EditorSession::fileChanged, this, &MainWindow::refresh);
+    connect(canvas_, &CanvasView::viewportChanged, this, &MainWindow::refreshStatus);
+    connect(welcome_, &NewCanvasPanel::createRequested, this,
+            [this](int w, int h, double resolution, std::optional<QColor> background) { session_->newDocument(w, h, resolution, background); });
+    connect(welcome_, &NewCanvasPanel::openRequested, this, &MainWindow::openProject);
+    connect(welcome_, &NewCanvasPanel::importRequested, this, &MainWindow::importImages);
 
     QSettings settings;
     if (!restoreGeometry(settings.value(QStringLiteral("window/geometry")).toByteArray())) resize(1180, 760);
@@ -70,6 +122,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     splitter_->setSizes({width() - layersWidth, layersWidth});
 
     selectTool(Tool::Move);
+    refresh();
+    welcome_->focusWidth();
 }
 
 QWidget* MainWindow::divider(Qt::Orientation orientation) {
@@ -85,7 +139,125 @@ void MainWindow::selectTool(Tool tool) {
     tool_ = tool;
     rail_->setCurrentTool(tool);
     header_->setTool(tool);
+    canvas_->setTool(tool);
     status_->setHint(toolInfo(tool).hint);
+}
+
+void MainWindow::refresh() {
+    const bool open = session_->document().has_value();
+    welcome_->setVisible(!open);
+    for (QAction* action : documentActions_) action->setEnabled(open);
+    for (QPushButton* button : zoomButtons_) button->setEnabled(open);
+    const History& history = session_->history();
+    undo_->setEnabled(open && history.canUndo());
+    redo_->setEnabled(open && history.canRedo());
+    undo_->setText(history.canUndo() ? tr("&Undo %1").arg(history.undoLabel()) : tr("&Undo"));
+    redo_->setText(history.canRedo() ? tr("&Redo %1").arg(history.redoLabel()) : tr("&Redo"));
+
+    const QString name = session_->filePath().isEmpty() ? Brand::current().untitledDocument
+                                                        : QFileInfo(session_->filePath()).completeBaseName();
+    setWindowTitle(open ? QStringLiteral("%1[*] — %2").arg(name, Brand::current().displayName) : Brand::current().displayName);
+    setWindowModified(session_->isModified());
+    refreshStatus();
+}
+
+void MainWindow::refreshStatus() {
+    const auto& document = session_->document();
+    if (!document) {
+        status_->setDocumentInfo({}, {});
+        return;
+    }
+    const double percent = canvas_->viewport().zoom() * 100;
+    const QString zoom = std::abs(percent - std::round(percent)) < 0.05 ? QStringLiteral("%1%").arg(qRound(percent))
+                                                                       : QStringLiteral("%1%").arg(percent, 0, 'f', 1);
+    status_->setDocumentInfo(zoom, tr("%1 × %2 px").arg(document->width).arg(document->height));
+}
+
+void MainWindow::showError(const QString& title, const QString& message) {
+    QMessageBox::warning(this, title, message);
+}
+
+bool MainWindow::confirmDiscard() {
+    if (!session_->isModified()) return true;
+    const QString name = session_->filePath().isEmpty() ? Brand::current().untitledDocument
+                                                        : QFileInfo(session_->filePath()).completeBaseName();
+    const auto answer = QMessageBox::question(this, Brand::current().displayName,
+                                              tr("Do you want to save the changes to “%1”?").arg(name),
+                                              QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+    if (answer == QMessageBox::Cancel) return false;
+    if (answer == QMessageBox::Save) return save(false);
+    return true;
+}
+
+void MainWindow::newCanvas() {
+    if (!confirmDiscard()) return;
+    session_->close();
+    welcome_->focusWidth();
+}
+
+void MainWindow::openProject() {
+    const QString path = QFileDialog::getExistingDirectory(this, tr("Open Project"), lastFolder());
+    if (path.isEmpty()) return;
+    openPaths({path});
+}
+
+void MainWindow::importImages() {
+    const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Import"), lastFolder(), imageFilter());
+    if (paths.isEmpty()) return;
+    openPaths(paths);
+}
+
+void MainWindow::openPaths(const QStringList& paths) {
+    QStringList failures;
+    for (const QString& path : paths) {
+        rememberFolder(path);
+        if (isProjectFolder(path)) {
+            if (!confirmDiscard()) return;
+            const QString error = session_->open(path);
+            if (!error.isEmpty()) failures << QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error);
+        } else {
+            const QString error = session_->importImage(path);
+            if (!error.isEmpty()) failures << error;
+        }
+    }
+    if (!failures.isEmpty()) showError(tr("Import couldn’t finish"), failures.join(QStringLiteral("\n\n")));
+}
+
+bool MainWindow::save(bool asNew) {
+    if (!session_->document()) return false;
+    QString path = session_->filePath();
+    if (asNew || path.isEmpty()) {
+        const QString suggested = QDir(lastFolder()).filePath(
+            (path.isEmpty() ? Brand::current().untitledDocument : QFileInfo(path).completeBaseName()) + QStringLiteral(".comp"));
+        path = QFileDialog::getSaveFileName(this, asNew ? tr("Save As") : tr("Save"), suggested, tr("Project (*.comp)"));
+        if (path.isEmpty()) return false;
+        if (!path.endsWith(QLatin1String(".comp"), Qt::CaseInsensitive)) path += QStringLiteral(".comp");
+        rememberFolder(path);
+    }
+    const QString error = session_->save(path);
+    if (!error.isEmpty()) {
+        showError(tr("The project couldn’t be saved"), error);
+        return false;
+    }
+    return true;
+}
+
+void MainWindow::exportPng() {
+    if (!session_->document()) return;
+    const QString base = session_->filePath().isEmpty() ? Brand::current().untitledDocument
+                                                        : QFileInfo(session_->filePath()).completeBaseName();
+    QString path = QFileDialog::getSaveFileName(this, tr("Export PNG"), QDir(lastFolder()).filePath(base + QStringLiteral(".png")),
+                                                tr("PNG image (*.png)"));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(QLatin1String(".png"), Qt::CaseInsensitive)) path += QStringLiteral(".png");
+    rememberFolder(path);
+    const QString error = session_->exportPng(path);
+    if (!error.isEmpty()) showError(tr("Export couldn’t finish"), error);
+}
+
+void MainWindow::closeProject() {
+    if (!confirmDiscard()) return;
+    session_->close();
 }
 
 void MainWindow::buildToolbar() {
@@ -95,47 +267,80 @@ void MainWindow::buildToolbar() {
     bar->setFloatable(false);
     bar->toggleViewAction()->setVisible(false);
 
-    auto pill = [this, bar](const QString& text, const QString& tooltip, Icon icon, bool hasIcon) {
+    auto pill = [this, bar](const QString& text, const QString& tooltip, std::optional<Icon> icon) {
         auto* button = new QPushButton(text, bar);
         button->setObjectName(QStringLiteral("ToolbarPill"));
         button->setToolTip(tooltip);
-        if (hasIcon) {
-            button->setIcon(Icons::get(icon));
-            connect(&Theme::instance(), &Theme::changed, button, [button, icon] { button->setIcon(Icons::get(icon)); });
+        if (icon) {
+            const Icon which = *icon;
+            button->setIcon(Icons::get(which));
+            connect(&Theme::instance(), &Theme::changed, button, [button, which] { button->setIcon(Icons::get(which)); });
         }
         button->setFocusPolicy(Qt::NoFocus);
         return button;
     };
 
-    bar->addWidget(pill(QString(), tr("New canvas (Ctrl+N)"), Icon::Add, true));
+    QPushButton* add = pill(QString(), tr("New canvas (Ctrl+N)"), Icon::Add);
+    connect(add, &QPushButton::clicked, this, &MainWindow::newCanvas);
+    bar->addWidget(add);
     auto* spacer = new QWidget(bar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(spacer);
-    // Disabled until a document is open, as in the original.
-    for (QPushButton* button : {pill(tr("Fit"), tr("Fit canvas in window (Ctrl+0)"), Icon::Add, false),
-                                pill(tr("100%"), tr("Actual pixels (Ctrl+1)"), Icon::Add, false),
-                                pill(QString(), tr("Zoom in (Ctrl++)"), Icon::ZoomIn, true),
-                                pill(QString(), tr("Zoom out (Ctrl+-)"), Icon::ZoomOut, true)}) {
-        button->setEnabled(false);
-        bar->addWidget(button);
-    }
+
+    QPushButton* fit = pill(tr("Fit"), tr("Fit canvas in window (Ctrl+0)"), std::nullopt);
+    QPushButton* actual = pill(tr("100%"), tr("Actual pixels (Ctrl+1)"), std::nullopt);
+    QPushButton* in = pill(QString(), tr("Zoom in (Ctrl++)"), Icon::ZoomIn);
+    QPushButton* out = pill(QString(), tr("Zoom out (Ctrl+-)"), Icon::ZoomOut);
+    connect(fit, &QPushButton::clicked, this, [this] { canvas_->fit(true); });
+    connect(actual, &QPushButton::clicked, this, [this] { canvas_->zoomToActualPixels(); });
+    connect(in, &QPushButton::clicked, this, [this] { canvas_->zoomByStep(1); });
+    connect(out, &QPushButton::clicked, this, [this] { canvas_->zoomByStep(-1); });
+    zoomButtons_ = {fit, actual, in, out};
+    for (QPushButton* button : zoomButtons_) bar->addWidget(button);
     addToolBar(Qt::TopToolBarArea, bar);
 }
 
 void MainWindow::buildMenus() {
-    QMenu* file = menuBar()->addMenu(tr("&File"));
-    file->addAction(tr("&New…"))->setShortcut(QKeySequence::New);
-    file->addAction(tr("&Open…"))->setShortcut(QKeySequence::Open);
-    file->addSeparator();
-    file->addAction(tr("E&xit"), QKeySequence::Quit, this, &QWidget::close);
+    const auto add = [this](QMenu* menu, const QString& text, const QList<QKeySequence>& keys, auto slot, bool needsDocument) {
+        QAction* action = menu->addAction(text);
+        action->setShortcuts(keys);
+        connect(action, &QAction::triggered, this, slot);
+        if (needsDocument) documentActions_.append(action);
+        return action;
+    };
 
-    menuBar()->addMenu(tr("&Edit"));
+    // Shortcuts follow the original with Ctrl for Cmd and Alt for Option.
+    QMenu* file = menuBar()->addMenu(tr("&File"));
+    add(file, tr("&New Canvas…"), {QKeySequence(Qt::CTRL | Qt::Key_N)}, &MainWindow::newCanvas, false);
+    add(file, tr("&Open Project…"), {QKeySequence(Qt::CTRL | Qt::Key_O)}, &MainWindow::openProject, false);
+    add(file, tr("&Import…"), {}, &MainWindow::importImages, false);
+    file->addSeparator();
+    add(file, tr("&Save"), {QKeySequence(Qt::CTRL | Qt::Key_S)}, [this] { save(false); }, true);
+    add(file, tr("Save &As…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S)}, [this] { save(true); }, true);
+    file->addSeparator();
+    add(file, tr("&Export PNG…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E)}, &MainWindow::exportPng, true);
+    file->addSeparator();
+    add(file, tr("&Close Project"), {QKeySequence(Qt::CTRL | Qt::Key_W)}, &MainWindow::closeProject, true);
+    file->addSeparator();
+    add(file, tr("E&xit"), {QKeySequence(Qt::CTRL | Qt::Key_Q)}, &QWidget::close, false);
+
+    QMenu* edit = menuBar()->addMenu(tr("&Edit"));
+    undo_ = add(edit, tr("&Undo"), {QKeySequence(Qt::CTRL | Qt::Key_Z)}, [this] { session_->undo(); }, false);
+    redo_ = add(edit, tr("&Redo"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), QKeySequence(Qt::CTRL | Qt::Key_Y)},
+                [this] { session_->redo(); }, false);
+
     menuBar()->addMenu(tr("&Image"));
     menuBar()->addMenu(tr("&Layer"));
     menuBar()->addMenu(tr("&Select"));
     menuBar()->addMenu(tr("Fil&ter"));
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
+    add(view, tr("&Fit on Screen"), {QKeySequence(Qt::CTRL | Qt::Key_0)}, [this] { canvas_->fit(true); }, true);
+    add(view, tr("&Actual Pixels"), {QKeySequence(Qt::CTRL | Qt::Key_1)}, [this] { canvas_->zoomToActualPixels(); }, true);
+    add(view, tr("Zoom &In"), {QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)},
+        [this] { canvas_->zoomByStep(1); }, true);
+    add(view, tr("Zoom &Out"), {QKeySequence(Qt::CTRL | Qt::Key_Minus)}, [this] { canvas_->zoomByStep(-1); }, true);
+    view->addSeparator();
     QMenu* appearance = view->addMenu(tr("Appearance"));
     auto* group = new QActionGroup(this);
     const auto addMode = [&](const QString& name, ThemeMode mode) {
@@ -172,7 +377,24 @@ void MainWindow::buildMenus() {
     addAction(none);
 }
 
+void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
+    if (event->mimeData()->hasUrls()) event->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent* event) {
+    QStringList paths;
+    for (const QUrl& url : event->mimeData()->urls())
+        if (url.isLocalFile()) paths << url.toLocalFile();
+    if (paths.isEmpty()) return;
+    event->acceptProposedAction();
+    openPaths(paths);
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!confirmDiscard()) {
+        event->ignore();
+        return;
+    }
     QSettings settings;
     settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
     if (splitter_->sizes().size() == 2) settings.setValue(QStringLiteral("window/layersPanelWidth"), splitter_->sizes().at(1));

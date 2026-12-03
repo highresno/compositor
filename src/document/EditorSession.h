@@ -3,6 +3,7 @@
 #include "document/Document.h"
 #include "document/History.h"
 
+#include <QColor>
 #include <QObject>
 #include <functional>
 #include <optional>
@@ -21,13 +22,19 @@ public:
     bool isModified() const { return document_ && history_.position() != savedPosition_; }
     const History& history() const { return history_; }
 
-    // A blank canvas with one empty layer, as New Canvas makes (white or transparent background).
-    void newDocument(int width, int height, double resolution, bool whiteBackground);
+    // A new canvas with one layer: a Background filled with `background`, or an empty Layer 1 when transparent.
+    void newDocument(int width, int height, double resolution, std::optional<QColor> background);
     // Open a .comp project. Returns an error message, or empty on success.
     QString open(const QString& packagePath);
     // Save to `packagePath`, or to the current file when empty. Returns an error message, or empty on success.
     QString save(const QString& packagePath = {});
     void close();
+
+    // Bring in an image file as a new layer on top, centered (or centered on `center`, in document pixels).
+    // With no document open, the image starts one at its own size. Returns an error message, or empty.
+    QString importImage(const QString& path, std::optional<QPointF> center = std::nullopt);
+    // The flattened document as PNG, with the document's resolution. Doesn't change the saved state.
+    QString exportPng(const QString& path) const;
 
     // Apply `change` to the document as one undoable step named `label`. Returns false (and records nothing)
     // when there is no document or the change leaves it as it was.

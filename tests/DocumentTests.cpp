@@ -281,7 +281,7 @@ private slots:
     void undoRedoAndSavedState() {
         QTemporaryDir dir;
         EditorSession session;
-        session.newDocument(20, 10, 72, true);
+        session.newDocument(20, 10, 72, QColor(Qt::white));
         QVERIFY(!session.isModified());
         QCOMPARE(session.document()->layers.size(), 1);
         QCOMPARE(session.document()->layers[0].image.pixelColor(0, 0), QColor(Qt::white));
@@ -314,7 +314,7 @@ private slots:
 
     void undoKeepsEarlierPixels() {
         EditorSession session;
-        session.newDocument(4, 4, 72, true);
+        session.newDocument(4, 4, 72, QColor(Qt::white));
         session.edit(QStringLiteral("Fill"), [](Document& d) { d.layers[0].image.fill(Qt::black); });
         QCOMPARE(session.document()->layers[0].image.pixelColor(1, 1), QColor(Qt::black));
         session.undo();

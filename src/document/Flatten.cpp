@@ -1,0 +1,169 @@
+#include "document/Flatten.h"
+
+#include "document/BlendMath.h"
+
+#include <QHash>
+#include <QPainter>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace pe {
+
+QTransform layerToDocument(const LayerTransform& t, QSize pixelSize) {
+    const double sx = t.size.width() / std::max(1, pixelSize.width());
+    const double sy = t.size.height() / std::max(1, pixelSize.height());
+    const QPointF center = t.center();
+    QTransform m;
+    m.translate(center.x(), center.y());
+    m.rotate(t.rotation);
+    m.scale(t.flipX ? -sx : sx, t.flipY ? -sy : sy);
+    m.translate(-pixelSize.width() / 2.0, -pixelSize.height() / 2.0);
+    return m;
+}
+
+namespace {
+
+using Surface = QImage; // Format_ARGB32_Premultiplied, document-sized.
+
+Surface blankSurface(QSize size) {
+    Surface s(size, QImage::Format_ARGB32_Premultiplied);
+    s.fill(Qt::transparent);
+    return s;
+}
+
+// A grayscale mask as an alpha-only image QPainter can combine with DestinationIn.
+QImage maskAlpha(const QImage& mask) {
+    QImage alpha(mask.size(), QImage::Format_Alpha8);
+    for (int y = 0; y < mask.height(); ++y) memcpy(alpha.scanLine(y), mask.constScanLine(y), size_t(mask.width()));
+    return alpha;
+}
+
+void drawPlaced(QPainter& painter, const QImage& image, const LayerTransform& transform) {
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, transform.sampling != Sampling::Nearest);
+    painter.setRenderHint(QPainter::Antialiasing, transform.rotation != 0);
+    painter.setTransform(layerToDocument(transform, image.size()));
+    painter.drawImage(QPointF(0, 0), image);
+    painter.restore();
+}
+
+class Flattener {
+public:
+    explicit Flattener(const Document& doc) : doc_(doc) {
+        for (const Layer& layer : doc.layers) byID_.insert(layer.id, &layer);
+    }
+
+    QImage run() {
+        Surface canvas = blankSurface(doc_.size());
+        drawChildren(QUuid(), canvas, 1.0, {});
+        return canvas.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    }
+
+private:
+    // A layer's own pixels with its raster mask applied, placed on the document. Null when it draws nothing.
+    Surface placedLayer(const Layer& layer) {
+        if (layer.image.isNull() || layer.isGroup || layer.hasAdjustment()) return {};
+        if (auto it = placed_.constFind(layer.id); it != placed_.constEnd()) return *it;
+        QImage pixels = layer.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if (layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull()) {
+            QPainter p(&pixels);
+            p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            // A mask covers the layer's own pixels; a 1x1 mask stretches over all of them.
+            p.drawImage(QRectF(QPointF(0, 0), QSizeF(pixels.size())), maskAlpha(layer.mask->pixels));
+        }
+        Surface surface = blankSurface(doc_.size());
+        QPainter p(&surface);
+        drawPlaced(p, pixels, layer.transform);
+        p.end();
+        placed_.insert(layer.id, surface);
+        return surface;
+    }
+
+    // What a clipping base contributes as alpha: its own coverage, itself clipped to its base in turn.
+    Surface clipCoverage(const Layer& base, int depth) {
+        Surface coverage = placedLayer(base);
+        if (coverage.isNull()) return blankSurface(doc_.size());
+        if (!base.maskSourceID.isNull() && depth < 256) {
+            if (const Layer* next = byID_.value(base.maskSourceID)) {
+                QPainter p(&coverage);
+                p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+                p.drawImage(0, 0, clipCoverage(*next, depth + 1));
+            }
+        }
+        return coverage;
+    }
+
+    // A folder's raster mask placed on the document through the folder's transform.
+    Surface folderMask(const Layer& folder) {
+        Surface surface = blankSurface(doc_.size());
+        QPainter p(&surface);
+        QImage alpha = maskAlpha(folder.mask->pixels).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        drawPlaced(p, alpha, folder.transform);
+        return surface;
+    }
+
+    // Children of `parentID` bottom to top. Folders pass through: their children blend straight onto `canvas`,
+    // carrying the folder's opacity and masks.
+    void drawChildren(const QUuid& parentID, Surface& canvas, double opacity, const QList<Surface>& masks) {
+        for (const int index : doc_.childIndexes(parentID)) {
+            const Layer& layer = doc_.layers[index];
+            if (!layer.visible) continue;
+            // A layer clipped to a hidden base doesn't show either.
+            if (!layer.maskSourceID.isNull()) {
+                const Layer* base = byID_.value(layer.maskSourceID);
+                if (!base || !base->visible) continue;
+            }
+            if (layer.isGroup) {
+                QList<Surface> inner = masks;
+                if (layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull()) inner.append(folderMask(layer));
+                drawChildren(layer.id, canvas, opacity * layer.opacity, inner);
+                continue;
+            }
+            Surface source = placedLayer(layer);
+            if (source.isNull()) continue;
+            source = source.copy();
+            QPainter p(&source);
+            p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+            for (const Surface& mask : masks) p.drawImage(0, 0, mask);
+            if (!layer.maskSourceID.isNull())
+                if (const Layer* base = byID_.value(layer.maskSourceID)) p.drawImage(0, 0, clipCoverage(*base, 0));
+            p.end();
+            composite(source, canvas, layer.blendMode, opacity * layer.opacity);
+        }
+    }
+
+    static void composite(const Surface& source, Surface& canvas, BlendMode mode, double opacity) {
+        const float alpha = float(opacity);
+        for (int y = 0; y < canvas.height(); ++y) {
+            const QRgb* src = reinterpret_cast<const QRgb*>(source.constScanLine(y));
+            QRgb* dst = reinterpret_cast<QRgb*>(canvas.scanLine(y));
+            for (int x = 0; x < canvas.width(); ++x) {
+                const QRgb s = src[x];
+                if (qAlpha(s) == 0) continue;
+                const float sp[4] = {qRed(s) / 255.0f * alpha, qGreen(s) / 255.0f * alpha, qBlue(s) / 255.0f * alpha,
+                                     qAlpha(s) / 255.0f * alpha};
+                float dp[4] = {qRed(dst[x]) / 255.0f, qGreen(dst[x]) / 255.0f, qBlue(dst[x]) / 255.0f, qAlpha(dst[x]) / 255.0f};
+                blendPixel(mode, sp, dp);
+                const auto to8 = [](float v) { return int(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+                const int a = to8(dp[3]);
+                dst[x] = qRgba(std::min(to8(dp[0]), a), std::min(to8(dp[1]), a), std::min(to8(dp[2]), a), a);
+            }
+        }
+    }
+
+    const Document& doc_;
+    QHash<QUuid, const Layer*> byID_;
+    QHash<QUuid, Surface> placed_;
+};
+
+} // namespace
+
+QImage flattenDocument(const Document& document) {
+    if (document.width <= 0 || document.height <= 0) return {};
+    return Flattener(document).run();
+}
+
+} // namespace pe

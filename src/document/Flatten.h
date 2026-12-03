@@ -1,0 +1,20 @@
+#pragma once
+
+#include "document/Document.h"
+
+#include <QImage>
+#include <QTransform>
+
+namespace pe {
+
+// Where a layer's pixels land on the document: the image rectangle scaled to the transform's size, flipped, and
+// rotated clockwise about its center (LayerTransform.swift).
+QTransform layerToDocument(const LayerTransform& transform, QSize pixelSize);
+
+// The document flattened as the canvas shows it and as PNG export writes it: visible layers bottom to top,
+// folders passed through with their opacity and masks, layer masks, clipping masks and blend modes.
+// Premultiplied RGBA, the document's size, transparent where nothing is drawn. This is the reference the GPU
+// canvas is tested against. Adjustment layers and effects are not applied yet.
+QImage flattenDocument(const Document& document);
+
+} // namespace pe

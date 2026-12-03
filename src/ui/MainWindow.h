@@ -4,12 +4,16 @@
 
 #include <QMainWindow>
 
+class QAction;
+class QPushButton;
 class QSplitter;
 
 namespace pe {
 
 class CanvasView;
+class EditorSession;
 class LayersPanel;
+class NewCanvasPanel;
 class StatusBar;
 class ToolHeaderBar;
 class ToolRail;
@@ -21,22 +25,45 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget* parent = nullptr);
 
+    EditorSession* session() const { return session_; }
     void selectTool(Tool tool);
+    // Opens a project folder or imports image files, as dropping them on the window does.
+    void openPaths(const QStringList& paths);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
 
 private:
     void buildMenus();
     void buildToolbar();
     QWidget* divider(Qt::Orientation orientation);
+    void refresh();
+    void refreshStatus();
+    void showError(const QString& title, const QString& message);
+    // Asks to save unsaved changes. False when the person cancels.
+    bool confirmDiscard();
 
+    void newCanvas();
+    void openProject();
+    void importImages();
+    bool save(bool asNew);
+    void exportPng();
+    void closeProject();
+
+    EditorSession* session_ = nullptr;
     ToolHeaderBar* header_ = nullptr;
     ToolRail* rail_ = nullptr;
     CanvasView* canvas_ = nullptr;
+    NewCanvasPanel* welcome_ = nullptr;
     LayersPanel* layers_ = nullptr;
     StatusBar* status_ = nullptr;
     QSplitter* splitter_ = nullptr;
+    QList<QAction*> documentActions_;
+    QList<QPushButton*> zoomButtons_;
+    QAction* undo_ = nullptr;
+    QAction* redo_ = nullptr;
     Tool tool_ = Tool::Move;
 };
 

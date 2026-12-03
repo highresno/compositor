@@ -31,15 +31,17 @@ int main(int argc, char* argv[]) {
     QCommandLineParser parser;
     QCommandLineOption screenshot(QStringLiteral("screenshot"), QStringLiteral("Save a screenshot and quit."), QStringLiteral("file"));
     parser.addOption(screenshot);
+    parser.addPositionalArgument(QStringLiteral("files"), QStringLiteral("Projects or images to open."), QStringLiteral("[files...]"));
     parser.process(app);
 
     pe::MainWindow window;
     window.show();
+    if (!parser.positionalArguments().isEmpty()) window.openPaths(parser.positionalArguments());
     if (parser.isSet(screenshot)) {
         const QString path = parser.value(screenshot);
         QTimer::singleShot(500, &window, [&window, path] {
             window.grab().save(path);
-            QApplication::quit();
+            QCoreApplication::exit(0); // Not quit(): that would close the window and ask about unsaved changes.
         });
     }
     return app.exec();

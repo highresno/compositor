@@ -1,27 +1,33 @@
 #include "document/EditorSession.h"
 
+#include "document/Flatten.h"
 #include "document/ProjectStore.h"
+
+#include <QFileInfo>
+#include <QImageReader>
+#include <QImageWriter>
+#include <cmath>
 
 namespace pe {
 
 EditorSession::EditorSession(QObject* parent) : QObject(parent) {}
 
-void EditorSession::newDocument(int width, int height, double resolution, bool whiteBackground) {
+void EditorSession::newDocument(int width, int height, double resolution, std::optional<QColor> background) {
     Document doc;
     doc.width = width;
     doc.height = height;
     doc.resolution = resolution;
-    Layer background;
-    background.id = QUuid::createUuid();
-    background.name = whiteBackground ? QStringLiteral("Background") : QStringLiteral("Layer 1");
-    background.transform.origin = QPointF(0, 0);
-    background.transform.size = QSizeF(width, height);
-    if (whiteBackground) {
-        background.image = QImage(width, height, QImage::Format_RGBA8888_Premultiplied);
-        background.image.fill(Qt::white);
+    Layer layer;
+    layer.id = QUuid::createUuid();
+    layer.name = background ? QStringLiteral("Background") : QStringLiteral("Layer 1");
+    layer.transform.origin = QPointF(0, 0);
+    layer.transform.size = QSizeF(width, height);
+    if (background) {
+        layer.image = QImage(width, height, QImage::Format_RGBA8888_Premultiplied);
+        layer.image.fill(*background);
     }
-    doc.layers.append(background);
-    doc.activeLayerID = background.id;
+    doc.layers.append(layer);
+    doc.activeLayerID = layer.id;
     document_ = std::move(doc);
     history_ = History();
     savedPosition_ = history_.position();
@@ -62,6 +68,63 @@ void EditorSession::close() {
     savedPosition_ = 0;
     emit fileChanged();
     emit documentChanged();
+}
+
+QString EditorSession::importImage(const QString& path, std::optional<QPointF> center) {
+    QImageReader reader(path);
+    reader.setAutoTransform(true); // Camera orientation, as the original applies it.
+    const QSize size = reader.size();
+    if (size.isValid() && (size.width() > DocumentLimits::maxSide || size.height() > DocumentLimits::maxSide))
+        return QStringLiteral("%1: The image is too large to import.").arg(QFileInfo(path).fileName());
+    QImage image = reader.read();
+    if (image.isNull()) return QStringLiteral("%1: The file isn't an image this app can read.").arg(QFileInfo(path).fileName());
+    image = image.convertToFormat(image.depth() > 32 ? QImage::Format_RGBA64_Premultiplied : QImage::Format_RGBA8888_Premultiplied);
+
+    Layer layer;
+    layer.id = QUuid::createUuid();
+    layer.name = QFileInfo(path).completeBaseName();
+    if (layer.name.trimmed().isEmpty()) layer.name = QStringLiteral("Layer");
+    layer.image = image;
+    layer.transform.size = QSizeF(image.width(), image.height());
+
+    if (!document_) {
+        Document doc;
+        doc.width = image.width();
+        doc.height = image.height();
+        if (image.dotsPerMeterX() > 0) {
+            const double dpi = image.dotsPerMeterX() * 0.0254;
+            if (dpi >= 1 && dpi <= 9600) doc.resolution = std::round(dpi * 100) / 100;
+        }
+        doc.layers.append(layer);
+        doc.activeLayerID = layer.id;
+        document_ = std::move(doc);
+        history_ = History();
+        savedPosition_ = -1; // A new, unsaved document made from the image.
+        filePath_.clear();
+        emit fileChanged();
+        emit documentChanged();
+        return {};
+    }
+    edit(QStringLiteral("Import"), [&](Document& doc) {
+        const QPointF middle = center.value_or(QPointF(doc.width / 2.0, doc.height / 2.0));
+        layer.transform.origin = QPointF(std::floor(middle.x() - image.width() / 2.0), std::floor(middle.y() - image.height() / 2.0));
+        // Into the active layer's folder, or into the active folder itself.
+        if (const Layer* active = doc.layer(doc.activeLayerID)) layer.parentID = active->isGroup ? active->id : active->parentID;
+        doc.layers.append(layer);
+        doc.activeLayerID = layer.id;
+    });
+    return {};
+}
+
+QString EditorSession::exportPng(const QString& path) const {
+    if (!document_) return QStringLiteral("There is nothing to export.");
+    QImage flat = flattenDocument(*document_).convertToFormat(QImage::Format_RGBA8888);
+    const int dpm = int(std::lround(document_->resolution / 0.0254));
+    flat.setDotsPerMeterX(dpm);
+    flat.setDotsPerMeterY(dpm);
+    QImageWriter writer(path, "png");
+    if (!writer.write(flat)) return QStringLiteral("The PNG couldn't be written: %1").arg(writer.errorString());
+    return {};
 }
 
 bool EditorSession::edit(const QString& label, const std::function<void(Document&)>& change) {

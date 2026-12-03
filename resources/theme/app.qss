@@ -97,3 +97,83 @@ QMenu {
     background: {{color.surface.ruler}};
     border: 1px solid {{color.divider}};
 }
+
+/* Buttons: bordered, and the prominent (accent) one. */
+QPushButton {
+    background: {{color.control.pill}};
+    border: none;
+    border-radius: {{size.radius.button}}px;
+    padding: 5px 14px;
+}
+
+QPushButton:hover {
+    background: {{color.control.pressed}};
+}
+
+QPushButton:disabled {
+    color: {{color.ink.disabled}};
+    background: {{color.control.pillDisabled}};
+}
+
+QPushButton#PrimaryButton {
+    background: {{color.accent}};
+    color: {{color.onAccent}};
+}
+
+QPushButton#PrimaryButton:disabled {
+    background: {{color.control.pillDisabled}};
+    color: {{color.ink.disabled}};
+}
+
+/* New canvas (welcome) */
+#NewCanvasTitle {
+    font-size: {{font.size.heading}}px;
+    font-weight: {{font.weight.title}};
+}
+
+#FieldTitle {
+    font-weight: 500;
+}
+
+#DimensionField {
+    background: {{color.control.dimensionField}};
+    border-radius: {{size.radius.control}}px;
+}
+
+#DimensionInput {
+    background: transparent;
+    font-size: {{font.size.title}}px;
+}
+
+#DimensionUnit, #EmptyHint {
+    color: {{color.ink.muted}};
+}
+
+QPushButton#CyclePill, QPushButton#PresetButton {
+    background: transparent;
+    color: {{color.ink.muted}};
+    border-radius: {{size.radius.pill}}px;
+    padding: 2px 6px;
+}
+
+QPushButton#CyclePill:hover, QPushButton#PresetButton:hover {
+    background: {{color.control.hover}};
+}
+
+#Warning {
+    color: {{color.warning}};
+}
+
+QLineEdit {
+    background: {{color.control.field}};
+    border: none;
+    border-radius: 4px;
+    padding: 2px 4px;
+    selection-background-color: {{color.accent}};
+}
+
+QToolTip {
+    background: {{color.surface.ruler}};
+    color: {{color.ink}};
+    border: 1px solid {{color.divider}};
+}

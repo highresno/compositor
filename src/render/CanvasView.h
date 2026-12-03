@@ -1,34 +1,64 @@
 #pragma once
 
-#include "render/Renderer.h"
+#include "document/Viewport.h"
+#include "ui/Tools.h"
 
+#include <QImage>
+#include <QPointer>
+#include <QUuid>
 #include <QWidget>
-#include <memory>
 
 namespace pe {
 
-// The canvas area. Draws through the GPU renderer into its own native window when one is available, and with Qt
-// otherwise (no GPU renderer on this system, or Direct3D 12 failed to start).
+class EditorSession;
+
+// The canvas: the document on its checkerboard in the middle of the window, zoomed and panned
+// (EditorCanvas.swift). Navigation follows the original: Hand and Space drag to pan, Zoom clicks in and Alt-clicks
+// out; Ctrl+wheel zooms and the wheel scrolls, as Windows apps do.
 class CanvasView : public QWidget {
     Q_OBJECT
 public:
     explicit CanvasView(QWidget* parent = nullptr);
-    ~CanvasView() override;
 
-    QPaintEngine* paintEngine() const override;
-    QString rendererDescription() const;
+    void setSession(EditorSession* session);
+    void setTool(Tool tool) { tool_ = tool; updateCursor(); }
+    const Viewport& viewport() const { return viewport_; }
+
+    void fit(bool enlarging);
+    void zoomToActualPixels();
+    void zoomByStep(int step);
+    QString rendererDescription() const { return QStringLiteral("Qt (software)"); }
+
+signals:
+    void viewportChanged();
 
 protected:
-    void showEvent(QShowEvent* event) override;
-    void resizeEvent(QResizeEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
 
 private:
-    QSize pixelSize() const;
-    CanvasFrame frame() const;
+    void documentChanged();
+    QSizeF documentSize() const;
+    void updateCursor();
+    void paintCheckerboard(QPainter& painter, const QRectF& rect) const;
+    void paintShadow(QPainter& painter, const QRectF& rect) const;
 
-    std::unique_ptr<Renderer> renderer_;
-    bool native_ = false;
+    QPointer<EditorSession> session_;
+    Viewport viewport_;
+    QImage flattened_;
+    QSize lastDocumentSize_;
+    QUuid lastDocumentID_;
+    Tool tool_ = Tool::Move;
+    bool spaceHeld_ = false;
+    bool panning_ = false;
+    QPointF lastPointer_;
 };
 
 } // namespace pe

@@ -8,9 +8,11 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Project setup: CMake, Qt 6, Direct3D 12 device and swap chain, Windows build in GitHub Actions
 - [x] Design tokens (dark and light), style sheet from tokens, icon provider with Tabler Icons
 - [x] Window layout: tool header, tool rail (one or two columns), canvas, Layers panel, status bar
-- [ ] Document model, undo/redo, `.comp` read/write, PNG/JPEG import, PNG export
-- [ ] Canvas: tiled GPU rendering, zoom, pan, downsampling, pixel grid, checkerboard
-- [ ] Blend modes in Photoshop's order, checked against reference images from the original
+- [x] Document model, undo/redo, `.comp` read/write, PNG/JPEG import, PNG export
+- [x] Canvas: zoom, pan, fit, checkerboard, shadow (Qt painting)
+- [ ] GPU canvas with Qt RHI (Direct3D 12 on Windows, Vulkan on Linux): tiles, high-quality downsampling, pixel grid
+- [x] New canvas panel with units, DPI, background and presets; File menu, drag and drop
+- [x] Blend modes in Photoshop's order (CPU reference with formula tests; reference images from the original still to compare)
 - [ ] Layers panel: list, drag and drop, rename, right-click menu, visibility, opacity
 - [ ] Move tool: move, scale, rotate, flip, snapping
 - [ ] Brush and eraser with pressure (ported from `BrushPixels.c`)

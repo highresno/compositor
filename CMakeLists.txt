@@ -13,10 +13,13 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg Test)
 # The document model and file format: no interface code, so it can be tested on its own.
 add_library(pe_core STATIC
     src/document/BlendMode.cpp
+    src/document/BlendMath.cpp
+    src/document/Flatten.cpp
     src/document/Document.cpp
     src/document/History.cpp
     src/document/ProjectStore.cpp
     src/document/EditorSession.cpp
+    src/document/Viewport.cpp
 )
 target_include_directories(pe_core PUBLIC src)
 target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui)
@@ -37,22 +40,15 @@ set(SOURCES
     src/ui/LayersPanel.cpp
     src/ui/StatusBar.cpp
     src/ui/Tools.cpp
+    src/ui/NewCanvasPanel.cpp
     src/render/CanvasView.cpp
 )
-
-if(WIN32)
-    list(APPEND SOURCES src/render/D3D12Renderer.cpp)
-else()
-    # Lets the shell build and run on other systems for quick checks; the canvas is painted by Qt there.
-    list(APPEND SOURCES src/render/SoftwareRenderer.cpp)
-endif()
 
 qt_add_executable(${APP_TARGET} WIN32 ${SOURCES} resources/resources.qrc)
 target_include_directories(${APP_TARGET} PRIVATE src)
 target_link_libraries(${APP_TARGET} PRIVATE pe_core Qt6::Widgets Qt6::Svg)
 
 if(WIN32)
-    target_link_libraries(${APP_TARGET} PRIVATE d3d12 dxgi)
     target_compile_definitions(${APP_TARGET} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 endif()
 
@@ -65,9 +61,11 @@ foreach(target IN ITEMS pe_core ${APP_TARGET})
 endforeach()
 
 enable_testing()
-qt_add_executable(DocumentTests tests/DocumentTests.cpp)
-target_link_libraries(DocumentTests PRIVATE pe_core Qt6::Test)
-if(MSVC)
-    target_compile_options(DocumentTests PRIVATE /utf-8)
-endif()
-add_test(NAME DocumentTests COMMAND DocumentTests)
+foreach(test IN ITEMS DocumentTests FlattenTests)
+    qt_add_executable(${test} tests/${test}.cpp)
+    target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
+    if(MSVC)
+        target_compile_options(${test} PRIVATE /utf-8)
+    endif()
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
