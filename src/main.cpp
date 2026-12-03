@@ -1,0 +1,46 @@
+#include "app/Brand.h"
+#include "icons/SvgIconProvider.h"
+#include "theme/Theme.h"
+#include "ui/MainWindow.h"
+
+#include <QApplication>
+#include <QCommandLineParser>
+#include <QSettings>
+#include <QTimer>
+
+int main(int argc, char* argv[]) {
+    QApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+    QApplication app(argc, argv);
+    // Fusion draws the same on every Windows version, so the style sheet alone decides the look.
+    QApplication::setStyle(QStringLiteral("Fusion"));
+
+    const pe::Brand& brand = pe::Brand::current();
+    QApplication::setApplicationName(brand.settingsKey);
+    QApplication::setApplicationDisplayName(brand.displayName);
+    QApplication::setOrganizationName(brand.organization);
+
+    // The icon library: swap this folder (and its map.json) to change every icon in the app.
+    pe::Icons::install(std::make_unique<pe::SvgIconProvider>(QStringLiteral(":/icons/tabler")));
+
+    // Dark unless chosen otherwise, as in the original.
+    const QString saved = QSettings().value(QStringLiteral("appearance"), QStringLiteral("Dark")).toString();
+    pe::Theme::instance().apply(app, saved == QStringLiteral("Light") ? pe::ThemeMode::Light : pe::ThemeMode::Dark);
+    QObject::connect(&pe::Theme::instance(), &pe::Theme::changed, [] { pe::Icons::provider().invalidate(); });
+
+    // --screenshot <file.png>: render the window once, save it and quit. Used for visual checks in CI.
+    QCommandLineParser parser;
+    QCommandLineOption screenshot(QStringLiteral("screenshot"), QStringLiteral("Save a screenshot and quit."), QStringLiteral("file"));
+    parser.addOption(screenshot);
+    parser.process(app);
+
+    pe::MainWindow window;
+    window.show();
+    if (parser.isSet(screenshot)) {
+        const QString path = parser.value(screenshot);
+        QTimer::singleShot(500, &window, [&window, path] {
+            window.grab().save(path);
+            QApplication::quit();
+        });
+    }
+    return app.exec();
+}

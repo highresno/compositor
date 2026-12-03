@@ -1,0 +1,55 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        run: cmake --preset windows-release
+
+      - name: Build
+        run: cmake --build --preset windows-release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/release/PhotoEditor.exe dist/
+          windeployqt --release --no-translations --no-opengl-sw dist/PhotoEditor.exe
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist/
+
+      - name: Screenshot
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          dist/PhotoEditor.exe --screenshot screenshot.png
+          if (-not (Test-Path screenshot.png)) { throw "No screenshot was written" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoEditor-windows
+          path: dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshot
+          path: screenshot.png

@@ -1,0 +1,83 @@
+#include "ui/ToolRail.h"
+
+#include "theme/Theme.h"
+
+#include <QButtonGroup>
+#include <QGridLayout>
+#include <QResizeEvent>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+namespace pe {
+
+ToolRail::ToolRail(QWidget* parent) : QWidget(parent) {
+    setObjectName(QStringLiteral("ToolRail"));
+    setAttribute(Qt::WA_StyledBackground);
+
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, Theme::size(QStringLiteral("size.toolRail.paddingTop")), 0,
+                              Theme::size(QStringLiteral("size.toolRail.paddingBottom")));
+    grid_ = new QGridLayout;
+    grid_->setHorizontalSpacing(Theme::size(QStringLiteral("size.toolRail.columnSpacing")));
+    grid_->setVerticalSpacing(Theme::size(QStringLiteral("size.toolRail.rowSpacing")));
+    outer->addLayout(grid_);
+    outer->addStretch(1);
+
+    group_ = new QButtonGroup(this);
+    group_->setExclusive(true);
+    const int buttonSize = Theme::size(QStringLiteral("size.toolRail.button"));
+    const int iconSize = Theme::size(QStringLiteral("size.toolRail.icon"));
+    for (const ToolInfo& info : railTools()) {
+        auto* button = new QToolButton(this);
+        button->setObjectName(QStringLiteral("ToolRailButton"));
+        button->setCheckable(true);
+        button->setFixedSize(buttonSize, buttonSize);
+        button->setIconSize(QSize(iconSize, iconSize));
+        button->setToolTip(info.tooltip);
+        button->setAccessibleName(info.tooltip);
+        button->setProperty("tool", int(info.tool));
+        group_->addButton(button, int(info.tool));
+        buttons_.append(button);
+    }
+    connect(group_, &QButtonGroup::idClicked, this, [this](int id) { emit toolSelected(Tool(id)); });
+    connect(&Theme::instance(), &Theme::changed, this, &ToolRail::refreshIcons);
+    refreshIcons();
+    layoutButtons(1);
+}
+
+void ToolRail::refreshIcons() {
+    for (QToolButton* button : buttons_) button->setIcon(Icons::get(toolInfo(Tool(button->property("tool").toInt())).icon));
+}
+
+void ToolRail::setCurrentTool(Tool tool) {
+    if (QAbstractButton* button = group_->button(int(tool))) {
+        button->setChecked(true);
+    } else if (QAbstractButton* checked = group_->checkedButton()) {
+        // No tool (A): nothing in the rail stays selected.
+        group_->setExclusive(false);
+        checked->setChecked(false);
+        group_->setExclusive(true);
+    }
+}
+
+int ToolRail::heightFor(int columns) const {
+    const int rows = int((buttons_.size() + columns - 1) / columns);
+    return Theme::size(QStringLiteral("size.toolRail.paddingTop")) + Theme::size(QStringLiteral("size.toolRail.paddingBottom")) +
+           rows * Theme::size(QStringLiteral("size.toolRail.button")) + (rows - 1) * Theme::size(QStringLiteral("size.toolRail.rowSpacing"));
+}
+
+void ToolRail::layoutButtons(int columns) {
+    if (columns == columns_) return;
+    columns_ = columns;
+    for (QToolButton* button : buttons_) grid_->removeWidget(button);
+    for (int i = 0; i < buttons_.size(); ++i) grid_->addWidget(buttons_[i], i / columns, i % columns, Qt::AlignLeft | Qt::AlignTop);
+    setFixedWidth(Theme::size(columns >= 2 ? QStringLiteral("size.toolRail.widthTwoColumns") : QStringLiteral("size.toolRail.width")));
+    grid_->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+}
+
+void ToolRail::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    layoutButtons(event->size().height() >= heightFor(1) ? 1 : 2);
+}
+
+} // namespace pe

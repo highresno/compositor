@@ -1,0 +1,42 @@
+<RCC>
+  <qresource prefix="/">
+    <file>brand/brand.json</file>
+    <file>theme/tokens.json</file>
+    <file>theme/app.qss</file>
+    <file>icons/tabler/map.json</file>
+    <file>icons/tabler/adjustments.svg</file>
+    <file>icons/tabler/arrows-move.svg</file>
+    <file>icons/tabler/bandage.svg</file>
+    <file>icons/tabler/brush.svg</file>
+    <file>icons/tabler/chevron-down.svg</file>
+    <file>icons/tabler/chevron-right.svg</file>
+    <file>icons/tabler/circle-dashed.svg</file>
+    <file>icons/tabler/color-picker.svg</file>
+    <file>icons/tabler/crop.svg</file>
+    <file>icons/tabler/droplet.svg</file>
+    <file>icons/tabler/eraser.svg</file>
+    <file>icons/tabler/eye-off.svg</file>
+    <file>icons/tabler/eye.svg</file>
+    <file>icons/tabler/folder-open.svg</file>
+    <file>icons/tabler/folder.svg</file>
+    <file>icons/tabler/hand-stop.svg</file>
+    <file>icons/tabler/lasso-polygon.svg</file>
+    <file>icons/tabler/lasso.svg</file>
+    <file>icons/tabler/layers-subtract.svg</file>
+    <file>icons/tabler/lock.svg</file>
+    <file>icons/tabler/marquee-2.svg</file>
+    <file>icons/tabler/mask.svg</file>
+    <file>icons/tabler/photo.svg</file>
+    <file>icons/tabler/plus.svg</file>
+    <file>icons/tabler/rubber-stamp.svg</file>
+    <file>icons/tabler/shape.svg</file>
+    <file>icons/tabler/square-half.svg</file>
+    <file>icons/tabler/trash.svg</file>
+    <file>icons/tabler/typography.svg</file>
+    <file>icons/tabler/wand.svg</file>
+    <file>icons/tabler/x.svg</file>
+    <file>icons/tabler/zoom-in.svg</file>
+    <file>icons/tabler/zoom-out.svg</file>
+    <file>icons/tabler/zoom.svg</file>
+  </qresource>
+</RCC>

@@ -1,0 +1,99 @@
+/* Application style sheet. Double-brace placeholders are filled from tokens.json by Theme; no literal colors or sizes here. */
+
+QWidget {
+    color: {{color.ink}};
+    font-family: "{{font.family}}", "{{font.familyFallback}}";
+    font-size: {{font.size.control}}px;
+}
+
+QMainWindow, #EditorRoot {
+    background: {{color.surface.editor}};
+}
+
+#ToolHeaderBar {
+    min-height: {{size.toolHeader.height}}px;
+    max-height: {{size.toolHeader.height}}px;
+    background: {{color.surface.editor}};
+}
+
+#ToolHeaderTitle {
+    font-size: {{font.size.title}}px;
+    font-weight: {{font.weight.title}};
+}
+
+#ToolRail, #LayersPanel, #StatusBar {
+    background: {{color.surface.editor}};
+}
+
+#StatusBar {
+    min-height: {{size.statusBar.height}}px;
+    max-height: {{size.statusBar.height}}px;
+}
+
+#StatusBar QLabel {
+    color: {{color.ink.muted}};
+    font-size: {{font.size.small}}px;
+}
+
+QFrame#Divider {
+    background: {{color.divider}};
+    border: none;
+}
+
+QToolButton#ToolRailButton {
+    border: 1px solid transparent;
+    border-radius: {{size.radius.control}}px;
+    background: transparent;
+}
+
+QToolButton#ToolRailButton:checked {
+    background: {{color.control.selected}};
+    border-color: {{color.control.selectedBorder}};
+}
+
+QToolButton#ToolRailButton:pressed {
+    background: {{color.control.pressed}};
+}
+
+QPushButton#ToolbarPill {
+    background: {{color.control.pill}};
+    border: none;
+    border-radius: {{size.radius.pill}}px;
+    min-height: {{size.toolHeader.pillHeight}}px;
+    padding: 0 10px;
+}
+
+QPushButton#ToolbarPill:pressed {
+    background: {{color.control.pressed}};
+}
+
+QPushButton#ToolbarPill:disabled {
+    background: {{color.control.pillDisabled}};
+    color: {{color.ink.disabled}};
+}
+
+#LayersPanelHeader {
+    font-size: {{font.size.title}}px;
+    font-weight: {{font.weight.title}};
+}
+
+#EmptyHint {
+    color: {{color.ink.muted}};
+}
+
+QSplitter::handle {
+    background: {{color.divider}};
+}
+
+QMenuBar {
+    background: {{color.surface.editor}};
+}
+
+QMenuBar::item:selected, QMenu::item:selected {
+    background: {{color.control.selected}};
+}
+
+QMenu {
+    background: {{color.surface.ruler}};
+    border: 1px solid {{color.divider}};
+}

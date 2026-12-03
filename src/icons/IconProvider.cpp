@@ -1,0 +1,67 @@
+#include "icons/IconProvider.h"
+
+namespace pe {
+
+QString iconName(Icon icon) {
+    switch (icon) {
+    case Icon::ToolMove: return QStringLiteral("tool.move");
+    case Icon::ToolMarquee: return QStringLiteral("tool.marquee");
+    case Icon::ToolMarqueeEllipse: return QStringLiteral("tool.marquee.ellipse");
+    case Icon::ToolLasso: return QStringLiteral("tool.lasso");
+    case Icon::ToolLassoPolygon: return QStringLiteral("tool.lasso.polygon");
+    case Icon::ToolWand: return QStringLiteral("tool.wand");
+    case Icon::ToolCrop: return QStringLiteral("tool.crop");
+    case Icon::ToolBrush: return QStringLiteral("tool.brush");
+    case Icon::ToolEraser: return QStringLiteral("tool.eraser");
+    case Icon::ToolSpotHealing: return QStringLiteral("tool.spotHealing");
+    case Icon::ToolCloneStamp: return QStringLiteral("tool.cloneStamp");
+    case Icon::ToolBlur: return QStringLiteral("tool.blur");
+    case Icon::ToolGradient: return QStringLiteral("tool.gradient");
+    case Icon::ToolShape: return QStringLiteral("tool.shape");
+    case Icon::ToolType: return QStringLiteral("tool.type");
+    case Icon::ToolEyedropper: return QStringLiteral("tool.eyedropper");
+    case Icon::ToolHand: return QStringLiteral("tool.hand");
+    case Icon::ToolZoom: return QStringLiteral("tool.zoom");
+    case Icon::ZoomIn: return QStringLiteral("zoom.in");
+    case Icon::ZoomOut: return QStringLiteral("zoom.out");
+    case Icon::Add: return QStringLiteral("add");
+    case Icon::Close: return QStringLiteral("close");
+    case Icon::Visible: return QStringLiteral("visible");
+    case Icon::Hidden: return QStringLiteral("hidden");
+    case Icon::Folder: return QStringLiteral("folder");
+    case Icon::FolderOpen: return QStringLiteral("folder.open");
+    case Icon::Image: return QStringLiteral("image");
+    case Icon::Lock: return QStringLiteral("lock");
+    case Icon::Mask: return QStringLiteral("mask");
+    case Icon::Adjustment: return QStringLiteral("adjustment");
+    case Icon::Delete: return QStringLiteral("delete");
+    case Icon::ChevronDown: return QStringLiteral("chevron.down");
+    case Icon::ChevronRight: return QStringLiteral("chevron.right");
+    }
+    return {};
+}
+
+namespace {
+std::unique_ptr<IconProvider>& slot() {
+    static std::unique_ptr<IconProvider> provider;
+    return provider;
+}
+
+// Used until a provider is installed, so a missing setup shows blank buttons instead of crashing.
+class EmptyProvider final : public IconProvider {
+public:
+    QIcon icon(Icon) const override { return {}; }
+};
+} // namespace
+
+namespace Icons {
+
+void install(std::unique_ptr<IconProvider> provider) { slot() = std::move(provider); }
+
+IconProvider& provider() {
+    if (!slot()) slot() = std::make_unique<EmptyProvider>();
+    return *slot();
+}
+
+} // namespace Icons
+} // namespace pe

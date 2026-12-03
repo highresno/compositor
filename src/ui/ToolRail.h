@@ -1,0 +1,40 @@
+#pragma once
+
+#include "ui/Tools.h"
+
+#include <QHash>
+#include <QWidget>
+
+class QButtonGroup;
+class QGridLayout;
+class QToolButton;
+
+namespace pe {
+
+// The tools down the left of the window: one column while it fits the window's height, otherwise two
+// (ToolRail.swift).
+class ToolRail : public QWidget {
+    Q_OBJECT
+public:
+    explicit ToolRail(QWidget* parent = nullptr);
+
+    void setCurrentTool(Tool tool);
+
+signals:
+    void toolSelected(Tool tool);
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
+private:
+    void layoutButtons(int columns);
+    void refreshIcons();
+    int heightFor(int columns) const;
+
+    QGridLayout* grid_ = nullptr;
+    QButtonGroup* group_ = nullptr;
+    QList<QToolButton*> buttons_;
+    int columns_ = 0;
+};
+
+} // namespace pe
