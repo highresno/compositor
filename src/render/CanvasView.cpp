@@ -50,6 +50,7 @@ protected:
         paintSelection(painter);
         paintLassoDraft(painter);
         paintCrop(painter);
+        paintDistances(painter);
         const QList<QPointF> handles = canvas_->transformHandles();
         if (handles.size() == 8) {
             // Just the accent line: a dark line behind it read as a grey halo around the box.
@@ -160,6 +161,46 @@ private:
             const QPointF at = canvas_->viewPoint(QPointF(guide.position, guide.position));
             if (guide.axis == Qt::Vertical) painter.drawLine(QPointF(at.x(), 0), QPointF(at.x(), height()));
             else painter.drawLine(QPointF(0, at.y()), QPointF(width(), at.y()));
+        }
+        painter.restore();
+    }
+
+    // View › Show › Distances: pink lines with short bars at the ends and the length on a pink tag in the middle.
+    void paintDistances(QPainter& painter) {
+        const QList<DistanceLine>& lines = session->distanceLines();
+        if (lines.isEmpty()) return;
+        const QColor color = Theme::color(QStringLiteral("color.distance"));
+        const double bar = token("size.distance.bar");
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setPen(QPen(color, 1));
+        QFont font = this->font();
+        font.setPixelSize(int(token("size.distance.fontSize")));
+        font.setWeight(QFont::Medium);
+        painter.setFont(font);
+        const QFontMetricsF metrics(font);
+        const double padX = token("size.distance.labelPadX"), padY = token("size.distance.labelPadY");
+        const double radius = token("size.distance.labelRadius");
+        for (const DistanceLine& line : lines) {
+            const QPointF start = canvas_->viewPoint(line.horizontal ? QPointF(line.from, line.across) : QPointF(line.across, line.from));
+            const QPointF end = canvas_->viewPoint(line.horizontal ? QPointF(line.to, line.across) : QPointF(line.across, line.to));
+            painter.drawLine(start, end);
+            for (const QPointF& p : {start, end})
+                painter.drawLine(line.horizontal ? QLineF(p.x(), p.y() - bar, p.x(), p.y() + bar) : QLineF(p.x() - bar, p.y(), p.x() + bar, p.y()));
+        }
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        for (const DistanceLine& line : lines) {
+            const QPointF start = canvas_->viewPoint(line.horizontal ? QPointF(line.from, line.across) : QPointF(line.across, line.from));
+            const QPointF end = canvas_->viewPoint(line.horizontal ? QPointF(line.to, line.across) : QPointF(line.across, line.to));
+            const QString text = QStringLiteral("%1 px").arg(qRound(line.length()));
+            const QSizeF size(metrics.horizontalAdvance(text), metrics.height());
+            const QPointF mid = (start + end) / 2;
+            const QRectF label(mid.x() - size.width() / 2 - padX, mid.y() - size.height() / 2 - padY, size.width() + 2 * padX, size.height() + 2 * padY);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(color);
+            painter.drawRoundedRect(label, radius, radius);
+            painter.setPen(Theme::color(QStringLiteral("color.distance.text")));
+            painter.drawText(label, Qt::AlignCenter, text);
         }
         painter.restore();
     }
@@ -280,6 +321,9 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
 
 void CanvasView::setTool(Tool tool) {
     if (drag_) finishTransformDrag(true);
+    distortDrag_.reset();
+    if (session_ && !session_->distanceLines().isEmpty()) session_->setDistanceLines({});
+    if (session_ && session_->transformEdit() && tool != Tool::Move) session_->commitTransform();
     if (painting_) finishBrush();
     tipDrag_.reset();
     if (guideDragging_ && session_) session_->cancelGuideDrag();
@@ -572,10 +616,28 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         session_->moveGuideDrag(session_->guideDrag()->axis == Qt::Vertical ? pixel.x() : pixel.y(), guideSnapTolerance());
         return;
     }
+    if (distortDrag_ && session_) {
+        // Shift keeps what's dragged on one axis.
+        QPointF delta = documentPoint(event->position()) - distortDrag_->start;
+        if (event->modifiers() & Qt::ShiftModifier) {
+            if (std::abs(delta.x()) >= std::abs(delta.y())) delta.setY(0);
+            else delta.setX(0);
+        }
+        DistortWarp::Corners corners = distortDrag_->original;
+        const int handle = distortDrag_->handle;
+        QList<int> moved;
+        if (handle < 0) moved = {0, 1, 2, 3};
+        else if (handle % 2 == 0) moved = {handle / 2};
+        else moved = {handle / 2, (handle / 2 + 1) % 4};
+        for (int corner : moved) corners[size_t(corner)] += delta;
+        session_->previewCorners(corners);
+        return;
+    }
     if (drag_) {
         dragTransform(event->position(), event->modifiers());
         return;
     }
+    updateHoverDistances(event->modifiers());
     if (sampling_) {
         sampleColor(event->position());
         return;
@@ -614,6 +676,10 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    if (distortDrag_ && event->button() == Qt::LeftButton) {
+        distortDrag_.reset(); // The distortion waits for Apply.
+        updateCursor();
+    }
     if (guideDragging_ && event->button() == Qt::LeftButton) {
         guideDragging_ = false;
         if (session_) session_->finishGuideDrag(isOverRuler(event->position()));
@@ -640,6 +706,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void CanvasView::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Control) updateHoverDistances(event->modifiers() | Qt::ControlModifier);
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         spaceHeld_ = true;
         updateCursor();
@@ -647,6 +714,22 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
     }
     if (event->key() == Qt::Key_Escape && drag_) {
         finishTransformDrag(false);
+        return;
+    }
+    // A distortion waits: Enter applies it, Escape puts the layer back.
+    if (session_ && session_->transformEdit() && session_->transformEdit()->persistent && !distortDrag_) {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            session_->commitTransform();
+            return;
+        }
+        if (event->key() == Qt::Key_Escape) {
+            session_->cancelTransform();
+            return;
+        }
+    }
+    if (event->key() == Qt::Key_Escape && distortDrag_) {
+        distortDrag_.reset();
+        if (session_) session_->cancelTransform();
         return;
     }
     if (event->key() == Qt::Key_Escape && guideDragging_) {
@@ -700,6 +783,7 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
 }
 
 void CanvasView::keyReleaseEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Control) updateHoverDistances(event->modifiers() & ~Qt::ControlModifier); // Some platforms still report it.
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         spaceHeld_ = false;
         updateCursor();
@@ -729,6 +813,7 @@ void CanvasView::focusOutEvent(QFocusEvent* event) {
 
 void CanvasView::leaveEvent(QEvent* event) {
     hoverPoint_ = QPointF(-1e9, -1e9);
+    if (session_ && !drag_) session_->setDistanceLines({});
     overlay_->update();
     QWidget::leaveEvent(event);
 }
@@ -740,6 +825,15 @@ QPointF CanvasView::viewPoint(QPointF point) const { return viewport_.viewPoint(
 
 QList<QPointF> CanvasView::transformHandles() const {
     if (!session_ || tool_ != Tool::Move || documentSize().isEmpty()) return {};
+    // A distortion: its corners and the middles of its edges.
+    if (session_->transformEdit() && session_->transformEdit()->corners) {
+        const auto& c = *session_->transformEdit()->corners;
+        QList<QPointF> view;
+        for (const QPointF& corner : c) view.append(viewPoint(corner));
+        const auto middle = [](QPointF a, QPointF b) { return (a + b) / 2; };
+        return {view[0], middle(view[0], view[1]), view[1], middle(view[1], view[2]),
+                view[2], middle(view[2], view[3]), view[3], middle(view[3], view[0])};
+    }
     const auto transform = session_->editedTransform();
     if (!transform) return {};
     QList<QPointF> points;
@@ -765,9 +859,9 @@ std::optional<CanvasView::Hit> CanvasView::hitTransform(QPointF point) const {
         if (t >= 0 && t <= 1 && std::hypot(point.x() - a.x() - t * dx, point.y() - a.y() - t * dy) <= reach)
             return Hit{TransformMath::Drag::Mode::Resize, edge[2]};
     }
-    // Just outside the box, around a corner: rotates.
+    // Just outside the box, around a corner: rotates (not while distorting).
     const QPolygonF box{handles[0], handles[2], handles[4], handles[6]};
-    if (!box.containsPoint(point, Qt::OddEvenFill))
+    if (!(session_->transformEdit() && session_->transformEdit()->corners) && !box.containsPoint(point, Qt::OddEvenFill))
         for (int corner : {0, 2, 4, 6})
             if (distance(point, handles[corner]) <= token("size.transform.rotationReach")) return Hit{TransformMath::Drag::Mode::Rotate, corner};
     return std::nullopt;
@@ -822,6 +916,27 @@ void CanvasView::beginTransformDrag(QPointF point, Qt::KeyboardModifiers modifie
     if (!session_ || !session_->document()) return;
     const QPointF pixel = documentPoint(point);
     std::optional<Hit> hit = hitTransform(point);
+    // A value the bar's fields were still changing is applied first: this drag is an edit of its own.
+    if (session_->transformEdit() && session_->transformEdit()->fromFields) session_->commitTransform();
+    // Distorting: handles move corners, a press inside moves the shape, and nothing else applies it.
+    if (session_->transformEdit() && session_->transformEdit()->corners) {
+        const auto& corners = *session_->transformEdit()->corners;
+        const QPolygonF shape{corners[0], corners[1], corners[2], corners[3]};
+        if (hit && hit->mode == TransformMath::Drag::Mode::Resize) distortDrag_ = DistortDrag{pixel, corners, hit->handle};
+        else if (shape.containsPoint(pixel, Qt::OddEvenFill)) distortDrag_ = DistortDrag{pixel, corners, -1};
+        if (distortDrag_) setCursor(distortDrag_->handle < 0 ? Qt::SizeAllCursor : Qt::CrossCursor);
+        return;
+    }
+    // Ctrl-dragging a handle distorts, as in Photoshop.
+    if (hit && hit->mode == TransformMath::Drag::Mode::Resize && (modifiers & Qt::ControlModifier)) {
+        session_->beginTransform();
+        session_->beginDistort();
+        if (session_->transformEdit() && session_->transformEdit()->corners) {
+            distortDrag_ = DistortDrag{pixel, *session_->transformEdit()->corners, hit->handle};
+            setCursor(Qt::CrossCursor);
+        }
+        return;
+    }
     if (!hit) {
         bool picked = false;
         const auto target = pressLayer(pixel, modifiers, picked);
@@ -875,7 +990,18 @@ void CanvasView::dragTransform(QPointF point, Qt::KeyboardModifiers modifiers) {
     }
     dragLabelPoint_ = point;
     session_->previewTransform(draft);
+    if (drag.mode == Mode::Move) session_->showMovingDistances(draft);
+    else session_->setDistanceLines({});
     overlay_->update();
+}
+
+// With Ctrl held over the canvas, the Move tool measures from the selected layers to the layer under the pointer.
+void CanvasView::updateHoverDistances(Qt::KeyboardModifiers modifiers) {
+    if (!session_ || drag_ || distortDrag_) return;
+    if (tool_ == Tool::Move && (modifiers & Qt::ControlModifier) && rect().contains(hoverPoint_.toPoint()))
+        session_->showHoverDistances(documentPoint(hoverPoint_));
+    else if (!session_->distanceLines().isEmpty())
+        session_->setDistanceLines({});
 }
 
 void CanvasView::finishTransformDrag(bool commit) {
@@ -883,6 +1009,7 @@ void CanvasView::finishTransformDrag(bool commit) {
     duplicateOnDrag_ = false;
     dragLabel_.clear();
     if (session_) {
+        session_->setDistanceLines({});
         if (commit) session_->commitTransform();
         else session_->cancelTransform();
     }
@@ -937,7 +1064,8 @@ QCursor CanvasView::rotationCursor(double angle) {
 QCursor CanvasView::transformCursor(QPointF point) const {
     const auto hit = hitTransform(point);
     if (!hit) return Qt::ArrowCursor;
-    if (hit->mode == TransformMath::Drag::Mode::Resize) return resizeCursor(hit->handle);
+    if (hit->mode == TransformMath::Drag::Mode::Resize)
+        return session_->transformEdit() && session_->transformEdit()->corners ? QCursor(Qt::CrossCursor) : resizeCursor(hit->handle);
     const QList<QPointF> handles = transformHandles();
     QPointF middle;
     for (int corner : {0, 2, 4, 6}) middle += handles[corner] / 4;
@@ -972,6 +1100,8 @@ void CanvasView::updateCursor() {
         return;
     } else if (tool_ == Tool::Move && !drag_ && session_ && session_->canEditGuides() && hitGuide(hoverPoint_)) {
         setCursor(hitGuide(hoverPoint_)->axis == Qt::Vertical ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+    } else if (distortDrag_) {
+        return;
     } else if (tool_ == Tool::Move && !drag_ && rect().contains(hoverPoint_.toPoint())) setCursor(transformCursor(hoverPoint_));
     else if (!drag_) unsetCursor();
 }

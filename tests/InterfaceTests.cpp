@@ -746,6 +746,69 @@ private slots:
         popup->close();
     }
 
+    void ctrlDragDistortsUntilApplied() {
+        const QUuid id = addPixels(session(), "Red", QRectF(100, 100, 200, 100), Qt::red);
+        QTest::keyClick(window_.get(), Qt::Key_V);
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        const auto at = [&](double x, double y) { return canvas->viewPoint(QPointF(x, y)).toPoint(); };
+        // Ctrl on the top-right handle: that corner alone moves.
+        QTest::mousePress(canvas, Qt::LeftButton, Qt::ControlModifier, at(300, 100));
+        QTest::mouseMove(canvas, at(330, 80));
+        QTest::mouseMove(canvas, at(350, 60));
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::ControlModifier, at(350, 60));
+        QVERIFY(session().transformEdit() && session().transformEdit()->corners);
+        const QPointF moved = (*session().transformEdit()->corners)[1];
+        QVERIFY2(std::abs(moved.x() - 350) <= 1 && std::abs(moved.y() - 60) <= 1, qPrintable(QString::number(moved.x())));
+        QCOMPARE((*session().transformEdit()->corners)[0], QPointF(100, 100));
+        // It waits: Apply shows in the bar, and the numbers are off.
+        QPushButton* apply = nullptr;
+        for (QPushButton* button : window_->toolHeader()->findChildren<QPushButton*>())
+            if (button->text() == QLatin1String("Apply")) apply = button;
+        QVERIFY(apply && apply->isVisible());
+        // Handles go on distorting without Ctrl: the bottom edge moves both its corners.
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(200, 200));
+        QTest::mouseMove(canvas, at(200, 220));
+        QTest::mouseMove(canvas, at(200, 240));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(200, 240));
+        QVERIFY(std::abs((*session().transformEdit()->corners)[2].y() - 240) <= 1);
+        shoot(window_.get(), "distort");
+        QTest::keyClick(canvas, Qt::Key_Return);
+        QVERIFY(!session().transformEdit());
+        QCOMPARE(session().history().undoLabel(), QString("Distort"));
+        QVERIFY(!apply->isVisible());
+        QCOMPARE(session().document()->layer(id)->transform.rotation, 0.0);
+    }
+
+    void distancesShowWhileMovingAndWithCtrl() {
+        addPixels(session(), "Red", QRectF(100, 100, 100, 100), Qt::red);
+        QTest::keyClick(window_.get(), Qt::Key_V);
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        const auto at = [&](double x, double y) { return canvas->viewPoint(QPointF(x, y)).toPoint(); };
+        // Off by default; View › Show › Distances turns it on and remembers it.
+        QAction* option = nullptr;
+        for (QAction* action : window_->findChildren<QAction*>())
+            if (action->text().remove('&') == QLatin1String("Distances")) option = action;
+        QVERIFY(option && option->isCheckable() && !option->isChecked());
+        option->trigger();
+        QVERIFY(session().viewOption(EditorSession::ViewOption::Distances));
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(150, 150));
+        QTest::mouseMove(canvas, at(160, 150));
+        QTest::mouseMove(canvas, at(173, 150));
+        QCOMPARE(session().distanceLines().size(), 4);
+        shoot(window_.get(), "distances");
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(173, 150));
+        QVERIFY(session().distanceLines().isEmpty());
+        // Ctrl over the canvas measures from the layer to the canvas edges.
+        const QPoint empty = at(20, 20);
+        QMouseEvent move(QEvent::MouseMove, empty, canvas->mapToGlobal(empty), Qt::NoButton, Qt::NoButton, Qt::ControlModifier);
+        QApplication::sendEvent(canvas, &move);
+        QCOMPARE(session().distanceLines().size(), 4);
+        QTest::keyRelease(canvas, Qt::Key_Control);
+        QVERIFY(session().distanceLines().isEmpty());
+    }
+
 private:
     EditorSession& session() { return *window_->session(); }
     std::unique_ptr<MainWindow> window_;

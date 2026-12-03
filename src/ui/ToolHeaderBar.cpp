@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 #include <QKeyEvent>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QStackedWidget>
@@ -475,7 +476,19 @@ QWidget* ToolHeaderBar::makeMoveControls() {
     });
     row->addWidget(autoSelect_);
 
-    transformValues_ = new QWidget(page);
+    // The numbers and Align scroll sideways when the window is too narrow for them, rather than squeezing.
+    auto* scroll = new QScrollArea(page);
+    scroll->setObjectName(QStringLiteral("ToolHeaderScroll"));
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidgetResizable(true);
+    auto* strip = new QWidget(scroll);
+    strip->setObjectName(QStringLiteral("ToolHeaderStrip"));
+    auto* stripRow = new QHBoxLayout(strip);
+    stripRow->setContentsMargins(0, 0, 0, 0);
+    stripRow->setSpacing(token("size.toolHeader.groupSpacing"));
+    transformValues_ = new QWidget(strip);
     auto* values = new QHBoxLayout(transformValues_);
     values->setContentsMargins(0, 0, 0, 0);
     values->setSpacing(token("size.toolHeader.groupSpacing"));
@@ -566,19 +579,38 @@ QWidget* ToolHeaderBar::makeMoveControls() {
         flipRow->addWidget(button);
     }
     values->addWidget(flips, 0, Qt::AlignVCenter);
-    row->addWidget(transformValues_);
+    stripRow->addWidget(transformValues_);
 
-    auto* divider = new QWidget(page);
+    auto* divider = new QWidget(strip);
     divider->setObjectName(QStringLiteral("ToolHeaderDivider"));
     divider->setAttribute(Qt::WA_StyledBackground);
-    row->addWidget(divider, 0, Qt::AlignVCenter);
-    align_ = new QPushButton(tr("Align"), page);
+    stripRow->addWidget(divider, 0, Qt::AlignVCenter);
+    align_ = new QPushButton(tr("Align"), strip);
     align_->setObjectName(QStringLiteral("ToolHeaderButton"));
     align_->setFocusPolicy(Qt::NoFocus);
     align_->setToolTip(tr("Line layers up with each other, the selection, or the canvas when one is selected"));
     connect(align_, &QPushButton::clicked, this, &ToolHeaderBar::showAlignPopup);
-    row->addWidget(align_, 0, Qt::AlignVCenter);
-    row->addStretch(1);
+    stripRow->addWidget(align_, 0, Qt::AlignVCenter);
+    stripRow->addStretch(1);
+    scroll->setWidget(strip);
+    row->addWidget(scroll, 1);
+    // Only an edit that waits for them (a distortion) has anything to cancel or apply.
+    transformPending_ = new QWidget(page);
+    auto* pending = new QHBoxLayout(transformPending_);
+    pending->setContentsMargins(0, 0, 0, 0);
+    pending->setSpacing(token("size.toolHeader.groupSpacing"));
+    for (const bool apply : {false, true}) {
+        auto* button = new QPushButton(apply ? tr("Apply") : tr("Cancel"), transformPending_);
+        button->setObjectName(QStringLiteral("ToolHeaderButton"));
+        button->setFocusPolicy(Qt::NoFocus);
+        connect(button, &QPushButton::clicked, this, [this, apply] {
+            if (!session_) return;
+            if (apply) session_->commitTransform();
+            else session_->cancelTransform();
+        });
+        pending->addWidget(button);
+    }
+    row->addWidget(transformPending_, 0, Qt::AlignVCenter);
     return page;
 }
 
@@ -591,7 +623,10 @@ void ToolHeaderBar::syncMove() {
         lockRatio_->setChecked(session_->locksTransformRatio != bool(held & Qt::ShiftModifier));
     }
     const auto value = session_->editedTransform();
-    transformValues_->setEnabled(value.has_value());
+    const auto& edit = session_->transformEdit();
+    // Numbers describe an ordinary transform; while distorted, the handles are the controls.
+    transformValues_->setEnabled(value.has_value() && !(edit && edit->corners));
+    transformPending_->setVisible(edit && edit->persistent);
     align_->setEnabled(session_->canAlignLayers());
     move_->setEnabled(session_->document().has_value());
     if (!value) return;

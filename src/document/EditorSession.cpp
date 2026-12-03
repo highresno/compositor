@@ -246,7 +246,9 @@ Document EditorSession::displayDocument() const {
                 layer->transform = brush_->transform();
             }
         }
-    if (transform_) {
+    if (transform_ && transform_->corners) {
+        applyDistortPreview(shown);
+    } else if (transform_) {
         if (transform_->group) {
             for (auto it = transform_->originals.cbegin(); it != transform_->originals.cend(); ++it)
                 if (Layer* layer = shown.layer(it.key())) {

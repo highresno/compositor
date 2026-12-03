@@ -103,7 +103,9 @@ void EditorSession::commitTransform() {
     if (!transform_) return;
     const TransformEdit edit = *transform_;
     transform_.reset();
-    if (edit.draft.isValid()) {
+    if (edit.corners) {
+        commitDistort(edit);
+    } else if (edit.draft.isValid()) {
         if (edit.group) {
             this->edit(QStringLiteral("Transform Layers"), [&](Document& doc) {
                 for (auto it = edit.originals.cbegin(); it != edit.originals.cend(); ++it) {
@@ -129,6 +131,7 @@ void EditorSession::cancelTransform() {
     clearSnapGuides();
     if (!transform_) return;
     transform_.reset();
+    distortPreviews_.clear();
     if (transformDuplicate_) {
         // Take the copies away again, and whatever else the step did.
         transformDuplicate_ = false;

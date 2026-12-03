@@ -2,6 +2,7 @@
 // rotating and flipping, merging.
 
 #include "document/CropMath.h"
+#include "document/Distort.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
 
@@ -417,6 +418,106 @@ private slots:
         QCOMPARE(session.document()->layer(id)->transform.origin.x(), 40.0);
         session.undo();
         QCOMPARE(session.document()->layer(id)->transform.origin.x(), 10.0);
+    }
+
+
+    void distortGeometry() {
+        const DistortWarp::Corners square{QPointF(0, 0), QPointF(10, 0), QPointF(10, 10), QPointF(0, 10)};
+        QVERIFY(DistortWarp::isConvex(square));
+        const auto map = DistortWarp::homography({QPointF(0, 0), QPointF(20, 0), QPointF(15, 10), QPointF(5, 10)});
+        QCOMPARE(map(QPointF(1, 1)), QPointF(15, 10));
+        QCOMPARE(map(QPointF(0, 1)), QPointF(5, 10));
+        // A corner pulled past its neighbours folds the shape: usable, not convex.
+        const DistortWarp::Corners folded{QPointF(0, 0), QPointF(10, 0), QPointF(0, 10), QPointF(10, 10)};
+        QVERIFY(!DistortWarp::isConvex(folded));
+        QVERIFY(!DistortWarp::isUsable({QPointF(0, 0), QPointF(1, 0), QPointF(2, 0), QPointF(3, 0)}));
+        // Warped pixels fill the shape and nothing outside it.
+        QImage red(10, 10, QImage::Format_ARGB32_Premultiplied);
+        red.fill(Qt::red);
+        LayerTransform box;
+        box.size = QSizeF(10, 10);
+        const auto warped = DistortWarp::warp(red, box, {QPointF(0, 0), QPointF(40, 0), QPointF(30, 20), QPointF(10, 20)}, false);
+        QVERIFY(warped);
+        QCOMPARE(warped->transform.size, QSizeF(40, 20));
+        QCOMPARE(QColor(warped->image.pixel(20, 10)), QColor(Qt::red));
+        QCOMPARE(qAlpha(warped->image.pixel(1, 18)), 0);
+        QVERIFY(DistortWarp::warp(red, box, folded, false));
+    }
+
+    void distortLayerAndGroup() {
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        const QUuid id = addPixels(session, QRectF(10, 10, 20, 20), Qt::red);
+        session.addLayerMask(true);
+        session.beginTransform();
+        session.beginDistort();
+        QVERIFY(session.transformEdit()->persistent);
+        session.previewCorners({QPointF(10, 10), QPointF(50, 10), QPointF(40, 30), QPointF(20, 30)});
+        // Previewed, not yet a step.
+        QCOMPARE(session.document()->layer(id)->transform.size, QSizeF(20, 20));
+        QCOMPARE(session.displayDocument().layer(id)->transform.size, QSizeF(40, 20));
+        session.commitTransform();
+        QCOMPARE(session.history().undoLabel(), QString("Distort"));
+        const Layer* layer = session.document()->layer(id);
+        QCOMPARE(layer->transform.origin, QPointF(10, 10));
+        QCOMPARE(layer->transform.size, QSizeF(40, 20));
+        QCOMPARE(layer->transform.rotation, 0.0);
+        QCOMPARE(layer->mask->pixels.size(), QSize(1, 1)); // A uniform mask covers any shape as it is.
+        QCOMPARE(shown(session, 30, 20), qRgb(255, 0, 0));
+        QCOMPARE(shown(session, 12, 28), qRgb(255, 255, 255)); // Outside the shape.
+        session.undo();
+        QCOMPARE(session.document()->layer(id)->transform.size, QSizeF(20, 20));
+        // Cancel leaves the layer as it was; two layers distort together as one shape.
+        const QUuid other = addPixels(session, QRectF(40, 10, 20, 20), Qt::blue);
+        session.selectLayers({id, other}, other);
+        session.beginTransform();
+        session.beginDistort();
+        const DistortWarp::Corners box = *session.transformEdit()->corners;
+        QCOMPARE(box[0], QPointF(10, 10));
+        QCOMPARE(box[2], QPointF(60, 30));
+        session.previewCorners({box[0], box[1] + QPointF(0, -10), box[2] + QPointF(0, 10), box[3]});
+        session.cancelTransform();
+        QCOMPARE(session.document()->layer(other)->transform.size, QSizeF(20, 20));
+        session.beginTransform();
+        session.beginDistort();
+        session.previewCorners({box[0], box[1] + QPointF(0, -10), box[2] + QPointF(0, 10), box[3]});
+        session.commitTransform();
+        QCOMPARE(session.history().undoLabel(), QString("Distort Layers"));
+        QVERIFY(session.document()->layer(other)->transform.size.height() > 20);
+        QCOMPARE(session.document()->layer(id)->transform.origin.x(), 10.0);
+    }
+
+    void distances() {
+        // Moving: from each side to the nearest edge facing it, of a layer level with it or the canvas.
+        const QList<DistanceLine> moving = LayerDistances::moving(QRectF(40, 10, 20, 20), {QRectF(10, 15, 10, 10), QRectF(70, 60, 10, 10)}, QSizeF(100, 80));
+        QCOMPARE(moving.size(), 4);
+        QCOMPARE(moving[0], (DistanceLine{true, 20, 40, 20})); // To the layer on the left, across the rows both cover.
+        QCOMPARE(moving[1], (DistanceLine{true, 60, 100, 20})); // The other layer isn't level: the canvas edge.
+        QCOMPARE(moving[2], (DistanceLine{false, 0, 10, 50}));
+        QCOMPARE(moving[3], (DistanceLine{false, 30, 80, 50}));
+        // Between two apart: only the gaps; one inside the other: the insets on each side.
+        QCOMPARE(LayerDistances::between(QRectF(0, 0, 10, 10), QRectF(30, 0, 10, 10)), (QList<DistanceLine>{{true, 10, 30, 5}}));
+        const QList<DistanceLine> inside = LayerDistances::between(QRectF(20, 20, 10, 10), QRectF(0, 0, 100, 80));
+        QCOMPARE(inside.size(), 4);
+        QCOMPARE(inside[0], (DistanceLine{true, 0, 20, 25}));
+        QCOMPARE(inside[3], (DistanceLine{false, 30, 80, 25}));
+        // The session shows them only with View › Show › Distances on.
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        addPixels(session, QRectF(10, 10, 20, 20), Qt::red);
+        session.beginTransform();
+        LayerTransform draft = session.transformEdit()->draft;
+        session.showMovingDistances(draft);
+        QVERIFY(session.distanceLines().isEmpty());
+        session.setViewOption(EditorSession::ViewOption::Distances, true);
+        session.showMovingDistances(draft);
+        QCOMPARE(session.distanceLines().size(), 4);
+        QCOMPARE(session.distanceLines()[0], (DistanceLine{true, 0, 10, 20}));
+        session.cancelTransform();
+        session.showHoverDistances(QPointF(90, 70));
+        QCOMPARE(session.distanceLines().size(), 4); // To the canvas, with nothing else under the pointer.
+        session.setViewOption(EditorSession::ViewOption::Distances, false);
+        QVERIFY(session.distanceLines().isEmpty());
     }
 
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "document/CropMath.h"
+#include "document/Distort.h"
 #include "document/Document.h"
 #include "document/TransformMath.h"
 #include "document/Viewport.h"
@@ -107,6 +108,7 @@ private:
     void beginTransformDrag(QPointF point, Qt::KeyboardModifiers modifiers);
     void dragTransform(QPointF point, Qt::KeyboardModifiers modifiers);
     void finishTransformDrag(bool commit);
+    void updateHoverDistances(Qt::KeyboardModifiers modifiers);
     QCursor transformCursor(QPointF point) const;
     // Brush.
     void brushPainted(const QRectF& documentRect);
@@ -147,6 +149,13 @@ private:
     QPointF lastPointer_;
     QWidget* overlay_ = nullptr;
     std::optional<TransformMath::Drag> drag_;
+    // A distortion's drag: one corner, an edge's two, or all four (inside the shape).
+    struct DistortDrag {
+        QPointF start;
+        DistortWarp::Corners original;
+        int handle = -1; // Handle order; -1 moves the whole shape.
+    };
+    std::optional<DistortDrag> distortDrag_;
     bool duplicateOnDrag_ = false;
     QString dragLabel_;
     QPointF dragLabelPoint_;

@@ -373,3 +373,8 @@ QToolButton#AlignPopupButton {
 QToolButton#AlignPopupButton:hover {
     background: {{color.control.hover}};
 }
+
+/* The Move bar's numbers scroll sideways in a narrow window, over the bar's own background. */
+#ToolHeaderScroll, #ToolHeaderStrip {
+    background: transparent;
+}

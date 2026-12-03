@@ -2,9 +2,11 @@
 
 #include "document/BrushStroke.h"
 #include "document/ColorPicker.h"
+#include "document/Distort.h"
 #include "document/Document.h"
 #include "document/Guides.h"
 #include "document/LayerAlign.h"
+#include "document/LayerDistances.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
 
@@ -115,6 +117,9 @@ public:
         LayerTransform box;
         QHash<QUuid, LayerTransform> originals;
         bool fromFields = false; // Typed in the bar: applied when the field is done with it.
+        // Free distortion: the shape's corners. It resamples the pixels, so it waits for Apply (persistent).
+        std::optional<DistortWarp::Corners> corners;
+        bool persistent = false;
     };
     // Several selected layers, or a folder, transform together.
     bool transformsAsGroup() const;
@@ -146,6 +151,11 @@ public:
     std::optional<QSizeF> transformPixelSize() const;
     void changeTransformFromFields(const std::function<void(LayerTransform&)>& update);
     void finishTransformFields();
+    // Ctrl-drag on a handle: the corners start moving freely, and the edit waits for Apply (Distort.swift).
+    void beginDistort();
+    void previewCorners(const DistortWarp::Corners& corners); // A shape with no area is ignored.
+    // Where a distortion in progress takes a layer: its box under the edit and that box's corners.
+    std::optional<std::pair<LayerTransform, DistortWarp::Corners>> distortTarget(const QUuid& layerID) const;
     // Align and Distribute (LayerAlign.swift): each selected layer on its own, a selected folder's contents as one.
     struct AlignmentItem {
         QList<QUuid> members;
@@ -156,6 +166,12 @@ public:
     bool canDistributeLayers() const; // Three or more.
     void alignLayers(LayerAlignment alignment);
     void distributeLayers(LayerDistribution distribution);
+    // View › Show › Distances (LayerDistances.swift): the gaps around a layer being dragged, or with Ctrl held, from the
+    // selected layers to the one under the pointer or the canvas.
+    const QList<DistanceLine>& distanceLines() const { return distanceLines_; }
+    void showMovingDistances(const LayerTransform& draft);
+    void showHoverDistances(QPointF pixel);
+    void setDistanceLines(const QList<DistanceLine>& lines);
     const QList<double>& snapGuidesX() const { return snapX_; }
     const QList<double>& snapGuidesY() const { return snapY_; }
     bool snappingEnabled = true;
@@ -328,7 +344,7 @@ public:
 
     // MARK: Guides, the layout grid, rulers and View › Snap To (Guides.swift). The view options are the person's,
     // not the project's: the window keeps them in its settings.
-    enum class ViewOption { Grid, Guides, Rulers, Snap, SnapToGuides, SnapToGrid, SnapToLayers, SnapToDocumentBounds, LockGuides };
+    enum class ViewOption { Grid, Guides, Rulers, Snap, SnapToGuides, SnapToGrid, SnapToLayers, SnapToDocumentBounds, LockGuides, Distances };
     bool viewOption(ViewOption option) const;
     void setViewOption(ViewOption option, bool on);
     const LayoutGrid& layoutGrid() const { return layoutGrid_; }
@@ -438,10 +454,21 @@ private:
     bool showsGrid_ = false, showsGuides_ = true, showsRulers_ = false;
     bool snapToGuides_ = true, snapToGrid_ = false, snapToLayers_ = true, snapToDocumentBounds_ = true;
     bool locksGuides_ = false;
+    bool showsDistances_ = false;
+    QList<DistanceLine> distanceLines_;
+    QList<QRectF> layerBoxes(const QSet<QUuid>& excluding) const;
     LayoutGrid layoutGrid_;
     GridAppearance gridAppearance_;
     std::optional<std::pair<LayoutGrid, GridAppearance>> gridPreview_;
     std::optional<GuideDrag> guideDrag_;
+    struct DistortPreview {
+        DistortWarp::Corners corners;
+        LayerTransform transform;
+        Layer layer; // As warped.
+    };
+    mutable QHash<QUuid, DistortPreview> distortPreviews_;
+    void commitDistort(const TransformEdit& edit);
+    void applyDistortPreview(Document& shown) const;
     void moveAlignmentItems(const QList<AlignmentItem>& items, const QList<QPointF>& offsets, const QString& label);
     std::optional<PixelClipboard> pixelClipboard_;
     QList<QUuid> copiedLayers_;

@@ -202,6 +202,7 @@ constexpr ViewSetting viewSettings[] = {
     {EditorSession::ViewOption::SnapToLayers, "view/snapLayers", true},
     {EditorSession::ViewOption::SnapToDocumentBounds, "view/snapBounds", true},
     {EditorSession::ViewOption::LockGuides, "view/lockGuides", false},
+    {EditorSession::ViewOption::Distances, "view/distances", false},
 };
 } // namespace
 
@@ -669,6 +670,7 @@ void MainWindow::buildMenus() {
         QMenu* show = view->addMenu(tr("S&how"));
         toggle(show, tr("&Grid"), Option::Grid, {QKeySequence(Qt::CTRL | Qt::Key_Apostrophe)});
         toggle(show, tr("G&uides"), Option::Guides, {QKeySequence(Qt::CTRL | Qt::Key_Semicolon)});
+        toggle(show, tr("&Distances"), Option::Distances, {});
         add(view, tr("Grid &Settings…"), {}, [this] {
             showGridSettingsDialog(this, session_, [this] { saveViewOptions(); });
         }, true);

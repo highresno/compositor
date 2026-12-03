@@ -33,6 +33,8 @@ add_library(pe_core STATIC
     src/document/CropMath.cpp
     src/document/Guides.cpp
     src/document/LayerAlign.cpp
+    src/document/Distort.cpp
+    src/document/LayerDistances.cpp
     src/document/Viewport.cpp
 )
 target_include_directories(pe_core PUBLIC src)

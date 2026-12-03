@@ -86,6 +86,10 @@ void EditorSession::setViewOption(ViewOption option, bool on) {
     case ViewOption::SnapToLayers: snapToLayers_ = on; break;
     case ViewOption::SnapToDocumentBounds: snapToDocumentBounds_ = on; break;
     case ViewOption::LockGuides: locksGuides_ = on; break;
+    case ViewOption::Distances:
+        showsDistances_ = on;
+        if (!on) setDistanceLines({});
+        break;
     }
     emit viewOptionsChanged();
 }
@@ -101,6 +105,7 @@ bool EditorSession::viewOption(ViewOption option) const {
     case ViewOption::SnapToLayers: return snapToLayers_;
     case ViewOption::SnapToDocumentBounds: return snapToDocumentBounds_;
     case ViewOption::LockGuides: return locksGuides_;
+    case ViewOption::Distances: return showsDistances_;
     }
     return false;
 }

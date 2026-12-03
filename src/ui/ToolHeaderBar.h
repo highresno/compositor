@@ -91,6 +91,7 @@ private:
     QToolButton* lockRatio_ = nullptr;
     QComboBox* sampling_ = nullptr;
     QPushButton* align_ = nullptr;
+    QWidget* transformPending_ = nullptr; // Cancel and Apply, for a distortion.
 };
 
 } // namespace pe
