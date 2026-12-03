@@ -6,6 +6,7 @@
 #include "document/LayerEffects.h"
 
 #include <QHash>
+#include <QCache>
 #include <QPainter>
 
 #include <algorithm>
@@ -43,6 +44,38 @@ QImage maskAlpha(const QImage& mask) {
     return alpha;
 }
 
+} // namespace
+
+// Placed masks resampled into their layers' grids, kept for the redraws that follow.
+QImage maskOnLayerGrid(const Layer& layer, QSize grid) {
+    if (!layer.mask || layer.mask->pixels.isNull()) return {};
+    const LayerMask& mask = *layer.mask;
+    if (!mask.placement || samePlacement(*mask.placement, layer.transform) || grid.isEmpty()) return mask.pixels;
+    static QCache<QString, QImage> cache(256 * 1024 * 1024);
+    const LayerTransform& at = *mask.placement;
+    const auto describe = [](const LayerTransform& t) {
+        return QStringLiteral("%1,%2,%3,%4,%5,%6,%7").arg(t.origin.x()).arg(t.origin.y()).arg(t.size.width()).arg(t.size.height())
+            .arg(t.rotation).arg(int(t.flipX)).arg(int(t.flipY));
+    };
+    const QString key = QStringLiteral("%1|%2|%3|%4x%5").arg(mask.pixels.cacheKey()).arg(describe(at), describe(layer.transform)).arg(grid.width()).arg(grid.height());
+    if (const QImage* hit = cache.object(key)) return *hit;
+    const int background = maskBackground(mask.pixels);
+    QImage canvas(grid, QImage::Format_RGB32);
+    if (canvas.isNull()) return mask.pixels;
+    canvas.fill(QColor(background, background, background));
+    {
+        QPainter p(&canvas);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.setTransform(layerToDocument(at, mask.pixels.size()) * layerToDocument(layer.transform, grid).inverted());
+        p.drawImage(QPointF(0, 0), mask.pixels.convertToFormat(QImage::Format_RGB32));
+    }
+    QImage gray = canvas.convertToFormat(QImage::Format_Grayscale8);
+    cache.insert(key, new QImage(gray), int(std::min<qint64>(qint64(gray.sizeInBytes()), INT_MAX)));
+    return gray;
+}
+
+namespace {
+
 // `toDocument` maps the image's pixels onto the document; `origin` is the document point at the surface's top-left.
 void drawPlaced(QPainter& painter, const QImage& image, const QTransform& toDocument, const LayerTransform& transform, QPoint origin) {
     painter.save();
@@ -74,7 +107,7 @@ private:
         QHash<QUuid, Surface>& placed = effects.isEmpty() ? placed_ : styled_;
         if (auto it = placed.constFind(layer.id); it != placed.constEnd()) return *it;
         if (!effects.isEmpty()) {
-            const QImage mask = layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull() ? layer.mask->pixels : QImage();
+            const QImage mask = layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull() ? maskOnLayerGrid(layer, layer.image.size()) : QImage();
             const auto rendered = LayerEffectsRenderer::cached(layer.image, mask, effects);
             if (!rendered.image.isNull()) {
                 const LayerTransform grown = LayerEffectsRenderer::placed(layer.transform, layer.image.size(), rendered.inset);
@@ -100,7 +133,7 @@ private:
             p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
             p.setRenderHint(QPainter::SmoothPixmapTransform);
             // A mask covers the layer's own pixels; a 1x1 mask stretches over all of them.
-            p.drawImage(QRectF(QPointF(-crop.x(), -crop.y()), QSizeF(layer.image.size())), maskAlpha(layer.mask->pixels));
+            p.drawImage(QRectF(QPointF(-crop.x(), -crop.y()), QSizeF(layer.image.size())), maskAlpha(maskOnLayerGrid(layer, layer.image.size())));
         }
         QPainter p(&surface);
         drawPlaced(p, pixels, QTransform::fromTranslate(crop.x(), crop.y()) * toDocument, layer.transform, region_.topLeft());
@@ -125,10 +158,23 @@ private:
 
     // A folder's raster mask placed on the document through the folder's transform.
     Surface folderMask(const Layer& folder) {
+        if (folder.mask->placement) return placedMask(*folder.mask);
         Surface surface = blankSurface(region_.size());
         QPainter p(&surface);
         QImage alpha = maskAlpha(folder.mask->pixels).convertToFormat(QImage::Format_ARGB32_Premultiplied);
         drawPlaced(p, alpha, layerToDocument(folder.transform, alpha.size()), folder.transform, region_.topLeft());
+        return surface;
+    }
+
+    // A mask placed apart on the document, its edge tone all around it.
+    Surface placedMask(const LayerMask& mask) {
+        Surface surface = blankSurface(region_.size());
+        surface.fill(QColor(0, 0, 0, maskBackground(mask.pixels)));
+        QPainter p(&surface);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.setTransform(layerToDocument(*mask.placement, mask.pixels.size()) * QTransform::fromTranslate(-region_.x(), -region_.y()));
+        p.drawImage(QPointF(0, 0), maskAlpha(mask.pixels).convertToFormat(QImage::Format_ARGB32_Premultiplied));
         return surface;
     }
 
@@ -205,7 +251,9 @@ private:
         {
             QPainter p(&coverage);
             p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-            if (layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull()) {
+            if (layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull() && layer.mask->placement) {
+                p.drawImage(0, 0, placedMask(*layer.mask));
+            } else if (layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull()) {
                 LayerTransform placement = layer.transform;
                 if (!placement.isValid()) {
                     placement = LayerTransform();

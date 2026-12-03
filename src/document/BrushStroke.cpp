@@ -76,7 +76,8 @@ void BrushStroke::setUp(const Layer& layer, QSize canvas, const BrushSettings& s
         settings.hardness > 1 || !std::isfinite(settings.opacity) || settings.opacity < 0.01 || settings.opacity > 1)
         return;
     if (!settings_.antialiased) settings_.hardness = 1; // A pencil is always hard.
-    baseTransform_ = layer.transform;
+    // A mask placed apart from its layer is painted where it sits.
+    baseTransform_ = mask_ && layer.mask && layer.mask->placement ? *layer.mask->placement : layer.transform;
     // A blank layer is painted one pixel per document pixel.
     originalSize_ = mask_ ? maskPixels->size()
                     : layer.image.isNull()
@@ -614,7 +615,8 @@ BrushStroke::Result BrushStroke::result(const std::optional<LayerMask>& mask) co
     const QPointF center = pixelToDocument_.map(QRectF(bounds).center());
     result.transform.origin = center - QPointF(result.transform.size.width() / 2, result.transform.size.height() / 2);
     // A mask covers its layer's pixels, so it grows with them; the new part takes the mask's background.
-    if (mask && !mask->pixels.isNull() && bounds != sourceRect_ && mask->pixels.size() != QSize(1, 1)) {
+    // A mask placed apart from the layer stays where it is on the document.
+    if (mask && !mask->placement && !mask->pixels.isNull() && bounds != sourceRect_ && mask->pixels.size() != QSize(1, 1)) {
         const QImage& pixels = mask->pixels;
         qint64 total = 0, count = 0;
         for (int y = 0; y < pixels.height(); ++y) {

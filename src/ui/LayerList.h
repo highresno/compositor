@@ -70,7 +70,7 @@ private:
 
 // Where things sit in a row, for drawing it and for clicks (NativeLayerList.swift, LayerCell).
 struct LayerRowGeometry {
-    QRect eye, disclosure, thumbnailSlot, thumbnail, maskSlot, mask, name, details;
+    QRect eye, disclosure, thumbnailSlot, thumbnail, maskSlot, mask, link, name, details;
     // The layer's effects, one short row each under it, with an eye and the effect's name.
     struct EffectRow {
         LayerEffectKind kind;
@@ -149,6 +149,9 @@ private:
     DropTarget drop_;
     // Alt-dragging an effect onto another layer copies it there.
     std::optional<std::pair<QUuid, LayerEffectKind>> effectDrag_;
+    // Alt-press on a mask thumbnail: a click shows the mask alone, a drag onto another layer copies it.
+    QUuid maskDrag_;
+    QPoint maskDragStart_;
 };
 
 } // namespace pe

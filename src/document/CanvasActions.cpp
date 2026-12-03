@@ -44,7 +44,10 @@ bool EditorSession::resizeCanvas(int width, int height, int anchor, std::optiona
     edit(label, [&](Document& doc) {
         doc.width = width;
         doc.height = height;
-        for (Layer& layer : doc.layers) layer.transform.origin += shift;
+        for (Layer& layer : doc.layers) {
+            layer.transform.origin += shift;
+            if (layer.mask && layer.mask->placement) layer.mask->placement->origin += shift;
+        }
         for (Guide& guide : doc.guides) guide.position += guide.axis == Qt::Vertical ? shift.x() : shift.y();
         if (doc.selection) doc.selection->path.translate(shift);
         if (extension) doc.layers.prepend(*extension);
@@ -106,7 +109,12 @@ bool EditorSession::resizeImage(int width, int height, double resolution, Sampli
             layer.image = resampled(layer.image, layer.transform, sx, sy, box, sampling, std::nullopt);
             if (layer.image.isNull()) return false;
         }
-        if (layer.mask) {
+        if (layer.mask && layer.mask->placement) {
+            // A mask placed apart keeps its pixels and scales where it sits.
+            LayerTransform& at = *layer.mask->placement;
+            at.origin = QPointF(at.origin.x() * sx, at.origin.y() * sy);
+            at.size = QSizeF(at.size.width() * sx, at.size.height() * sy);
+        } else if (layer.mask) {
             const QImage pixels = layer.mask->pixels.convertToFormat(QImage::Format_Grayscale8);
             if (pixels.size() != QSize(1, 1)) {
                 // A mask is on its layer's grid: the layer's new pixels, or one a document pixel for a blank layer.

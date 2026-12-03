@@ -247,6 +247,8 @@ LayerRowGeometry LayerRowGeometry::of(const QRect& row, const Layer& layer, int 
     g.maskSlot = QRect(g.thumbnailSlot.right() + 1 + gap, row.top(), hasMask ? maskBox : 0, height);
     const QSize maskSize = LayerThumbnails::fittedSize(canvas, maskBox);
     g.mask = hasMask ? QRect(QPoint(g.maskSlot.center().x() - maskSize.width() / 2 + 1, middle - maskSize.height() / 2), maskSize) : QRect();
+    // The chain between the thumbnails: a click links or unlinks the mask.
+    g.link = linkable ? QRect(g.maskSlot.left() - 11, g.mask.center().y() - 10, 9, 20) : QRect();
     const int textLeft = g.maskSlot.left() + g.maskSlot.width() + token("size.layerRow.textGap");
     const int textRight = row.right() - token("size.layerRow.paddingRight");
     const QFontMetrics nameMetrics(Theme::font(FontRole::LayerName));
@@ -331,7 +333,7 @@ void LayerRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         painter->setClipPath(maskPath);
         painter->drawPixmap(g.mask, thumbnails_.mask(*layer, canvas, token("size.layerRow.maskThumbnail"), dpr));
         painter->restore();
-        if (!layer->isGroup && !layer->hasAdjustment()) drawIcon(Icon::Link, QRect(g.maskSlot.left() - 11, g.mask.center().y() - 10, 9, 20), 11);
+        if (!g.link.isNull() && layer->mask->linked) drawIcon(Icon::Link, g.link, 11);
         if (!layer->mask->enabled) {
             // A disabled mask is crossed out in red.
             painter->save();
@@ -504,6 +506,15 @@ void LayerListView::mousePressEvent(QMouseEvent* event) {
             return;
         }
     }
+    if (!g.link.isNull() && g.link.adjusted(-2, 0, 2, 0).contains(point)) {
+        session_->toggleMaskLink(layer->id);
+        return;
+    }
+    if (!g.mask.isNull() && g.mask.adjusted(-2, -2, 2, 2).contains(point) && (event->modifiers() & Qt::AltModifier)) {
+        maskDrag_ = layer->id;
+        maskDragStart_ = point;
+        return;
+    }
     // The mask thumbnail makes the mask the target; Shift-click turns it off or on.
     if (!g.mask.isNull() && g.mask.adjusted(-2, -2, 2, 2).contains(point) && !(event->modifiers() & Qt::ControlModifier)) {
         session_->selectLayerTarget(layer->id, true);
@@ -539,6 +550,13 @@ void LayerListView::mouseMoveEvent(QMouseEvent* event) {
         setCursor(target && session_->canCopyEffect(effectDrag_->second, effectDrag_->first, target->id) ? Qt::DragCopyCursor : Qt::ForbiddenCursor);
         return;
     }
+    if (!maskDrag_.isNull()) {
+        if ((point - maskDragStart_).manhattanLength() >= QApplication::startDragDistance()) {
+            const Layer* target = model_->layerAt(indexAt(point).row());
+            setCursor(target && session_->canCopyMask(maskDrag_, target->id) ? Qt::DragCopyCursor : Qt::ForbiddenCursor);
+        }
+        return;
+    }
     if (swiping_) {
         // Every eye passed over takes the state the first one got.
         if (const Layer* layer = model_->layerAt(indexAt(point).row())) session_->setVisibilityInSwipe(layer->id, swipeVisible_);
@@ -564,6 +582,16 @@ void LayerListView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void LayerListView::mouseReleaseEvent(QMouseEvent* event) {
+    if (const QUuid source = std::exchange(maskDrag_, QUuid()); !source.isNull()) {
+        unsetCursor();
+        const QPoint point = event->position().toPoint();
+        if ((point - maskDragStart_).manhattanLength() < QApplication::startDragDistance()) {
+            session_->toggleMaskAlone(source);
+        } else if (const Layer* target = model_->layerAt(indexAt(point).row())) {
+            session_->copyMask(source, target->id);
+        }
+        return;
+    }
     if (const auto effect = std::exchange(effectDrag_, std::nullopt)) {
         unsetCursor();
         const Layer* target = model_->layerAt(indexAt(event->position().toPoint()).row());
@@ -769,6 +797,10 @@ void LayerListView::contextMenuEvent(QContextMenuEvent* event) {
     connect(addMask->addAction(tr("Hide All (Black)")), &QAction::triggered, menu, [session] { session->addLayerMask(false); });
     item(hasMask && !session->activeLayer()->mask->enabled ? tr("Enable Mask") : tr("Disable Mask"), session->canEditMask() && hasMask,
          [session] { session->toggleLayerMask(); });
+    const Layer* maskOwner = session->activeLayer();
+    const bool linkable = hasMask && !maskOwner->isGroup && !maskOwner->hasAdjustment();
+    item(linkable && !maskOwner->mask->linked ? tr("Link Mask") : tr("Unlink Mask"), session->canEditLayers() && linkable,
+         [session] { if (const Layer* layer = session->activeLayer()) session->toggleMaskLink(layer->id); });
     item(tr("Delete Mask"), session->canEditMask() && hasMask, [session] { session->deleteLayerMask(); });
     menu->addSeparator();
     const bool allHidden = std::all_of(session->selectedLayerIDs().cbegin(), session->selectedLayerIDs().cend(), [session](const QUuid& selected) {

@@ -54,10 +54,18 @@ bool EditorSession::canTransform() const {
     return active && !active->image.isNull() && !active->isGroup && document_->isEffectivelyVisible(*active);
 }
 
+bool EditorSession::transformTargetsMask() const {
+    if (transform_) return transform_->mask;
+    const Layer* active = activeLayer();
+    return active && isMaskSelected() && active->mask && !active->mask->linked && !transformsAsGroup() &&
+           (active->mask->pixels.width() > 1 || active->mask->pixels.height() > 1);
+}
+
 std::optional<LayerTransform> EditorSession::editedTransform() const {
     if (transform_) return transform_->draft;
     if (!canTransform()) return std::nullopt;
     if (transformsAsGroup()) return groupTransformBox();
+    if (transformTargetsMask()) return activeLayer()->mask->placement.value_or(activeLayer()->transform);
     return activeLayer()->transform;
 }
 
@@ -84,6 +92,9 @@ void EditorSession::beginTransform() {
         edit.box = *box;
         edit.draft = *box;
         for (const QUuid& id : groupTransformMembers()) edit.originals.insert(id, document_->layer(id)->transform);
+    } else if (transformTargetsMask()) {
+        edit.mask = true;
+        edit.draft = activeLayer()->mask->placement.value_or(activeLayer()->transform);
     } else {
         edit.draft = activeLayer()->transform;
     }
@@ -111,15 +122,20 @@ void EditorSession::commitTransform() {
                 for (auto it = edit.originals.cbegin(); it != edit.originals.cend(); ++it) {
                     const LayerTransform moved = following(it.value(), edit.box, edit.draft);
                     if (Layer* layer = doc.layer(it.key()); layer && moved.isValid()) {
-                        layer->transform = moved;
+                        moveLayer(*layer, moved);
                         redrawScaledShape(*layer);
                     }
                 }
             });
+        } else if (edit.mask) {
+            this->edit(QStringLiteral("Transform Mask"), [&](Document& doc) {
+                if (Layer* layer = doc.layer(edit.layerID); layer && layer->mask)
+                    layer->mask->placement = samePlacement(edit.draft, layer->transform) ? std::nullopt : std::optional(edit.draft);
+            });
         } else {
             this->edit(QStringLiteral("Transform Layer"), [&](Document& doc) {
                 if (Layer* layer = doc.layer(edit.layerID)) {
-                    layer->transform = edit.draft;
+                    moveLayer(*layer, edit.draft);
                     redrawScaledShape(*layer);
                 }
             });

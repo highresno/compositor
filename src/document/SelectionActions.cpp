@@ -242,7 +242,7 @@ void EditorSession::clearSelectedPixels() {
         QImage pixels = expandedMaskPixels(layer);
         if (pixels.isNull()) return;
         const double value = qGray(paletteColor(true).rgb());
-        forEachCovered(pixels.size(), layerToDocument(layer.transform, pixels.size()), *clip, [&](int x, int y, double c) {
+        forEachCovered(pixels.size(), layerToDocument(maskTransform(layer), pixels.size()), *clip, [&](int x, int y, double c) {
             uchar& v = pixels.scanLine(y)[x];
             v = uchar(std::lround(value * c + v * (1 - c)));
         });

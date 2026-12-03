@@ -11,6 +11,10 @@ namespace pe {
 // rotated clockwise about its center (LayerTransform.swift).
 QTransform layerToDocument(const LayerTransform& transform, QSize pixelSize);
 
+// A layer's mask as it falls on the layer's own pixel grid (`grid`): the mask itself while it covers the layer, or,
+// placed apart, resampled into that grid with its edge tone around it. Gray; cached.
+QImage maskOnLayerGrid(const Layer& layer, QSize grid);
+
 // The document flattened as the canvas shows it and as PNG export writes it: visible layers bottom to top,
 // folders passed through with their opacity and masks, layer masks, clipping masks and blend modes.
 // Premultiplied RGBA, the document's size, transparent where nothing is drawn. This is the reference the GPU

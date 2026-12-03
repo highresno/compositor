@@ -1,5 +1,7 @@
 #include "document/EditorSession.h"
 
+#include <QPainter>
+
 #include "document/Flatten.h"
 #include "document/ProjectStore.h"
 
@@ -319,12 +321,35 @@ Document EditorSession::displayDocument() const {
             for (auto it = transform_->originals.cbegin(); it != transform_->originals.cend(); ++it)
                 if (Layer* layer = shown.layer(it.key())) {
                     const LayerTransform moved = TransformMath::following(it.value(), transform_->box, transform_->draft);
-                    if (moved.isValid()) layer->transform = moved;
+                    if (moved.isValid()) moveLayer(*layer, moved);
                 }
         } else if (Layer* layer = shown.layer(transform_->layerID)) {
-            layer->transform = transform_->draft;
+            if (transform_->mask && layer->mask) layer->mask->placement = transform_->draft;
+            else moveLayer(*layer, transform_->draft);
         }
     }
+    // A mask viewed alone: just it, in grayscale, over the whole canvas.
+    if (const QUuid alone = maskAloneLayerID(); !alone.isNull())
+        if (const Layer* layer = shown.layer(alone); layer && layer->mask && !layer->mask->pixels.isNull()) {
+            const LayerMask& mask = *layer->mask;
+            const int edge = mask.pixels.size() == QSize(1, 1) ? qGray(mask.pixels.pixel(0, 0)) : 0;
+            QImage gray(shown.size(), QImage::Format_ARGB32_Premultiplied);
+            if (!gray.isNull()) {
+                gray.fill(QColor(edge, edge, edge));
+                {
+                    QPainter painter(&gray);
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+                    painter.setTransform(layerToDocument(maskTransform(*layer), mask.pixels.size()));
+                    painter.drawImage(QPointF(0, 0), mask.pixels.convertToFormat(QImage::Format_RGB32));
+                }
+                Layer only;
+                only.id = layer->id;
+                only.name = layer->name;
+                only.image = gray;
+                only.transform.size = QSizeF(shown.size());
+                shown.layers = {only};
+            }
+        }
     return shown;
 }
 

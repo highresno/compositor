@@ -41,7 +41,7 @@ void EditorSession::addLayerMask(bool revealing) {
         if (mask.pixels.isNull()) return;
         mask.pixels.fill(revealing ? QColor(Qt::black) : QColor(Qt::white));
         const double inside = revealing ? 255 : 0, outside = 255 - inside;
-        forEachCovered(mask.pixels.size(), layerToDocument(layer.transform, mask.pixels.size()), *clip, [&](int x, int y, double c) {
+        forEachCovered(mask.pixels.size(), layerToDocument(maskTransform(layer), mask.pixels.size()), *clip, [&](int x, int y, double c) {
             mask.pixels.scanLine(y)[x] = uchar(std::lround(inside * c + outside * (1 - c)));
         });
     } else {
@@ -65,6 +65,62 @@ void EditorSession::toggleLayerMask() {
     const bool enabled = activeLayer()->mask->enabled;
     edit(enabled ? QStringLiteral("Disable Layer Mask") : QStringLiteral("Enable Layer Mask"), [&](Document& doc) {
         if (Layer* layer = doc.layer(id); layer && layer->mask) layer->mask->enabled = !enabled;
+    });
+}
+
+void EditorSession::toggleMaskAlone(const QUuid& id) {
+    const bool showing = maskAloneLayerID() == id;
+    selectLayerTarget(id, true);
+    if (!document_ || document_->activeLayerID != id || !isMaskSelected()) return;
+    maskAloneID_ = showing ? QUuid() : id;
+    emit viewOptionsChanged();
+    emit canvasPreviewChanged();
+}
+
+void EditorSession::stopViewingMaskAlone() {
+    if (std::exchange(maskAloneID_, QUuid()).isNull()) return;
+    emit viewOptionsChanged();
+    emit canvasPreviewChanged();
+}
+
+QUuid EditorSession::maskAloneLayerID() const {
+    const Layer* layer = activeLayer();
+    return !maskAloneID_.isNull() && isMaskSelected() && layer && layer->id == maskAloneID_ && layer->mask ? layer->id : QUuid();
+}
+
+bool EditorSession::canCopyMask(const QUuid& source, const QUuid& target) const {
+    if (!document_ || !canEditLayers() || source == target) return false;
+    const Layer* from = document_->layer(source);
+    const Layer* to = document_->layer(target);
+    return from && from->mask && to && !to->isGroup;
+}
+
+void EditorSession::copyMask(const QUuid& source, const QUuid& target) {
+    if (!canCopyMask(source, target)) return;
+    commitTransform();
+    finishOpacityEdit();
+    const Layer* from = document_->layer(source);
+    LayerMask mask = *from->mask;
+    mask.placement = maskTransform(*from);
+    const bool replacing = document_->layer(target)->mask.has_value();
+    edit(replacing ? QStringLiteral("Replace Layer Mask") : QStringLiteral("Copy Layer Mask"), [&](Document& doc) {
+        Layer* layer = doc.layer(target);
+        if (!layer) return;
+        // A uniform mask looks the same anywhere; one that lands exactly on its new layer covers it.
+        if (mask.pixels.size() == QSize(1, 1) || samePlacement(*mask.placement, layer->transform)) mask.placement.reset();
+        layer->mask = mask;
+    });
+    selectLayerTarget(target, true);
+}
+
+void EditorSession::toggleMaskLink(const QUuid& id) {
+    const Layer* layer = document_ ? document_->layer(id) : nullptr;
+    if (!layer || !layer->mask || !canEditLayers()) return;
+    commitTransform();
+    finishOpacityEdit();
+    const bool linked = layer->mask->linked;
+    edit(linked ? QStringLiteral("Unlink Layer Mask") : QStringLiteral("Link Layer Mask"), [&](Document& doc) {
+        if (Layer* target = doc.layer(id); target && target->mask) target->mask->linked = !linked;
     });
 }
 

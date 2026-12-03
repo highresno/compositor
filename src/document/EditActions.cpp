@@ -74,7 +74,7 @@ void EditorSession::loadMaskSelection(const QUuid& id, SelectionMode mode) {
     const QImage pixels = expandedMaskPixels(*layer);
     const QPainterPath traced = tracePixels(pixels, false, [](int v) { return v < 128; });
     if (traced.isEmpty()) return;
-    applySelection(layerToDocument(layer->transform, pixels.size()).map(traced), mode, QStringLiteral("Load Mask Selection"));
+    applySelection(layerToDocument(maskTransform(*layer), pixels.size()).map(traced), mode, QStringLiteral("Load Mask Selection"));
 }
 
 bool EditorSession::canSelectSubject() const { return canEditSelection() && document_ && !selectingSubject_; }
@@ -212,7 +212,10 @@ void EditorSession::rotateCanvas(bool clockwise) {
     finishOpacityEdit();
     const QSizeF canvas(document_->width, document_->height);
     edit(clockwise ? QStringLiteral("Rotate Canvas 90° Clockwise") : QStringLiteral("Rotate Canvas 90° Counterclockwise"), [&](Document& doc) {
-        for (Layer& layer : doc.layers) layer.transform = quarterTurned(layer.transform, clockwise, canvas);
+        for (Layer& layer : doc.layers) {
+            layer.transform = quarterTurned(layer.transform, clockwise, canvas);
+            if (layer.mask && layer.mask->placement) layer.mask->placement = quarterTurned(*layer.mask->placement, clockwise, canvas);
+        }
         for (Guide& guide : doc.guides) {
             // A vertical guide becomes horizontal and the other way round, on the same content.
             const bool vertical = guide.axis == Qt::Vertical;
@@ -234,7 +237,10 @@ void EditorSession::flipCanvas(bool horizontally) {
     finishOpacityEdit();
     const double axis = horizontally ? document_->width / 2.0 : document_->height / 2.0;
     edit(horizontally ? QStringLiteral("Flip Canvas Horizontal") : QStringLiteral("Flip Canvas Vertical"), [&](Document& doc) {
-        for (Layer& layer : doc.layers) layer.transform = mirrored(layer.transform, horizontally, axis);
+        for (Layer& layer : doc.layers) {
+            layer.transform = mirrored(layer.transform, horizontally, axis);
+            if (layer.mask && layer.mask->placement) layer.mask->placement = mirrored(*layer.mask->placement, horizontally, axis);
+        }
         for (Guide& guide : doc.guides)
             if ((guide.axis == Qt::Vertical) == horizontally) guide.position = 2 * axis - guide.position;
         if (doc.selection) {
@@ -264,7 +270,7 @@ void EditorSession::flipLayers(bool horizontally) {
     finishOpacityEdit();
     edit(horizontally ? QStringLiteral("Flip Horizontal") : QStringLiteral("Flip Vertical"), [&](Document& doc) {
         for (Layer& layer : doc.layers)
-            if (members.contains(layer.id)) layer.transform = mirrored(layer.transform, horizontally, axis);
+            if (members.contains(layer.id)) moveLayer(layer, mirrored(layer.transform, horizontally, axis));
     });
 }
 
@@ -464,7 +470,7 @@ std::optional<EditorSession::PixelClipboard> EditorSession::renderSelectedPixels
             const QImage pixels = layer.mask->pixels.convertToFormat(QImage::Format_Grayscale8);
             const int edge = pixels.size() == QSize(1, 1) ? qGray(pixels.pixel(0, 0)) : 0;
             painter.fillRect(region, QColor(edge, edge, edge));
-            painter.setTransform(layerToDocument(layer.transform, pixels.size()), true);
+            painter.setTransform(layerToDocument(maskTransform(layer), pixels.size()), true);
             painter.drawImage(QPointF(0, 0), pixels.convertToFormat(QImage::Format_RGB32));
         } else {
             painter.setTransform(layerToDocument(layer.transform, layer.image.size()), true);

@@ -131,7 +131,11 @@ public:
         // Free distortion: the shape's corners. It resamples the pixels, so it waits for Apply (persistent).
         std::optional<DistortWarp::Corners> corners;
         bool persistent = false;
+        // An unlinked mask selected: the edit places the mask alone (its placement), not the layer.
+        bool mask = false;
     };
+    // The Move tool places the active layer's mask on its own: it's selected in the Layers panel and unlinked.
+    bool transformTargetsMask() const;
     // Several selected layers, or a folder, transform together.
     bool transformsAsGroup() const;
     // The visible pixel layers a group transform moves: selected ones and those inside selected folders.
@@ -383,6 +387,17 @@ public:
     void selectLayerTarget(const QUuid& id, bool mask);
     void addLayerMask(bool revealing = true); // "Add Reveal-All Mask" / "Add Hide-All Mask"
     void toggleLayerMask();                    // Enable / Disable
+    // Alt-click on a mask thumbnail: the canvas shows that mask alone, in grayscale, or the composite again. Targeting
+    // the layer's pixels, or another layer, ends it.
+    void toggleMaskAlone(const QUuid& id);
+    void stopViewingMaskAlone();
+    QUuid maskAloneLayerID() const; // Null for the ordinary composite.
+    // Alt-dragging a mask thumbnail onto another layer: a copy of the mask where it sits on the document, replacing
+    // the layer's own ("Copy Layer Mask" / "Replace Layer Mask").
+    bool canCopyMask(const QUuid& source, const QUuid& target) const;
+    void copyMask(const QUuid& source, const QUuid& target);
+    // The chain between a layer and its mask: linked they move together, unlinked each transforms on its own.
+    void toggleMaskLink(const QUuid& id);      // "Unlink Layer Mask" / "Link Layer Mask"
     void deleteLayerMask();
     // Image › Adjustments › Invert (Ctrl+I): the layer's pixels, or its mask when that's the target.
     bool canInvert() const;
@@ -815,6 +830,7 @@ private:
         bool duplicate = false;
     };
     std::optional<PixelMove> pixelMove_;
+    QUuid maskAloneID_;
     QString brushLabel_; // The undo name of the stroke under way, when not the Brush's own.
     SpotHealingMode spotHealingMode_ = SpotHealingMode::ContentAware;
     BlurToolMode blurMode_ = BlurToolMode::Liquify;

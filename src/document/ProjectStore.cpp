@@ -35,6 +35,7 @@ const QSet<QString> kLayerKeys = {
     QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("isVisible"), QStringLiteral("transform"),
     QStringLiteral("imageFile"), QStringLiteral("parentID"), QStringLiteral("isGroup"), QStringLiteral("opacity"),
     QStringLiteral("blendMode"), QStringLiteral("maskFile"), QStringLiteral("maskEnabled"), QStringLiteral("maskSourceID"),
+    QStringLiteral("maskPlacement"), QStringLiteral("maskLinked"),
 };
 const QSet<QString> kDocumentKeys = {
     QStringLiteral("format"), QStringLiteral("version"), QStringLiteral("colorSpace"), QStringLiteral("resolution"),
@@ -342,12 +343,21 @@ LoadResult load(const QString& packagePath) {
             LayerMask mask;
             mask.pixels = decodePng(*data, true);
             mask.enabled = record.value(QStringLiteral("maskEnabled")).toBool(true);
+            mask.linked = record.value(QStringLiteral("maskLinked")).toBool(true);
+            if (record.contains(QStringLiteral("maskPlacement"))) {
+                const auto placement = parseTransform(record.value(QStringLiteral("maskPlacement")));
+                if (!placement || !placement->isValid()) {
+                    result.error = invalidMessage();
+                    return result;
+                }
+                mask.placement = *placement;
+            }
             if (mask.pixels.isNull()) {
                 result.error = missingImageMessage();
                 return result;
             }
             layer.mask = mask;
-        } else if (record.contains(QStringLiteral("maskEnabled"))) {
+        } else if (record.contains(QStringLiteral("maskEnabled")) || record.contains(QStringLiteral("maskPlacement"))) {
             result.error = invalidMessage();
             return result;
         }
@@ -438,6 +448,8 @@ QString save(const Document& doc, const QString& packagePath) {
             files.insert(name, data);
             record.insert(QStringLiteral("maskFile"), name);
             record.insert(QStringLiteral("maskEnabled"), layer.mask->enabled);
+            if (layer.mask->placement) record.insert(QStringLiteral("maskPlacement"), transformJson(*layer.mask->placement));
+            record.insert(QStringLiteral("maskLinked"), layer.mask->linked);
         }
         for (auto it = layer.extraFiles.begin(); it != layer.extraFiles.end(); ++it) files.insert(it.key(), it.value());
         layers.append(record);

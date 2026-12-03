@@ -1,5 +1,7 @@
 #include "document/Distort.h"
 
+#include "document/Flatten.h"
+
 #include "document/BrushStroke.h"
 #include "document/EditorSession.h"
 #include "document/Selection.h"
@@ -215,11 +217,15 @@ std::optional<Layer> distorted(const Layer& layer, const LayerTransform& transfo
         }
     }
     if (layer.mask) {
-        const QImage mask = layer.mask->pixels.size() == QSize(1, 1) ? layer.mask->pixels : expandedMaskPixels(layer);
+        // A mask placed apart is first brought onto the layer's grid, so it warps with the layer and covers it again.
+        const QImage mask = layer.mask->pixels.size() == QSize(1, 1) ? layer.mask->pixels
+                            : layer.mask->placement   ? maskOnLayerGrid(layer, layerPixelGrid(layer))
+                                                      : expandedMaskPixels(layer);
         if (const auto warpedMask = DistortWarp::warp(mask, transform, corners, true, limit)) {
             QImage pixels = warpedMask->image;
             if (pixels.size() != QSize(1, 1) && crop != warped->image.rect()) pixels = pixels.copy(crop);
             result.mask->pixels = pixels;
+            result.mask->placement.reset();
         }
     }
     return result;

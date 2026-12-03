@@ -40,8 +40,25 @@ struct LayerTransform {
 struct LayerMask {
     QImage pixels; // Format_Grayscale8.
     bool enabled = true;
+    // Where the mask sits on the document once moved apart from its layer; none while it covers the layer's own
+    // pixel grid (and follows every change to it).
+    std::optional<LayerTransform> placement;
+    // Linked, layer and mask move together; unlinked, each transforms on its own, as in Photoshop.
+    bool linked = true;
     friend bool operator==(const LayerMask&, const LayerMask&) = default;
 };
+
+// Two placements that put the same pixels in the same place (within a hundredth of a pixel).
+bool samePlacement(const LayerTransform& a, const LayerTransform& b);
+// Where a layer's mask sits once the layer moves from `before` to `after`: carried along when linked (still covering
+// the layer, or its own placement moved the same way); left where it was on the document when unlinked.
+std::optional<LayerTransform> maskPlacementFollowing(const LayerMask& mask, const LayerTransform& before, const LayerTransform& after);
+// Moves a layer, its mask following as maskPlacementFollowing says.
+void moveLayer(struct Layer& layer, const LayerTransform& to);
+// Where a layer's mask sits on the document: its own placement, or the layer's.
+const LayerTransform& maskTransform(const struct Layer& layer);
+// What a mask shows past its pixels once placed apart: white or black, whichever most of its edge is.
+int maskBackground(const QImage& pixels);
 
 // One entry in the layer stack (EditorSession.swift, ImageLayer). Folders are layers with isGroup set and no
 // pixels. Fields this port doesn't edit yet (adjustment, text, effects, shape, gif, movie, mask placement ...)

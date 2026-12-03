@@ -153,7 +153,11 @@ void EditorSession::moveAlignmentItems(const QList<AlignmentItem>& items, const 
     finishOpacityEdit();
     edit(label, [&](Document& doc) {
         for (Layer& layer : doc.layers)
-            if (moves.contains(layer.id)) layer.transform.origin += moves.value(layer.id);
+            if (moves.contains(layer.id)) {
+                LayerTransform moved = layer.transform;
+                moved.origin += moves.value(layer.id);
+                moveLayer(layer, moved);
+            }
     });
 }
 

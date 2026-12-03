@@ -44,7 +44,7 @@ WarpStroke::WarpStroke(const Layer& layer, QSize canvas, BlurToolMode mode, cons
         mask_.fill(Qt::white);
         QPainter masking(&mask_);
         masking.setRenderHint(QPainter::SmoothPixmapTransform);
-        masking.setTransform(layerToDocument(layer.transform, layer.mask->pixels.size()));
+        masking.setTransform(layerToDocument(maskTransform(layer), layer.mask->pixels.size()));
         masking.drawImage(QPointF(0, 0), layer.mask->pixels.convertToFormat(QImage::Format_Grayscale8));
     }
 }

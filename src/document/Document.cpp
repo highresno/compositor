@@ -1,5 +1,7 @@
 #include "document/Document.h"
 
+#include "document/TransformMath.h"
+
 #include <QHash>
 
 #include <cmath>
@@ -102,6 +104,48 @@ QList<LayerEntry> layerEntries(const Document& document, bool topFirst, const QS
     };
     visit(visit, QUuid(), 0, true);
     return result;
+}
+
+bool samePlacement(const LayerTransform& a, const LayerTransform& b) {
+    const auto near = [](double x, double y) { return std::abs(x - y) <= 0.01; };
+    return near(a.origin.x(), b.origin.x()) && near(a.origin.y(), b.origin.y()) && near(a.size.width(), b.size.width()) &&
+           near(a.size.height(), b.size.height()) && near(a.rotation, b.rotation) && a.flipX == b.flipX && a.flipY == b.flipY;
+}
+
+std::optional<LayerTransform> maskPlacementFollowing(const LayerMask& mask, const LayerTransform& before, const LayerTransform& after) {
+    // A uniform mask looks the same wherever it sits.
+    if (mask.pixels.width() <= 1 && mask.pixels.height() <= 1) return std::nullopt;
+    std::optional<LayerTransform> moved;
+    if (mask.linked) {
+        if (mask.placement) moved = TransformMath::following(*mask.placement, before, after);
+    } else {
+        moved = mask.placement.value_or(before);
+    }
+    if (moved && samePlacement(*moved, after)) return std::nullopt;
+    return moved;
+}
+
+void moveLayer(Layer& layer, const LayerTransform& to) {
+    if (layer.mask) layer.mask->placement = maskPlacementFollowing(*layer.mask, layer.transform, to);
+    layer.transform = to;
+}
+
+const LayerTransform& maskTransform(const Layer& layer) {
+    return layer.mask && layer.mask->placement ? *layer.mask->placement : layer.transform;
+}
+
+int maskBackground(const QImage& pixels) {
+    const QImage gray = pixels.convertToFormat(QImage::Format_Grayscale8);
+    qint64 total = 0, count = 0;
+    for (int y = 0; y < gray.height(); ++y) {
+        const uchar* row = gray.constScanLine(y);
+        const int step = (y == 0 || y == gray.height() - 1) ? 1 : std::max(1, gray.width() - 1);
+        for (int x = 0; x < gray.width(); x += step) {
+            total += row[x];
+            ++count;
+        }
+    }
+    return count == 0 || total * 2 >= count * 255 ? 255 : 0;
 }
 
 } // namespace pe

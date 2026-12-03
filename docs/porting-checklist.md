@@ -26,7 +26,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 ### Layers
 
 - [x] Layers and folders, with opacity and Photoshop's full set of blend modes in its order — a folder's opacity dims everything inside it
-- [ ] Layer masks: paint, fill, invert, blur and feather them anywhere on the canvas, past the layer's own pixels; link or unlink them to transform a mask on its own
+- [x] Layer masks: paint, fill, invert, blur and feather them anywhere on the canvas, past the layer's own pixels; link or unlink them to transform a mask on its own
 - [ ] Clipping masks and folder masks
 - [x] Adjustment layers: Hue/Saturation, Levels, Curves, Exposure, Gradient Map, Grain, Black & White, Color Balance, Invert (Layer › New Adjustment Layer, the panel footer button, Edit Adjustment… and double-click; mask, opacity, blend mode, folders; saved as the original writes them)
 - [x] Filter layers: Gaussian Blur, Motion Blur, Sharpen, Reduce Noise, Add Noise, Vignette, Bloom / Glow and Tonal Contrast, edited in the filter's panel
