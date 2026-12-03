@@ -1060,7 +1060,7 @@ void AdjustmentPanel::buildLensEffects() {
         effect->setCurrentIndex(int(l.effect));
         for (const Row& row : sliders) row.slider->setVisible(row.effect == l.effect);
         pointsRow->setVisible(l.effect == LensEffect::Starburst);
-        const auto* found = std::find(LensEffectSettings::starPointChoices.begin(), LensEffectSettings::starPointChoices.end(), l.starPoints);
+        const auto found = std::find(LensEffectSettings::starPointChoices.begin(), LensEffectSettings::starPointChoices.end(), l.starPoints);
         points->setCurrent(int(found - LensEffectSettings::starPointChoices.begin()));
         directionRow->setVisible(l.effect == LensEffect::Prism);
         direction->setCurrent(l.prismBothWays ? 1 : 0);
