@@ -179,6 +179,10 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::activeLayerChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::brushPainted, this, &CanvasView::brushPainted);
         connect(session_, &EditorSession::brushSettingsChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::colorPickerChanged, this, [this] {
+            updateCursor();
+            overlay_->update();
+        });
     }
     static_cast<CanvasOverlay*>(overlay_)->session = session;
     documentChanged();
@@ -327,6 +331,12 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         updateCursor();
         return;
     }
+    // With the Color Picker open, the canvas is a palette to sample from, whatever the tool.
+    if (event->button() == Qt::LeftButton && session_ && session_->colorPicker()) {
+        sampling_ = true;
+        sampleColor(event->position());
+        return;
+    }
     if (event->button() == Qt::LeftButton && tool_ == Tool::Zoom) {
         const int step = (event->modifiers() & Qt::AltModifier) ? -1 : 1;
         viewport_.setZoom(viewport_.keyboardZoomTarget(step), event->position(), documentSize());
@@ -352,6 +362,10 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         dragTransform(event->position(), event->modifiers());
         return;
     }
+    if (sampling_) {
+        sampleColor(event->position());
+        return;
+    }
     if (painting_) {
         continueBrush(event->position(), 1);
         return;
@@ -367,6 +381,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
     if (drag_ && event->button() == Qt::LeftButton) finishTransformDrag(true);
     if (painting_ && event->button() == Qt::LeftButton) finishBrush();
+    if (event->button() == Qt::LeftButton) sampling_ = false;
     if (tipDrag_ && event->button() == Qt::RightButton) {
         tipDrag_.reset();
         hoverPoint_ = event->position();
@@ -665,6 +680,7 @@ QCursor CanvasView::transformCursor(QPointF point) const {
 void CanvasView::updateCursor() {
     if (panning_) setCursor(Qt::ClosedHandCursor);
     else if (spaceHeld_ || tool_ == Tool::Hand) setCursor(Qt::OpenHandCursor);
+    else if (session_ && session_->colorPicker()) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Brush) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Move && !drag_ && rect().contains(hoverPoint_.toPoint())) setCursor(transformCursor(hoverPoint_));
@@ -673,8 +689,19 @@ void CanvasView::updateCursor() {
 
 // MARK: - Brush
 
+// The color shown on the canvas under the pointer; nothing over a fully transparent pixel or off the canvas.
+void CanvasView::sampleColor(QPointF point) {
+    if (!session_ || flattened_.isNull()) return;
+    const QPointF at = documentPoint(point);
+    const QPoint pixel(int(std::floor(at.x())), int(std::floor(at.y())));
+    if (!flattened_.rect().contains(pixel)) return;
+    const QColor color = QColor::fromRgba(qUnpremultiply(flattened_.pixel(pixel)));
+    if (color.alpha() == 0) return;
+    session_->sampleIntoColorPicker(QColor(color.red(), color.green(), color.blue()));
+}
+
 std::optional<QRectF> CanvasView::brushCircle() const {
-    if (!session_ || tool_ != Tool::Brush || documentSize().isEmpty() || spaceHeld_ || panning_) return std::nullopt;
+    if (!session_ || session_->colorPicker() || tool_ != Tool::Brush || documentSize().isEmpty() || spaceHeld_ || panning_) return std::nullopt;
     const QPointF center = tipDrag_ ? tipDrag_->start : hoverPoint_;
     if (!tipDrag_ && !rect().contains(center.toPoint())) return std::nullopt;
     const double diameter = std::max(1.0, session_->brushSettings().diameter * viewport_.zoom());

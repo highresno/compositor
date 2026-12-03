@@ -280,3 +280,13 @@ QToolButton#PressureButton {
 QToolButton#PressureButton:checked {
     background: {{color.accent}};
 }
+
+QToolButton#PaletteButton {
+    border: none;
+    background: transparent;
+}
+
+QToolButton#PaletteButton:pressed {
+    background: {{color.control.pressed}};
+    border-radius: {{size.radius.control}}px;
+}

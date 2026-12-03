@@ -18,6 +18,7 @@ class LayersPanel;
 class NewCanvasPanel;
 class StatusBar;
 class ToolHeaderBar;
+class ColorPickerPanel;
 class ToolRail;
 
 // The editor window, laid out as the original (ContentView.swift): tool options across the top, tools down the
@@ -31,6 +32,7 @@ public:
     CanvasView* canvas() const { return canvas_; }
     LayersPanel* layersPanel() const { return layers_; }
     ToolHeaderBar* toolHeader() const { return header_; }
+    ColorPickerPanel* colorPickerPanel() const { return picker_; }
     void selectTool(Tool tool);
     // Opens a project folder or imports image files, as dropping them on the window does.
     void openPaths(const QStringList& paths);
@@ -59,6 +61,7 @@ private:
 
     EditorSession* session_ = nullptr;
     ToolHeaderBar* header_ = nullptr;
+    ColorPickerPanel* picker_ = nullptr;
     ToolRail* rail_ = nullptr;
     CanvasView* canvas_ = nullptr;
     NewCanvasPanel* welcome_ = nullptr;

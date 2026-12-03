@@ -4,6 +4,7 @@
 #include "document/EditorSession.h"
 #include "render/CanvasView.h"
 #include "theme/Theme.h"
+#include "ui/ColorPalette.h"
 #include "ui/LayersPanel.h"
 #include "ui/NewCanvasPanel.h"
 #include "ui/StatusBar.h"
@@ -105,6 +106,22 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), session_(new Edit
 
     canvas_->setSession(session_);
     header_->setSession(session_);
+    rail_->setPalette(new PaletteSwatches(session_, rail_));
+    // The Color Picker floats beside the window, first centered on the canvas, then wherever it was left.
+    connect(session_, &EditorSession::colorPickerChanged, this, [this] {
+        if (!session_->colorPicker()) return;
+        if (!picker_) {
+            picker_ = new ColorPickerPanel(session_, this);
+            picker_->adjustSize();
+            const QPoint center = canvas_->mapToGlobal(canvas_->rect().center());
+            picker_->move(center - QPoint(picker_->width() / 2, picker_->height() / 2));
+        }
+        picker_->sync();
+        if (!picker_->isVisible()) {
+            picker_->show();
+            picker_->raise();
+        }
+    });
     connect(canvas_, &CanvasView::penSeen, header_, [this] { header_->setPenSeen(true); });
     // A stroke the active layer can't take: explained in a sheet, as the original's alert. Not modal to the app, so
     // painting simply stops.
@@ -416,6 +433,15 @@ void MainWindow::buildMenus() {
         });
         addAction(action);
     }
+    // D and X: default colors and swap.
+    auto* resetColors = new QAction(this);
+    resetColors->setShortcut(QKeySequence(Qt::Key_D));
+    connect(resetColors, &QAction::triggered, session_, &EditorSession::resetPaletteColors);
+    addAction(resetColors);
+    auto* swapColors = new QAction(this);
+    swapColors->setShortcut(QKeySequence(Qt::Key_X));
+    connect(swapColors, &QAction::triggered, session_, &EditorSession::swapPaletteColors);
+    addAction(swapColors);
     auto* eraser = new QAction(this);
     eraser->setShortcut(QKeySequence(Qt::Key_E));
     eraser->setShortcutContext(Qt::WindowShortcut);

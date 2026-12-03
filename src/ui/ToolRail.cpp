@@ -22,6 +22,7 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent) {
     grid_->setVerticalSpacing(Theme::size(QStringLiteral("size.toolRail.rowSpacing")));
     outer->addLayout(grid_);
     outer->addStretch(1);
+    outer_ = outer;
 
     group_ = new QButtonGroup(this);
     group_->setExclusive(true);
@@ -60,10 +61,19 @@ void ToolRail::setCurrentTool(Tool tool) {
     }
 }
 
+void ToolRail::setPalette(QWidget* palette) {
+    palette_ = palette;
+    palette->setParent(this);
+    outer_->insertSpacing(1, Theme::size(QStringLiteral("size.toolRail.rowSpacing")));
+    outer_->insertWidget(2, palette, 0, Qt::AlignHCenter | Qt::AlignTop);
+}
+
 int ToolRail::heightFor(int columns) const {
     const int rows = int((buttons_.size() + columns - 1) / columns);
+    const int spacing = Theme::size(QStringLiteral("size.toolRail.rowSpacing"));
     return Theme::size(QStringLiteral("size.toolRail.paddingTop")) + Theme::size(QStringLiteral("size.toolRail.paddingBottom")) +
-           rows * Theme::size(QStringLiteral("size.toolRail.button")) + (rows - 1) * Theme::size(QStringLiteral("size.toolRail.rowSpacing"));
+           rows * Theme::size(QStringLiteral("size.toolRail.button")) + (rows - 1) * spacing +
+           (palette_ ? spacing + palette_->sizeHint().height() : 0);
 }
 
 void ToolRail::layoutButtons(int columns) {

@@ -156,3 +156,55 @@ std::optional<QPointF> EditorSession::shiftLineStart() const {
 }
 
 } // namespace pe
+
+namespace pe {
+
+// MARK: - Colors
+
+void EditorSession::setPaletteColor(const QColor& color, bool background) {
+    if (!canEditPalette() || !color.isValid()) return;
+    const QColor rgb(color.toRgb().red(), color.toRgb().green(), color.toRgb().blue());
+    if (background) {
+        if (backgroundColor_ == rgb) return;
+        backgroundColor_ = rgb;
+    } else {
+        if (brushSettings_.color == rgb) return;
+        brushSettings_.color = rgb;
+        emit brushSettingsChanged();
+    }
+    emit paletteChanged();
+}
+
+void EditorSession::swapPaletteColors() {
+    if (!canEditPalette()) return;
+    const QColor old = brushSettings_.color;
+    setPaletteColor(backgroundColor_, false);
+    setPaletteColor(old, true);
+}
+
+void EditorSession::resetPaletteColors() {
+    if (!canEditPalette()) return;
+    setPaletteColor(Qt::black, false);
+    setPaletteColor(Qt::white, true);
+}
+
+void EditorSession::openColorPicker(bool background) {
+    if (!canEditPalette()) return;
+    colorPicker_ = std::make_unique<ColorPickerState>(background, background ? backgroundColor_ : brushSettings_.color);
+    emit colorPickerChanged();
+}
+
+void EditorSession::closeColorPicker(bool commit) {
+    if (!colorPicker_) return;
+    const std::unique_ptr<ColorPickerState> picker = std::move(colorPicker_);
+    if (commit) setPaletteColor(picker->color(), picker->background());
+    emit colorPickerChanged();
+}
+
+void EditorSession::sampleIntoColorPicker(const QColor& color) {
+    if (!colorPicker_ || !color.isValid()) return;
+    colorPicker_->pick(color);
+    emit colorPickerChanged();
+}
+
+} // namespace pe

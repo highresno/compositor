@@ -24,6 +24,7 @@ add_library(pe_core STATIC
     src/document/TransformMath.cpp
     src/document/BrushStroke.cpp
     src/document/BrushActions.cpp
+    src/document/ColorPicker.cpp
     src/document/Viewport.cpp
 )
 target_include_directories(pe_core PUBLIC src)
@@ -43,6 +44,7 @@ set(UI_SOURCES
     src/ui/ToolRail.cpp
     src/ui/ToolHeaderBar.cpp
     src/ui/Controls.cpp
+    src/ui/ColorPalette.cpp
     src/ui/LayersPanel.cpp
     src/ui/LayerList.cpp
     src/ui/StatusBar.cpp

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "document/BrushStroke.h"
+#include "document/ColorPicker.h"
 #include "document/Document.h"
 #include "document/History.h"
 #include "document/TransformMath.h"
@@ -167,6 +168,19 @@ public:
     // Where a Shift-click paints a straight line from: the end of the last stroke on the same layer.
     std::optional<QPointF> shiftLineStart() const;
 
+    // MARK: Colors (ColorPalette.swift). The foreground color is the Brush's.
+    QColor foregroundColor() const { return brushSettings_.color; }
+    QColor backgroundColor() const { return backgroundColor_; }
+    bool canEditPalette() const { return !brush_; }
+    void setPaletteColor(const QColor& color, bool background);
+    void swapPaletteColors();  // X
+    void resetPaletteColors(); // D: black and white
+    // The Color Picker on a swatch: one at a time; the canvas samples into it while it's open.
+    ColorPickerState* colorPicker() const { return colorPicker_.get(); }
+    void openColorPicker(bool background);
+    void closeColorPicker(bool commit);
+    void sampleIntoColorPicker(const QColor& color);
+
     // Where a new layer goes: just above the active layer, or at the top of an active folder.
     static int newLayerIndex(const Document& document);
     // A layer put between a clipping base and its clipped layers joins the clipping group.
@@ -184,6 +198,8 @@ signals:
     void brushPainted(const QRectF& documentRect); // A stroke in progress changed this part of the canvas.
     void paintRefused(const QString& message);
     void brushSettingsChanged();
+    void paletteChanged();
+    void colorPickerChanged(); // Opened, closed, or its color moved.
 
 private:
     std::optional<Document> document_;
@@ -202,6 +218,8 @@ private:
     QList<double> snapX_, snapY_;
     std::optional<std::pair<int, qint64>> pendingOpacityDigit_;
     BrushSettings brushSettings_;
+    QColor backgroundColor_ = Qt::white;
+    std::unique_ptr<ColorPickerState> colorPicker_;
     bool brushErasing_ = false;
     std::shared_ptr<BrushStroke> brush_;
     std::optional<QPointF> brushAnchor_, brushPointer_;

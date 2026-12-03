@@ -6,6 +6,7 @@
 #include "render/CanvasView.h"
 #include "theme/Theme.h"
 #include "ui/LayerList.h"
+#include "ui/ColorPalette.h"
 #include "ui/LayersPanel.h"
 #include "ui/MainWindow.h"
 #include "ui/ToolHeaderBar.h"
@@ -14,6 +15,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QToolButton>
 #include <QtTest>
 
@@ -261,6 +263,36 @@ private slots:
         QVERIFY(box->text().contains(QStringLiteral("hidden")));
         shoot(window_.get(), "brush-refused");
         box->accept();
+    }
+
+    void swatchesOpenThePickerAndTheCanvasSamples() {
+        addPixels(session(), "Green", QRectF(100, 100, 50, 50), QColor(0, 200, 0));
+        auto* swatches = window_->findChild<PaletteSwatches*>();
+        QVERIFY(swatches && swatches->isVisible());
+        // The foreground swatch is at the top left.
+        QTest::mouseClick(swatches, Qt::LeftButton, {}, QPoint(swatches->width() / 2 - 10, 6));
+        QVERIFY(session().colorPicker());
+        QVERIFY(!session().colorPicker()->background());
+        QTRY_VERIFY(window_->colorPickerPanel() && window_->colorPickerPanel()->isVisible());
+        CanvasView* canvas = window_->canvas();
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, canvas->viewPoint(QPointF(120, 120)).toPoint());
+        QCOMPARE(session().colorPicker()->color(), QColor(0, 200, 0));
+        window_->colorPickerPanel()->grab().save(qEnvironmentVariable("PE_TEST_SHOTS", QStringLiteral("/tmp")) + "/color-picker.png");
+        auto* hex = window_->colorPickerPanel()->findChild<QLineEdit*>(QStringLiteral("PickerHexField"));
+        QCOMPARE(hex->text(), QString("00C800"));
+        QPushButton* ok = nullptr;
+        for (QPushButton* button : window_->colorPickerPanel()->findChildren<QPushButton*>())
+            if (button->text() == QLatin1String("OK")) ok = button;
+        QTest::mouseClick(ok, Qt::LeftButton);
+        QVERIFY(!session().colorPicker());
+        QTRY_VERIFY(!window_->colorPickerPanel()->isVisible());
+        QCOMPARE(session().foregroundColor(), QColor(0, 200, 0));
+        shoot(window_.get(), "palette");
+        // X swaps, D resets.
+        QTest::keyClick(window_.get(), Qt::Key_X);
+        QCOMPARE(session().backgroundColor(), QColor(0, 200, 0));
+        QTest::keyClick(window_.get(), Qt::Key_D);
+        QCOMPARE(session().foregroundColor(), QColor(Qt::black));
     }
 
 private:

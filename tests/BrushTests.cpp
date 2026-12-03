@@ -1,6 +1,7 @@
 // The Brush and Eraser: tip shape, spacing, coverage, growing the layer, and the session's strokes.
 
 #include "document/BrushStroke.h"
+#include "document/ColorPicker.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
 
@@ -261,6 +262,66 @@ private slots:
         settings.diameter = 1e9;
         session.setBrushSettings(settings);
         QCOMPARE(session.brushSettings().diameter, 2000.0);
+    }
+
+    void hexAndHSB() {
+        QCOMPARE(colorHex(QColor(255, 128, 0)), QString("FF8000"));
+        QCOMPARE(*colorFromHex("#f80"), QColor(255, 136, 0));
+        QVERIFY(!colorFromHex("12345"));
+        QCOMPARE(*colorFromTypedHex("FF8"), QColor(255, 128, 0));
+        QVERIFY(!colorFromTypedHex("xyz"));
+        const PickerHSB orange = PickerHSB::of(QColor(255, 128, 0));
+        QVERIFY(std::abs(orange.hue - 30.1) < 0.1);
+        QCOMPARE(orange.rgb(), QColor(255, 128, 0));
+        // Gray keeps the hue it had, black the saturation.
+        PickerHSB kept = orange;
+        kept.setRGB(QColor(128, 128, 128));
+        QCOMPARE(kept.hue, orange.hue);
+        kept = orange;
+        kept.setRGB(Qt::black);
+        QCOMPARE(kept.saturation, orange.saturation);
+    }
+
+    void pickerFieldsFollowEachOther() {
+        ColorPickerState picker(false, QColor(10, 20, 30));
+        QCOMPARE(picker.hexDraft(), QString("0A141E"));
+        picker.editChannel(ColorPickerState::Channel::Red, "2");
+        QCOMPARE(picker.channelDraft(ColorPickerState::Channel::Red), QString("2")); // The field being typed in keeps its text.
+        QCOMPARE(picker.color(), QColor(2, 20, 30));
+        QCOMPARE(picker.hexDraft(), QString("02141E"));
+        picker.editHex("FF");
+        QCOMPARE(picker.color(), QColor(255, 0, 0));
+        QCOMPARE(picker.hexDraft(), QString("FF"));
+        QCOMPARE(picker.channelDraft(ColorPickerState::Channel::Red), QString("255"));
+        picker.finishEditingHex();
+        QCOMPARE(picker.hexDraft(), QString("FF0000")); // "FF" isn't a whole color: the field shows the color.
+        picker.setChannel(ColorPickerState::Channel::Green, 300);
+        QCOMPARE(picker.color(), QColor(255, 255, 0));
+        QCOMPARE(picker.original(), QColor(10, 20, 30));
+    }
+
+    void palette() {
+        EditorSession session;
+        QSignalSpy changed(&session, &EditorSession::paletteChanged);
+        session.setPaletteColor(Qt::red, false);
+        QCOMPARE(session.brushSettings().color, QColor(Qt::red));
+        session.swapPaletteColors();
+        QCOMPARE(session.foregroundColor(), QColor(Qt::white));
+        QCOMPARE(session.backgroundColor(), QColor(Qt::red));
+        session.resetPaletteColors();
+        QCOMPARE(session.foregroundColor(), QColor(Qt::black));
+        QCOMPARE(session.backgroundColor(), QColor(Qt::white));
+        QVERIFY(changed.count() >= 4);
+        session.openColorPicker(true);
+        QVERIFY(session.colorPicker() && session.colorPicker()->background());
+        session.sampleIntoColorPicker(QColor(1, 2, 3));
+        session.closeColorPicker(false);
+        QCOMPARE(session.backgroundColor(), QColor(Qt::white));
+        session.openColorPicker(true);
+        session.sampleIntoColorPicker(QColor(1, 2, 3));
+        session.closeColorPicker(true);
+        QVERIFY(!session.colorPicker());
+        QCOMPARE(session.backgroundColor(), QColor(1, 2, 3));
     }
 
     void refusals() {

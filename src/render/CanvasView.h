@@ -110,6 +110,8 @@ private:
     QPointF dragLabelPoint_;
     QPointF hoverPoint_;
     bool painting_ = false;
+    bool sampling_ = false; // Dragging on the canvas with the Color Picker open.
+    void sampleColor(QPointF point);
     bool penSeen_ = false;
     struct TipDrag {
         QPointF start;

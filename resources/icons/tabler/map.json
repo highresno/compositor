@@ -45,6 +45,7 @@
     "link": "link.svg",
     "layers": "stack-2.svg",
     "filter.none": "filter-off.svg",
-    "pen.pressure": "pencil.svg"
+    "pen.pressure": "pencil.svg",
+    "colors.swap": "arrows-left-right.svg"
   }
 }

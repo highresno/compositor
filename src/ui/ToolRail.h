@@ -8,6 +8,7 @@
 class QButtonGroup;
 class QGridLayout;
 class QToolButton;
+class QVBoxLayout;
 
 namespace pe {
 
@@ -19,6 +20,8 @@ public:
     explicit ToolRail(QWidget* parent = nullptr);
 
     void setCurrentTool(Tool tool);
+    // The color swatches, under the tools.
+    void setPalette(QWidget* palette);
 
 signals:
     void toolSelected(Tool tool);
@@ -35,6 +38,8 @@ private:
     QButtonGroup* group_ = nullptr;
     QList<QToolButton*> buttons_;
     int columns_ = 0;
+    QWidget* palette_ = nullptr;
+    QVBoxLayout* outer_ = nullptr;
 };
 
 } // namespace pe
