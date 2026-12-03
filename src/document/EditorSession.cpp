@@ -186,6 +186,8 @@ void EditorSession::resetEditing() {
     opacityEditLayer_ = QUuid();
     blendPreview_.reset();
     brush_.reset();
+    lassoDraft_.reset();
+    selectionMoveOrigin_.reset();
     brushAnchor_.reset();
     brushPointer_.reset();
     lastBrushPoint_.reset();
@@ -194,6 +196,8 @@ void EditorSession::resetEditing() {
 
 void EditorSession::undo() {
     endBrushStroke();
+    endSelectionMove();
+    cancelLasso();
     commitTransform();
     finishOpacityEdit();
     if (!document_ || editDepth_ > 0 || !history_.canUndo()) return;
@@ -204,6 +208,8 @@ void EditorSession::undo() {
 
 void EditorSession::redo() {
     endBrushStroke();
+    endSelectionMove();
+    cancelLasso();
     commitTransform();
     finishOpacityEdit();
     if (!document_ || editDepth_ > 0 || !history_.canRedo()) return;

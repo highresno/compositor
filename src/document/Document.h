@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document/Selection.h"
+
 #include "document/BlendMode.h"
 
 #include <QImage>
@@ -85,6 +87,8 @@ struct Document {
     QList<Guide> guides;
     QUuid activeLayerID;
     QJsonObject extra;   // Top-level manifest fields not modelled above.
+    // Part of the document so undo covers selection changes; not saved.
+    std::optional<Selection> selection;
 
     friend bool operator==(const Document&, const Document&) = default;
 

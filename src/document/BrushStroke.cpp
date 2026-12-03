@@ -36,20 +36,29 @@ BrushStroke::BrushStroke(const Layer& layer, QSize canvas, const BrushSettings& 
     if (!layer.isGroup) setUp(layer, canvas, settings, nullptr);
 }
 
-BrushStroke BrushStroke::onMask(const Layer& layer, QSize canvas, const BrushSettings& settings) {
-    BrushStroke stroke;
-    if (!layer.mask || layer.mask->pixels.isNull()) return stroke;
+QSize layerPixelGrid(const Layer& layer) {
+    return layer.image.isNull()
+               ? QSize(std::max(1, qRound(layer.transform.size.width())), std::max(1, qRound(layer.transform.size.height())))
+               : layer.image.size();
+}
+
+QImage expandedMaskPixels(const Layer& layer) {
+    if (!layer.mask || layer.mask->pixels.isNull()) return {};
     QImage pixels = layer.mask->pixels.convertToFormat(QImage::Format_Grayscale8);
     if (pixels.size() == QSize(1, 1)) {
-        // A uniform mask can't hold a stroke; it gets the layer's pixel grid first.
-        const QSize grid = layer.image.isNull()
-                               ? QSize(std::max(1, qRound(layer.transform.size.width())), std::max(1, qRound(layer.transform.size.height())))
-                               : layer.image.size();
         const int value = qGray(pixels.pixel(0, 0));
-        pixels = QImage(grid, QImage::Format_Grayscale8);
-        if (pixels.isNull()) return stroke;
+        pixels = QImage(layerPixelGrid(layer), QImage::Format_Grayscale8);
+        if (pixels.isNull()) return {};
         pixels.fill(QColor(value, value, value));
     }
+    return pixels;
+}
+
+BrushStroke BrushStroke::onMask(const Layer& layer, QSize canvas, const BrushSettings& settings) {
+    BrushStroke stroke;
+    // A uniform mask can't hold a stroke; it gets the layer's pixel grid first.
+    const QImage pixels = expandedMaskPixels(layer);
+    if (pixels.isNull()) return stroke;
     stroke.setUp(layer, canvas, settings, &pixels);
     return stroke;
 }
@@ -285,7 +294,7 @@ void BrushStroke::publish() {
             uchar* dst = image_.scanLine(y);
             const quint16* cov = coverage_.data() + size_t(y) * size_t(width);
             for (int x = dirty.left(); x <= dirty.right(); ++x) {
-                const double a = cov[x] / 65535.0 * opacity;
+                const double a = cov[x] ? cov[x] / 65535.0 * opacity * selectionAt(x, y) : 0.0;
                 dst[x] = a <= 0 ? src[x] : uchar(std::lround(paint * a + src[x] * (1 - a)));
             }
         }
@@ -296,7 +305,7 @@ void BrushStroke::publish() {
             QRgb* dst = reinterpret_cast<QRgb*>(image_.scanLine(y));
             const quint16* cov = coverage_.data() + size_t(y) * size_t(width);
             for (int x = dirty.left(); x <= dirty.right(); ++x) {
-                const double a = cov[x] / 65535.0 * opacity;
+                const double a = cov[x] ? cov[x] / 65535.0 * opacity * selectionAt(x, y) : 0.0;
                 const QRgb s = src[x];
                 if (a <= 0) {
                     dst[x] = s;
@@ -320,7 +329,7 @@ void BrushStroke::publish() {
             QRgba64* dst = reinterpret_cast<QRgba64*>(image_.scanLine(y));
             const quint16* cov = coverage_.data() + size_t(y) * size_t(width);
             for (int x = dirty.left(); x <= dirty.right(); ++x) {
-                const double a = cov[x] / 65535.0 * opacity;
+                const double a = cov[x] ? cov[x] / 65535.0 * opacity * selectionAt(x, y) : 0.0;
                 const QRgba64 s = src[x];
                 if (a <= 0) {
                     dst[x] = s;

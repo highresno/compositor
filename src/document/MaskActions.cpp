@@ -2,6 +2,7 @@
 // LiveLayerMask.swift).
 
 #include "document/EditorSession.h"
+#include "document/Flatten.h"
 
 #include <algorithm>
 
@@ -28,13 +29,30 @@ void EditorSession::selectLayerTarget(const QUuid& id, bool mask) {
 void EditorSession::addLayerMask(bool revealing) {
     if (!canEditMask() || activeLayer()->mask) return;
     finishOpacityEdit();
-    const QUuid id = activeLayer()->id;
+    const Layer& layer = *activeLayer();
+    const QUuid id = layer.id;
     LayerMask mask;
-    mask.pixels = QImage(1, 1, QImage::Format_Grayscale8);
-    mask.pixels.fill(revealing ? QColor(Qt::white) : QColor(Qt::black));
+    const auto clip = currentSelectionClip();
+    if (clip) {
+        // With a selection, as Photoshop's Add Layer Mask: Reveal Selection (white inside, black outside) or, with Alt,
+        // Hide Selection, on the layer's own pixel grid. The selection is used up in the same step.
+        mask.pixels = QImage(layerPixelGrid(layer), QImage::Format_Grayscale8);
+        if (mask.pixels.isNull()) return;
+        mask.pixels.fill(revealing ? QColor(Qt::black) : QColor(Qt::white));
+        const double inside = revealing ? 255 : 0, outside = 255 - inside;
+        forEachCovered(mask.pixels.size(), layerToDocument(layer.transform, mask.pixels.size()), *clip, [&](int x, int y, double c) {
+            mask.pixels.scanLine(y)[x] = uchar(std::lround(inside * c + outside * (1 - c)));
+        });
+    } else {
+        mask.pixels = QImage(1, 1, QImage::Format_Grayscale8);
+        mask.pixels.fill(revealing ? QColor(Qt::white) : QColor(Qt::black));
+    }
     maskTarget_ = id;
-    edit(revealing ? QStringLiteral("Add Reveal-All Mask") : QStringLiteral("Add Hide-All Mask"), [&](Document& doc) {
-        if (Layer* layer = doc.layer(id)) layer->mask = mask;
+    const QString label = clip ? (revealing ? QStringLiteral("Reveal Selection") : QStringLiteral("Hide Selection"))
+                               : (revealing ? QStringLiteral("Add Reveal-All Mask") : QStringLiteral("Add Hide-All Mask"));
+    edit(label, [&](Document& doc) {
+        if (Layer* target = doc.layer(id)) target->mask = mask;
+        if (clip) doc.selection.reset();
     });
     emit paletteChanged();
 }
@@ -106,13 +124,38 @@ void EditorSession::invertPixels() {
         return;
     }
     finishOpacityEdit();
-    const QUuid id = activeLayer()->id;
+    const Layer& active = *activeLayer();
+    const QUuid id = active.id;
     const bool mask = isMaskSelected();
+    const auto clip = currentSelectionClip();
+    // A uniform 1×1 mask can't hold a partial selection; it gets the layer's pixel grid first.
+    QImage original = mask ? (clip ? expandedMaskPixels(active) : active.mask->pixels.convertToFormat(QImage::Format_Grayscale8)) : active.image;
+    QImage result = inverted(original);
+    if (clip) {
+        // Only inside the selection: the inverse over the original through the selection's coverage.
+        QImage blended = original.convertToFormat(result.format());
+        const QTransform toDocument = layerToDocument(active.transform, original.size());
+        const int channels = result.depth() / 8;
+        if (result.depth() > 32) {
+            forEachCovered(result.size(), toDocument, *clip, [&](int x, int y, double c) {
+                const quint16* in = reinterpret_cast<const quint16*>(result.constScanLine(y)) + x * 4;
+                quint16* out = reinterpret_cast<quint16*>(blended.scanLine(y)) + x * 4;
+                for (int i = 0; i < 4; ++i) out[i] = quint16(std::lround(in[i] * c + out[i] * (1 - c)));
+            });
+        } else {
+            forEachCovered(result.size(), toDocument, *clip, [&](int x, int y, double c) {
+                const uchar* in = result.constScanLine(y) + x * channels;
+                uchar* out = blended.scanLine(y) + x * channels;
+                for (int i = 0; i < channels; ++i) out[i] = uchar(std::lround(in[i] * c + out[i] * (1 - c)));
+            });
+        }
+        result = blended;
+    }
     edit(mask ? QStringLiteral("Invert Mask") : QStringLiteral("Invert"), [&](Document& doc) {
         Layer* layer = doc.layer(id);
         if (!layer) return;
-        if (mask) layer->mask->pixels = inverted(layer->mask->pixels.convertToFormat(QImage::Format_Grayscale8));
-        else layer->image = inverted(layer->image);
+        if (mask) layer->mask->pixels = result;
+        else layer->image = result;
     });
 }
 

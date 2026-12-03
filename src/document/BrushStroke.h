@@ -35,6 +35,11 @@ struct BrushSettings {
     static constexpr double maxDiameter = 2100;
 };
 
+// The pixel grid a layer is painted on: its image's, or one pixel per document pixel for a blank layer or folder.
+QSize layerPixelGrid(const Layer& layer);
+// The layer's mask as 8-bit gray on its own grid; a uniform 1×1 mask is first given the layer's pixel grid.
+QImage expandedMaskPixels(const Layer& layer);
+
 // Soft-brush falloff between the hardness radius (u = 0) and the rim (u = 1): a Gaussian that reaches zero at the rim.
 double brushFalloff(double u);
 
@@ -52,6 +57,9 @@ public:
     bool isMask() const { return mask_; }
     const BrushSettings& settings() const { return settings_; }
     QUuid layerID() const { return layerID_; }
+
+    // Limits the stroke to the document selection's coverage.
+    void setSelectionClip(SelectionClip clip) { selection_ = std::move(clip); }
 
     void append(QPointF documentPoint, double pressure = 1);
     // Replaces the provisional straight end with the stroke's final curve piece.
@@ -79,6 +87,9 @@ private:
     void drawTail(QPointF from, QPointF to, double pressure);
     void removeTail();
     void publish();
+    double selectionAt(int x, int y) const {
+        return selection_ ? selection_->at(pixelToDocument_.map(QPointF(x + 0.5, y + 0.5))) : 1.0;
+    }
     QRect gridRect(const QRectF& documentRect) const;
     QRectF documentRect(const QRect& gridRect) const;
 
@@ -119,6 +130,7 @@ private:
         double distanceToNext;
     };
     std::optional<Tail> tail_;
+    std::optional<SelectionClip> selection_;
 };
 
 } // namespace pe

@@ -19,6 +19,8 @@ QString EditorSession::paintRefusal() const {
     if (!document_->isEffectivelyVisible(*layer)) return tr("“%1” is hidden, or inside a hidden folder. Show it to paint on it.").arg(layer->name);
     if (mask && !layer->mask->enabled) return tr("The layer mask is turned off. Shift-click its thumbnail to turn it on, then paint.");
     if (!mask && layer->hasAdjustment()) return tr("“%1” is an adjustment layer, with no pixels to paint. Paint on its mask instead.").arg(layer->name);
+    if (document_->selection && document_->selection->isEmpty())
+        return tr("Nothing is selected, so there’s nowhere to paint. Choose Select › Deselect (Ctrl+D) to paint anywhere.");
     return {};
 }
 
@@ -40,6 +42,7 @@ bool EditorSession::beginBrushStroke(QPointF point, double pressure, double zoom
     auto stroke = mask ? std::make_shared<BrushStroke>(BrushStroke::onMask(*activeLayer(), document_->size(), settings))
                        : std::make_shared<BrushStroke>(*activeLayer(), document_->size(), settings);
     if (!stroke->isValid()) return false;
+    if (auto clip = currentSelectionClip()) stroke->setSelectionClip(std::move(*clip));
     brush_ = stroke;
     brushPressure_ = std::isfinite(pressure) ? pressure : 1;
     appendToBrush(point, brushPressure_);

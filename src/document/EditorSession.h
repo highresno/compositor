@@ -188,6 +188,62 @@ public:
     bool releasesSelectedClipping() const;
     void toggleSelectedClipping();
 
+    // MARK: Selections (Selection.swift, SelectionEdits.swift). The selection is part of the document, so undo covers it.
+    const std::optional<Selection>& selection() const;
+    bool canEditSelection() const { return document_.has_value() && !brush_; }
+    // An outline being drawn, in document pixels: the Marquee's four corners (from `anchor`), the Lasso's points.
+    struct LassoDraft {
+        QList<QPointF> points;
+        std::optional<QPointF> cursor; // The Polygonal Lasso's rubber-band end.
+        SelectionMode mode = SelectionMode::Replace;
+        OutlineKind kind = OutlineKind::Freehand;
+        std::optional<QPointF> anchor; // The Marquee's starting corner (or center), whole pixels.
+    };
+    const std::optional<LassoDraft>& lassoDraft() const { return lassoDraft_; }
+    // The options bar's choices; the Marquee and Lasso remember their shapes while the app runs.
+    SelectionMode selectionModeChoice = SelectionMode::Replace;
+    OutlineKind marqueeKind = OutlineKind::Rectangle;
+    OutlineKind lassoKind = OutlineKind::Freehand;
+    bool selectionAntialiased = true;
+    int selectionModifyAmount = 1; // Size in the options bar, for Expand / Contract / Feather.
+    // Shift adds, Alt (with or without Shift) subtracts; otherwise the options bar's mode.
+    SelectionMode selectionMode(bool shift, bool alt) const {
+        return alt ? SelectionMode::Subtract : shift ? SelectionMode::Add : selectionModeChoice;
+    }
+    // What the options bar highlights: an outline in progress keeps its starting mode.
+    SelectionMode displayedSelectionMode(bool shift, bool alt) const { return lassoDraft_ ? lassoDraft_->mode : selectionMode(shift, alt); }
+    void beginLasso(QPointF point, SelectionMode mode, OutlineKind kind);
+    // Marquee drag, in whole pixels: `square` evens the sides, `fromCenter` grows the box about the anchor.
+    void dragMarquee(QPointF point, bool square, bool fromCenter);
+    void moveMarqueeAnchor(QPointF anchor); // Space held: the box moves without changing size.
+    void extendLasso(QPointF point);        // Points closer than a quarter pixel are skipped.
+    void moveLassoCursor(std::optional<QPointF> point);
+    void removeLastLassoPoint();            // Backspace in the Polygonal Lasso.
+    void cancelLasso();
+    // Closes the outline and combines it with the selection. A click that encloses nothing deselects in New mode.
+    void finishLasso();
+    void applySelection(const QPainterPath& shape, SelectionMode mode, const QString& name);
+    void setSelection(const std::optional<Selection>& value, const QString& name);
+    void selectAll();
+    void deselect();
+    void invertSelection();
+    // Dragging inside the selection in New mode moves the outline (never pixels): one undo step a drag.
+    bool canMoveSelection(QPointF point) const;
+    bool beginSelectionMove();
+    void moveSelection(QPointF offset); // From the drag's start, in whole pixels; not re-clipped.
+    void endSelectionMove();
+    bool isMovingSelection() const { return selectionMoveOrigin_.has_value(); }
+    void nudgeSelection(double dx, double dy);
+    bool canModifySelection() const;
+    void expandSelection(int amount);   // 1–500, "Expand Selection"
+    void contractSelection(int amount); // "Contract Selection"; past the middle leaves an empty selection
+    void featherSelection(int amount);  // Adds to the feather, up to 250
+    // Delete with a selection: pixels become transparent; on a mask the selection fills with the background color.
+    bool canClearSelectedPixels() const;
+    void clearSelectedPixels();
+    // The selection's coverage for an edit; nullopt with no selection.
+    std::optional<SelectionClip> currentSelectionClip() const;
+
     // MARK: Colors (ColorPalette.swift). The foreground color is the Brush's.
     QColor foregroundColor() const { return brushSettings_.color; }
     QColor backgroundColor() const { return backgroundColor_; }
@@ -220,6 +276,7 @@ signals:
     void brushSettingsChanged();
     void paletteChanged();
     void colorPickerChanged(); // Opened, closed, or its color moved.
+    void selectionDraftChanged(); // The outline being drawn changed.
 
 private:
     std::optional<Document> document_;
@@ -247,6 +304,9 @@ private:
     std::optional<QPointF> brushAnchor_, brushPointer_;
     double brushPressure_ = 1;
     std::optional<std::pair<QPointF, QUuid>> lastBrushPoint_;
+    std::optional<LassoDraft> lassoDraft_;
+    std::optional<Selection> selectionMoveOrigin_;
+    void resizeSelection(double delta, const QString& name);
     void appendToBrush(QPointF point, double pressure);
     void resetEditing();
     void changed(); // Tell the interface the document changed (now, or at the end of an open step).
