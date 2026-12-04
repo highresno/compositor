@@ -46,6 +46,10 @@ jobs:
           if ("${{ github.ref }}" -eq 'refs/heads/experimental') {
             $channel = 'experimental'; $build = '${{ github.run_number }}'
             $version = "$base.$build"; $shown = "$base (Experimental $build)"
+          } elseif ("${{ github.event_name }}" -eq 'pull_request') {
+            # A pull request's build, for the launcher: numbered like Experimental, on no update channel.
+            $channel = ''; $build = '${{ github.run_number }}'
+            $version = "$base.$build"; $shown = "$base (PR #${{ github.event.pull_request.number }}, build $build)"
           } else {
             $channel = 'stable'; $build = ''; $version = $base; $shown = $base
           }
@@ -90,9 +94,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item build/release/PhotoEditor.exe, build/release/photoeditor-mcp.exe dist/
+          Copy-Item build/release/PhotoEditor.exe, build/release/photoeditor-mcp.exe, build/release/PhotoEditorLauncher.exe dist/
           Copy-Item onnxruntime/runtimes/win-x64/native/onnxruntime.dll dist/
           windeployqt --release --no-translations --no-opengl-sw dist/PhotoEditor.exe
+          windeployqt --release --no-translations --no-opengl-sw dist/PhotoEditorLauncher.exe
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist/
 
       - name: Sign
@@ -105,8 +110,24 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           [IO.File]::WriteAllBytes("$PWD/cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          signtool sign /f cert.pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 dist/PhotoEditor.exe dist/photoeditor-mcp.exe
+          signtool sign /f cert.pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 dist/PhotoEditor.exe dist/photoeditor-mcp.exe dist/PhotoEditorLauncher.exe
           Remove-Item cert.pfx
+
+      - name: Portable archives
+        shell: pwsh
+        run: |
+          # What the launcher installs side by side (docs/launcher.md): the app as a zip, without the launcher; and the
+          # launcher on its own. Windows' tar writes zip.
+          $brand = Get-Content resources/brand/brand.json -Raw | ConvertFrom-Json
+          $tar = "$env:SystemRoot\System32\tar.exe"
+          New-Item -ItemType Directory -Force portable, launcher, launcher-dist | Out-Null
+          & $tar -a -c -f "portable/$($brand.displayName)-$($env:PE_APP_VERSION)-windows.zip" -C dist --exclude PhotoEditorLauncher.exe .
+          if ($LASTEXITCODE -ne 0) { throw "The portable archive couldn't be made" }
+          Copy-Item dist/PhotoEditorLauncher.exe, LICENSE, THIRD_PARTY_NOTICES.md launcher-dist/
+          windeployqt --release --no-translations --no-opengl-sw launcher-dist/PhotoEditorLauncher.exe
+          & $tar -a -c -f "launcher/$($brand.displayName)-Launcher-windows.zip" -C launcher-dist .
+          if ($LASTEXITCODE -ne 0) { throw "The launcher's archive couldn't be made" }
+          Get-ChildItem portable, launcher | ForEach-Object { "$($_.Name) $($_.Length) bytes" }
 
       - name: Installer
         shell: pwsh
@@ -141,6 +162,10 @@ jobs:
           $p = Start-Process -FilePath dist/PhotoEditor.exe -ArgumentList '--screenshot', "$PWD/screenshot.png" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "The app exited with code $($p.ExitCode)" }
           if (-not (Test-Path screenshot.png)) { throw "No screenshot was written" }
+          # The launcher, from the releases in tests/data instead of GitHub's.
+          $p = Start-Process -FilePath launcher-dist/PhotoEditorLauncher.exe -ArgumentList '--releases', "$PWD/tests/data/launcher-releases.json", '--library', "$env:RUNNER_TEMP/launcher-versions", '--screenshot', "$PWD/screenshot-launcher.png" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The launcher exited with code $($p.ExitCode)" }
+          if (-not (Test-Path screenshot-launcher.png)) { throw "The launcher wrote no screenshot" }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -155,7 +180,19 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: screenshot
-          path: screenshot.png
+          path: |
+            screenshot.png
+            screenshot-launcher.png
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoEditor-windows-portable
+          path: portable/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoEditor-launcher-windows
+          path: launcher/
 
   # An approved build reaches its channel: after the build and every test passed, the installer becomes a GitHub
   # release of this repository and the channel's appcast on the `updates` branch lists it (docs/releasing.md).
@@ -184,6 +221,16 @@ jobs:
           name: PhotoEditor-windows-installer
           path: installer
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhotoEditor-windows-portable
+          path: portable
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhotoEditor-launcher-windows
+          path: launcher
+
       - name: What's new
         run: |
           # Experimental: the commits this push brought. Stable: the tag's message, else the commits since the last tag.
@@ -211,6 +258,11 @@ jobs:
                       -F prerelease=$pre -f body="$(cat changes.txt)" --jq .id)
           gh api -X POST "https://uploads.github.com/repos/$REPO/releases/$release/assets?name=$name" \
             -H 'Content-Type: application/octet-stream' --input "$file" > /dev/null
+          # The portable archive beside it, for the launcher.
+          for zip in portable/*.zip; do
+            gh api -X POST "https://uploads.github.com/repos/$REPO/releases/$release/assets?name=$(basename "$zip")" \
+              -H 'Content-Type: application/octet-stream' --input "$zip" > /dev/null
+          done
           echo "url=https://github.com/$REPO/releases/download/$tag/$name" >> "$GITHUB_ENV"
           echo "file=$file" >> "$GITHUB_ENV"
 
@@ -227,3 +279,56 @@ jobs:
             --length "$(stat -c %s "$file")" --sha256 "$(sha256sum "$file" | cut -d' ' -f1)" --changes changes.txt
           gh api -X PUT "repos/$REPO/contents/$feed" -f branch=updates -f message="$SHOWN" -f content="$(base64 -w0 "$feed")" \
             ${sha:+-f sha="$sha"} > /dev/null
+
+      - name: Launcher download
+        run: |
+          # The newest launcher at a fixed address: the `launcher` release (a pre-release, so it is never "latest"),
+          # its file replaced on every publish. docs/launcher.md links it.
+          bash packaging/launcher_release.sh launcher launcher/*.zip --name "Launcher" --body "The launcher, built with $SHOWN. Download the zip, unpack it anywhere and run PhotoEditorLauncher.exe: it installs and starts Stable, Experimental and pull request builds side by side."
+
+  # Each open pull request from this repository gets a build the launcher lists: the release `pr-<number>`, replaced on
+  # every push and removed when the pull request closes (pr-builds.yml).
+  publish-pr:
+    needs: build
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: pr-build-${{ github.event.pull_request.number }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+      PR: ${{ github.event.pull_request.number }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhotoEditor-windows-portable
+          path: portable
+
+      - name: What's new
+        run: |
+          # The pull request's own commits, as the update window's notes are made where the script is there.
+          git fetch -q origin "$HEAD_SHA" "$BASE_SHA" || true
+          if [ -f packaging/release_notes.py ]; then
+            python3 packaging/release_notes.py "$BASE_SHA..$HEAD_SHA" > changes.txt || true
+          fi
+          [ -s changes.txt ] || git log --no-merges --format='%s' "$BASE_SHA..$HEAD_SHA" | head -20 > changes.txt || true
+          [ -s changes.txt ] || echo "$PR_TITLE" > changes.txt
+          cat changes.txt
+
+      - name: Release
+        run: |
+          title=${PR_TITLE//-->/->}
+          meta=$(jq -cn --argjson pr "$PR" --arg branch "$BRANCH" --arg title "$title" '{pr: $pr, branch: $branch, title: $title}')
+          body="<!-- launcher $meta -->"$'\n'"$(cat changes.txt)"
+          bash packaging/launcher_release.sh "pr-$PR" portable/*.zip --name "PR #$PR: $title" --body "$body" --commit "$HEAD_SHA"
+

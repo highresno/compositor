@@ -58,8 +58,12 @@ jobs:
         run: |
           build/PhotoEditor --screenshot screenshot-linux.png
           test -f screenshot-linux.png
+          build/PhotoEditorLauncher --releases tests/data/launcher-releases.json --library "$RUNNER_TEMP/launcher-versions" --screenshot screenshot-launcher-linux.png
+          test -f screenshot-launcher-linux.png
 
       - uses: actions/upload-artifact@v4
         with:
           name: screenshot-linux
-          path: screenshot-linux.png
+          path: |
+            screenshot-linux.png
+            screenshot-launcher-linux.png

@@ -85,6 +85,12 @@
     "media.muted": "volume-off.svg",
     "settings.general": "settings.svg",
     "settings.shortcuts": "keyboard.svg",
-    "settings.updates": "circle-arrow-down.svg"
+    "settings.updates": "circle-arrow-down.svg",
+    "launcher.download": "download.svg",
+    "launcher.refresh": "refresh.svg",
+    "launcher.launch": "rocket.svg",
+    "launcher.web": "external-link.svg",
+    "launcher.pullRequest": "git-pull-request.svg",
+    "launcher.localBuild": "terminal-2.svg"
   }
 }

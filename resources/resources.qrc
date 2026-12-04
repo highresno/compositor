@@ -14,6 +14,12 @@
     <file>theme/tokens.json</file>
     <file>theme/app.qss</file>
     <file>icons/tabler/map.json</file>
+    <file>icons/tabler/download.svg</file>
+    <file>icons/tabler/refresh.svg</file>
+    <file>icons/tabler/rocket.svg</file>
+    <file>icons/tabler/external-link.svg</file>
+    <file>icons/tabler/git-pull-request.svg</file>
+    <file>icons/tabler/terminal-2.svg</file>
     <file>icons/tabler/vector-bezier-2.svg</file>
     <file>icons/tabler/pointer.svg</file>
     <file>icons/tabler/vector-spline.svg</file>

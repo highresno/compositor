@@ -465,3 +465,101 @@ QToolButton#AdjustmentSwatch {
 QWidget[appearanceRow="true"][picked="true"] {
     background: {{color.layer.selected}};
 }
+
+/* Launcher (src/launcher/LauncherWindow.cpp) */
+#LauncherRoot, #LauncherList, #LauncherNotes, #LauncherBuildPage {
+    background: {{color.surface.editor}};
+}
+
+#LauncherHeader {
+    min-height: {{size.toolHeader.height}}px;
+    max-height: {{size.toolHeader.height}}px;
+}
+
+#LauncherTitle {
+    font-size: {{font.size.title}}px;
+    font-weight: {{font.weight.title}};
+}
+
+#LauncherSection {
+    color: {{color.ink.muted}};
+    font-size: {{font.size.small}}px;
+    font-weight: {{font.weight.title}};
+}
+
+QFrame#LauncherRow {
+    background: {{color.launcher.row}};
+    border: 1px solid transparent;
+    border-radius: {{size.launcher.rowRadius}}px;
+}
+
+QFrame#LauncherRow:hover {
+    background: {{color.launcher.rowHover}};
+}
+
+QFrame#LauncherRow[selected="true"] {
+    background: {{color.launcher.rowSelected}};
+    border-color: {{color.launcher.rowSelectedBorder}};
+}
+
+#LauncherRowTitle {
+    font-weight: {{font.weight.title}};
+}
+
+#LauncherRowDetail, #LauncherStatus, #LauncherNotesMeta, #LauncherHint {
+    color: {{color.ink.muted}};
+    font-size: {{font.size.small}}px;
+}
+
+#LauncherRowBadge {
+    color: {{color.launcher.badge}};
+    font-size: {{font.size.small}}px;
+    font-weight: {{font.weight.title}};
+}
+
+QToolButton#LauncherHeaderButton, QToolButton#LauncherRowMenu {
+    background: transparent;
+    border: none;
+    border-radius: {{size.radius.button}}px;
+    padding: 4px;
+}
+
+QToolButton#LauncherHeaderButton:hover, QToolButton#LauncherRowMenu:hover {
+    background: {{color.control.hover}};
+}
+
+QToolButton#LauncherRowMenu::menu-indicator {
+    image: none;
+    width: 0;
+}
+
+QProgressBar#LauncherProgress {
+    background: {{color.control.pill}};
+    border: none;
+    border-radius: 2px;
+    max-height: {{size.launcher.progressHeight}}px;
+    min-height: {{size.launcher.progressHeight}}px;
+}
+
+QProgressBar#LauncherProgress::chunk {
+    background: {{color.accent}};
+    border-radius: 2px;
+}
+
+#LauncherNotesTitle {
+    font-size: {{font.size.heading}}px;
+    font-weight: {{font.weight.title}};
+}
+
+#LauncherNotesGroup {
+    font-weight: {{font.weight.title}};
+}
+
+QPlainTextEdit#LauncherLog {
+    background: {{color.launcher.log}};
+    border: none;
+    border-radius: {{size.radius.control}}px;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: {{font.size.small}}px;
+    padding: 6px;
+}

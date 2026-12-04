@@ -1,0 +1,117 @@
+[
+ {
+  "tag_name": "pr-7",
+  "name": "PR #7: Canvas overlays follow the pointer on scaled Windows displays",
+  "body": "<!-- launcher {\"pr\":7,\"branch\":\"claude/project-thread-pp0rt8\",\"title\":\"Canvas overlays follow the pointer on scaled Windows displays\"} -->\nFixed: Brush and selection outlines follow the pointer at 125 % and 150 % display scaling",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-04T07:40:00Z",
+  "html_url": "https://github.com/highresno/compositor/releases/tag/pr-7",
+  "assets": [
+   {
+    "name": "Compositor-0.1.0.152-windows.zip",
+    "size": 61234567,
+    "browser_download_url": "https://example.com/Compositor-0.1.0.152-windows.zip",
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "name": "Compositor-0.1.0.152-linux.tar.gz",
+    "size": 60234567,
+    "browser_download_url": "https://example.com/Compositor-0.1.0.152-linux.tar.gz",
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   }
+  ]
+ },
+ {
+  "tag_name": "pr-6",
+  "name": "PR #6: Smart objects: layers with a document inside",
+  "body": "<!-- launcher {\"pr\":6,\"branch\":\"claude/project-thread-s2p3jy\",\"title\":\"Smart objects: layers with a document inside\"} -->\nNew: Convert to Smart Object\nNew: Edit a smart object in its own tab\nImproved: Transforms of smart objects stay sharp",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-04T06:10:00Z",
+  "html_url": "https://github.com/highresno/compositor/releases/tag/pr-6",
+  "assets": [
+   {
+    "name": "Compositor-0.1.0.151-windows.zip",
+    "size": 61234567,
+    "browser_download_url": "https://example.com/Compositor-0.1.0.151-windows.zip",
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "name": "Compositor-0.1.0.151-linux.tar.gz",
+    "size": 60234567,
+    "browser_download_url": "https://example.com/Compositor-0.1.0.151-linux.tar.gz",
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   }
+  ]
+ },
+ {
+  "tag_name": "pr-5",
+  "name": "PR #5: Show a short What's new before updating",
+  "body": "<!-- launcher {\"pr\":5,\"branch\":\"claude/project-thread-endpg8\",\"title\":\"Show a short What's new before updating\"} -->\nNew: A short What's new before each update, grouped into New, Improved and Fixed",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-03T22:10:00Z",
+  "html_url": "https://github.com/highresno/compositor/releases/tag/pr-5",
+  "assets": [
+   {
+    "name": "Compositor-0.1.0.149-windows.zip",
+    "size": 61234567,
+    "browser_download_url": "https://example.com/Compositor-0.1.0.149-windows.zip",
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "name": "Compositor-0.1.0.149-linux.tar.gz",
+    "size": 60234567,
+    "browser_download_url": "https://example.com/Compositor-0.1.0.149-linux.tar.gz",
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   }
+  ]
+ },
+ {
+  "tag_name": "experimental-0.1.0.140",
+  "name": "0.1.0 (Experimental 140)",
+  "body": "New: PDF and Illustrator files open as paths, each page an artboard\nNew: Blender-style canvas navigation; F frames the canvas\nImproved: Variable stroke width with Pencil pen pressure\nFixed: SVG clip paths written before their groups",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-04T08:20:00Z",
+  "html_url": "https://github.com/highresno/compositor/releases/tag/experimental-0.1.0.140",
+  "assets": [
+   {
+    "name": "Compositor-0.1.0.140-windows.zip",
+    "size": 61234567,
+    "browser_download_url": "https://example.com/Compositor-0.1.0.140-windows.zip",
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "name": "Compositor-0.1.0.140-linux.tar.gz",
+    "size": 60234567,
+    "browser_download_url": "https://example.com/Compositor-0.1.0.140-linux.tar.gz",
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   }
+  ]
+ },
+ {
+  "tag_name": "experimental-0.1.0.134",
+  "name": "0.1.0 (Experimental 134)",
+  "body": "New: Variable stroke width",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-03T20:00:00Z",
+  "html_url": "https://github.com/highresno/compositor/releases/tag/experimental-0.1.0.134",
+  "assets": [
+   {
+    "name": "Compositor-0.1.0.134-windows.zip",
+    "size": 61234567,
+    "browser_download_url": "https://example.com/Compositor-0.1.0.134-windows.zip",
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "name": "Compositor-0.1.0.134-linux.tar.gz",
+    "size": 60234567,
+    "browser_download_url": "https://example.com/Compositor-0.1.0.134-linux.tar.gz",
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   }
+  ]
+ }
+]
