@@ -45,6 +45,9 @@ jobs:
         if: failure()
         shell: pwsh
         working-directory: build/release
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_FFMPEG_DECODING_HW_DEVICE_TYPES: none
         run: |
           # Each suite again, its log written to a file so nothing is lost if it ends abruptly.
           Get-ChildItem *Tests.exe | ForEach-Object {
@@ -54,7 +57,7 @@ jobs:
               if (Test-Path "$($_.BaseName).log") {
                 Get-Content "$($_.BaseName).log" | Select-String -Pattern 'FAIL!|Loc:|Actual|Expected|QFATAL|Totals' | Select-Object -First 40
                 "-- last lines:"
-                Get-Content "$($_.BaseName).log" -Tail 12
+                Get-Content "$($_.BaseName).log" -Tail 30
               }
             }
           }

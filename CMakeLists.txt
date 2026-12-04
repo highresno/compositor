@@ -354,4 +354,5 @@ if(PE_ONNXRUNTIME_RUNTIME AND WIN32)
                            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PE_ONNXRUNTIME_RUNTIME}" "$<TARGET_FILE_DIR:${target}>")
     endforeach()
 endif()
-set_tests_properties(InterfaceTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Movies decode in software: CI machines have no video hardware, and hardware decoding offscreen can fail or crash.
+set_tests_properties(InterfaceTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FFMPEG_DECODING_HW_DEVICE_TYPES=none")
