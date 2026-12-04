@@ -1237,7 +1237,7 @@ void MainWindow::buildToolbar() {
     connect(tabs_, &ProjectTabStrip::moveRequested, this, &MainWindow::moveProject);
     bar->addWidget(tabs_);
 
-    QPushButton* fit = pill(tr("Fit"), tr("Fit canvas in window (Ctrl+0)"), std::nullopt);
+    QPushButton* fit = pill(tr("Fit"), tr("Fit canvas in window (F)"), std::nullopt);
     QPushButton* actual = pill(tr("100%"), tr("Actual pixels (Ctrl+1)"), std::nullopt);
     QPushButton* in = pill(QString(), tr("Zoom in (Ctrl++)"), Icon::ZoomIn);
     QPushButton* out = pill(QString(), tr("Zoom out (Ctrl+-)"), Icon::ZoomOut);
@@ -1606,9 +1606,9 @@ void MainWindow::buildMenus() {
     }
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
-    add(view, tr("&Search Commands…"), {QKeySequence(Qt::CTRL | Qt::Key_F)}, &MainWindow::searchCommands, false);
+    add(view, tr("&Search Commands…"), {QKeySequence(Qt::CTRL | Qt::Key_Space)}, &MainWindow::searchCommands, false);
     // A plain F; a text field with focus takes the F first.
-    QAction* fullscreen = add(view, tr("Toggle &Fullscreen"), {QKeySequence(Qt::Key_F)}, &MainWindow::toggleCanvasOnly, true);
+    QAction* fullscreen = add(view, tr("Toggle &Fullscreen"), {QKeySequence(Qt::CTRL | Qt::Key_F)}, &MainWindow::toggleCanvasOnly, true);
     fullscreen->setCheckable(true);
     connect(fullscreen, &QAction::toggled, this, [fullscreen, this] {
         const QSignalBlocker blocker(fullscreen);
@@ -1629,11 +1629,12 @@ void MainWindow::buildMenus() {
         }
     }
     view->addSeparator();
-    add(view, tr("&Fit Canvas"), {QKeySequence(Qt::CTRL | Qt::Key_0)}, [this] { canvas_->fit(true); }, true);
+    add(view, tr("&Fit Canvas"), {QKeySequence(Qt::Key_F), QKeySequence(Qt::CTRL | Qt::Key_0)}, [this] { canvas_->fit(true); }, true);
     add(view, tr("&Actual Pixels"), {QKeySequence(Qt::CTRL | Qt::Key_1)}, [this] { canvas_->zoomToActualPixels(); }, true);
     add(view, tr("Zoom &In"), {QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)},
         [this] { canvas_->zoomByStep(1); }, true);
     add(view, tr("Zoom &Out"), {QKeySequence(Qt::CTRL | Qt::Key_Minus)}, [this] { canvas_->zoomByStep(-1); }, true);
+    add(view, tr("Zoom to &Selection"), {}, [this] { canvas_->frameSelected(); }, true)->setObjectName(QStringLiteral("zoomToSelection"));
     QAction* navigator = view->addAction(tr("&Navigator (300% and above)"));
     navigator->setCheckable(true);
     navigator->setChecked(QSettings().value(QStringLiteral("navigator/visible"), false).toBool());
@@ -1837,7 +1838,7 @@ void MainWindow::showSettings() {
     dialog->show();
 }
 
-// Search Commands (Ctrl+F): every menu command and tool, by name.
+// Search Commands (Ctrl+Space): every menu command and tool, by name.
 void MainWindow::searchCommands() {
     if (!palette_) palette_ = new CommandPalette(this);
     if (palette_->isVisible()) {

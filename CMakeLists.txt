@@ -94,6 +94,7 @@ add_library(pe_core STATIC
     src/document/AdjustmentJson.cpp
     src/document/AdjustmentActions.cpp
     src/document/Viewport.cpp
+    src/document/Navigation.cpp
     src/ml/Models.cpp
 )
 target_include_directories(pe_core PUBLIC src)

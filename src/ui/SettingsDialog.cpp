@@ -3,6 +3,7 @@
 #include "app/Brand.h"
 #include "app/Updater.h"
 #include "automation/AutomationProtocol.h"
+#include "document/Navigation.h"
 #include "icons/IconProvider.h"
 #include "theme/Theme.h"
 #include "ui/Controls.h"
@@ -182,6 +183,41 @@ QWidget* SettingsDialog::buildGeneral() {
     syncs_.append([appearance] { appearance->setCurrent(Theme::instance().mode() == ThemeMode::Dark ? 0 : 1); });
     appearanceRow->addWidget(appearance);
     look->addLayout(appearanceRow);
+
+    // How the mouse and keys move around the canvas: the original's controls, or Blender's.
+    QVBoxLayout* navigation = card(page, content);
+    auto* navigationRow = new QHBoxLayout;
+    auto* navigationText = new QVBoxLayout;
+    navigationText->setSpacing(3);
+    navigationText->addWidget(title(tr("Canvas Navigation"), content));
+    QLabel* navigationNote = note({}, content);
+    navigationNote->setObjectName(QStringLiteral("SettingsNavigationNote"));
+    navigationText->addWidget(navigationNote);
+    navigationRow->addLayout(navigationText, 1);
+    auto* preset = new SegmentedControl({tr("Standard"), tr("Blender")}, content);
+    preset->setObjectName(QStringLiteral("SettingsNavigation"));
+    preset->setAccessibleName(tr("Canvas Navigation"));
+    navigationRow->addWidget(preset, 0, Qt::AlignTop);
+    navigation->addLayout(navigationRow);
+    const auto describe = [navigationNote](NavigationPreset value) {
+        navigationNote->setText(
+            value == NavigationPreset::Blender
+                ? tr("Wheel zooms at the pointer; Ctrl+wheel and Shift+wheel scroll. Middle-drag pans, Ctrl+middle-drag zooms. "
+                     "F or Home frames the canvas, numpad . the selection; numpad + and − zoom, numpad 1, 2, 4, 8 pick a zoom "
+                     "(with Ctrl 1:2, 1:4, 1:8).")
+                : tr("Wheel scrolls; Ctrl+wheel zooms at the pointer. Middle-drag, Space-drag or the Hand tool pans. F frames the canvas."));
+    };
+    const auto syncNavigation = [preset, describe] {
+        preset->setCurrent(Navigation::preset() == NavigationPreset::Blender ? 1 : 0);
+        describe(Navigation::preset());
+    };
+    syncNavigation();
+    syncs_.append(syncNavigation);
+    connect(preset, &SegmentedControl::picked, this, [describe](int index) {
+        const NavigationPreset value = index == 1 ? NavigationPreset::Blender : NavigationPreset::Standard;
+        Navigation::setPreset(value);
+        describe(value);
+    });
 
     const QString name = Brand::current().displayName;
     QVBoxLayout* mcp = card(page, content);

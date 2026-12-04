@@ -15,7 +15,7 @@ namespace pe {
 class Shortcuts;
 class Updater;
 
-// Edit › Settings… (CompositorSettingsView.swift): General (appearance, Allow MCP control and connecting AI apps),
+// Edit › Settings… (CompositorSettingsView.swift): General (appearance, canvas navigation, Allow MCP control and connecting AI apps),
 // Shortcuts (the keyboard shortcuts list) and Updates, picked from the row of tabs along the top.
 class SettingsDialog : public QDialog {
     Q_OBJECT

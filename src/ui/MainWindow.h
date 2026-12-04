@@ -214,7 +214,7 @@ private:
     bool loadingViewOptions_ = false;
     bool savedTransformControls_ = true;
     QAction* extras_ = nullptr; // Show Transform Controls with the Move tool, Show Extras with the rest.
-    // Toggle Fullscreen (F): the canvas alone on black over the whole screen; again, or Escape with nothing to cancel,
+    // Toggle Fullscreen (Ctrl+F): the canvas alone on black over the whole screen; again, or Escape with nothing to cancel,
     // the window as it was.
     void toggleCanvasOnly();
     bool canvasOnly_ = false;

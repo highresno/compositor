@@ -38,6 +38,8 @@ public:
     QRectF visibleDocumentRect(QSizeF documentSize) const;
     // Scrolls so `point` (document pixels) is in the middle, at the same zoom; the view stops following Fit.
     void centerOn(QPointF point, QSizeF documentSize);
+    // Zooms and scrolls so `area` (document pixels) fills the view with `margin` view pixels around it, centered.
+    void frame(QRectF area, QSizeF documentSize, double margin = 96);
 
     bool operator==(const Viewport&) const = default;
 
