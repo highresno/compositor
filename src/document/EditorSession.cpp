@@ -3,6 +3,7 @@
 #include <QPainter>
 
 #include "document/Flatten.h"
+#include "document/ImageImport.h"
 #include "document/ProjectStore.h"
 
 #include <QFileInfo>
@@ -134,32 +135,37 @@ void EditorSession::close() {
 }
 
 QString EditorSession::importImage(const QString& path, std::optional<QPointF> center) {
-    QImageReader reader(path);
-    reader.setAutoTransform(true); // Camera orientation, as the original applies it.
-    const QSize size = reader.size();
-    if (size.isValid() && (size.width() > DocumentLimits::maxSide || size.height() > DocumentLimits::maxSide))
-        return QStringLiteral("%1: The image is too large to import.").arg(QFileInfo(path).fileName());
-    QImage image = reader.read();
-    if (image.isNull()) return QStringLiteral("%1: The file isn't an image this app can read.").arg(QFileInfo(path).fileName());
-    image = image.convertToFormat(image.depth() > 32 ? QImage::Format_RGBA64_Premultiplied : QImage::Format_RGBA8888_Premultiplied);
+    qint64 used = 0;
+    if (document_)
+        for (const Layer& layer : document_->layers) used += qint64(layer.image.width()) * layer.image.height();
+    const std::optional<QSizeF> fitting = document_ ? std::optional(QSizeF(document_->width, document_->height)) : std::nullopt;
+    const ImageImport::Result imported = ImageImport::decode(path, fitting, DocumentLimits::maxSurfacePixels - used);
+    if (!imported.error.isEmpty()) return QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), imported.error);
+    lastImportWasRaw_ = imported.isRaw;
 
-    Layer layer;
-    layer.id = QUuid::createUuid();
-    layer.name = QFileInfo(path).completeBaseName();
-    if (layer.name.trimmed().isEmpty()) layer.name = QStringLiteral("Layer");
-    layer.image = image;
-    layer.transform.size = QSizeF(image.width(), image.height());
-
+    const auto makeLayer = [](const ImageImport::Picture& picture) {
+        Layer layer;
+        layer.id = QUuid::createUuid();
+        layer.name = picture.name;
+        layer.image = picture.image;
+        layer.transform.size = QSizeF(picture.image.width(), picture.image.height());
+        return layer;
+    };
+    QList<ImageImport::Picture> pictures = imported.pictures;
     if (!document_) {
+        // The top picture (a PDF's first page) sets the canvas; the rest are centered on it.
+        const QImage& top = pictures.last().image;
         Document doc;
-        doc.width = image.width();
-        doc.height = image.height();
-        if (image.dotsPerMeterX() > 0) {
-            const double dpi = image.dotsPerMeterX() * 0.0254;
-            if (dpi >= 1 && dpi <= 9600) doc.resolution = std::round(dpi * 100) / 100;
+        doc.width = top.width();
+        doc.height = top.height();
+        if (imported.resolution) doc.resolution = *imported.resolution;
+        for (const ImageImport::Picture& picture : pictures) {
+            Layer layer = makeLayer(picture);
+            layer.transform.origin = QPointF(std::floor((doc.width - picture.image.width()) / 2.0),
+                                             std::floor((doc.height - picture.image.height()) / 2.0));
+            doc.layers.append(layer);
+            doc.activeLayerID = layer.id;
         }
-        doc.layers.append(layer);
-        doc.activeLayerID = layer.id;
         resetEditing();
         collapsed_.clear();
         document_ = std::move(doc);
@@ -172,11 +178,17 @@ QString EditorSession::importImage(const QString& path, std::optional<QPointF> c
     }
     edit(QStringLiteral("Import"), [&](Document& doc) {
         const QPointF middle = center.value_or(QPointF(doc.width / 2.0, doc.height / 2.0));
-        layer.transform.origin = QPointF(std::floor(middle.x() - image.width() / 2.0), std::floor(middle.y() - image.height() / 2.0));
         // Into the active layer's folder, or into the active folder itself.
-        if (const Layer* active = doc.layer(doc.activeLayerID)) layer.parentID = active->isGroup ? active->id : active->parentID;
-        doc.layers.append(layer);
-        doc.activeLayerID = layer.id;
+        QUuid parent;
+        if (const Layer* active = doc.layer(doc.activeLayerID)) parent = active->isGroup ? active->id : active->parentID;
+        for (const ImageImport::Picture& picture : pictures) {
+            Layer layer = makeLayer(picture);
+            layer.transform.origin = QPointF(std::floor(middle.x() - picture.image.width() / 2.0),
+                                             std::floor(middle.y() - picture.image.height() / 2.0));
+            layer.parentID = parent;
+            doc.layers.append(layer);
+            doc.activeLayerID = layer.id;
+        }
     });
     return {};
 }

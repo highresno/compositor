@@ -15,7 +15,7 @@ jobs:
       - name: Install build tools and a software Vulkan driver
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers libxkbcommon-dev
+          sudo apt-get install -y ninja-build libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers libxkbcommon-dev pkg-config libheif-dev libraw-dev
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -24,7 +24,7 @@ jobs:
           host: linux
           target: desktop
           arch: linux_gcc_64
-          modules: qtshadertools
+          modules: qtshadertools qtimageformats qtpdf
           cache: true
 
       - name: Get ONNX Runtime

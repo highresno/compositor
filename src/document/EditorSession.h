@@ -59,6 +59,8 @@ public:
     // Bring in an image file as a new layer on top, centered (or centered on `center`, in document pixels).
     // With no document open, the image starts one at its own size. Returns an error message, or empty.
     QString importImage(const QString& path, std::optional<QPointF> center = std::nullopt);
+    // Whether the last import was a camera RAW, whose develop step (Camera Raw) follows.
+    bool lastImportWasRaw() const { return lastImportWasRaw_; }
     // The flattened document as PNG, with the document's resolution. Doesn't change the saved state.
     QString exportPng(const QString& path) const;
 
@@ -768,6 +770,7 @@ private:
     std::optional<Document> document_;
     QFutureWatcher<QString>* saveWatcher_ = nullptr;
     std::function<void()> finishSave_;
+    bool lastImportWasRaw_ = false;
     History history_;
     QString filePath_;
     int savedPosition_ = 0;

@@ -1,5 +1,6 @@
 #include "ui/MainWindow.h"
 #include "document/ImageExport.h"
+#include "document/ImageImport.h"
 
 #include "app/Brand.h"
 #include "document/EditorSession.h"
@@ -43,6 +44,7 @@
 #include <QSettings>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QTimer>
 #include <QSet>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -61,9 +63,7 @@ bool isProjectFolder(const QString& path) {
 }
 
 QString imageFilter() {
-    QStringList patterns;
-    for (const QByteArray& format : QImageReader::supportedImageFormats()) patterns << QStringLiteral("*.") + QString::fromLatin1(format);
-    return QObject::tr("Images (%1)").arg(patterns.join(u' '));
+    return QObject::tr("Images (%1)").arg(ImageImport::filePatterns().join(u' '));
 }
 
 QString lastFolder() {
@@ -678,6 +678,8 @@ void MainWindow::openPaths(const QStringList& paths) {
             const bool begins = !session_->document() && session_->filePath().isEmpty();
             const QString error = session_->importImage(path);
             if (!error.isEmpty()) failures << error;
+            // A camera RAW goes on to its develop step: Camera Raw on the new 16-bit layer.
+            else if (session_->lastImportWasRaw()) QTimer::singleShot(0, this, [this] { beginAdjustment(AdjustmentKind::CameraRaw); });
             // A document begun from an image is named after it until it's saved, as an opened project is.
             else if (begins && session_->document()) {
                 current_->defaultName = QFileInfo(path).completeBaseName();

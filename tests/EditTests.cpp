@@ -6,6 +6,10 @@
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
 
+#include "document/ImageImport.h"
+#include <QImageReader>
+#include <QPainter>
+#include <QPdfWriter>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -189,6 +193,60 @@ private slots:
         QVERIFY(merged);
         QCOMPARE(merged->pixel(5, 5), qRgb(255, 0, 0));
     }
+    void importsSvgPdfTiffAndWebp() {
+        QTemporaryDir folder;
+        // SVG: at its declared size for a new canvas, fitted into an existing one.
+        const QString svg = folder.filePath("Shape.svg");
+        QFile file(svg);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='200' height='100' fill='red'/></svg>");
+        file.close();
+        EditorSession session;
+        QCOMPARE(session.importImage(svg), QString());
+        QCOMPARE(QSize(session.document()->width, session.document()->height), QSize(200, 100));
+        QCOMPARE(session.activeLayer()->image.pixelColor(100, 50), QColor(Qt::red));
+        EditorSession small;
+        small.newDocument(50, 50, 72, std::nullopt);
+        QCOMPARE(small.importImage(svg), QString());
+        QCOMPARE(small.activeLayer()->image.size(), QSize(50, 25));
+        // TIFF and WebP through Qt's readers, where installed.
+        QImage pixels(30, 20, QImage::Format_RGBA8888);
+        pixels.fill(QColor(0, 0, 255));
+        for (const char* kind : {"tiff", "webp"}) {
+            if (!QImageReader::supportedImageFormats().contains(kind)) continue;
+            const QString path = folder.filePath(QStringLiteral("Blue.") + QLatin1String(kind));
+            QVERIFY(pixels.save(path, kind, 100));
+            QCOMPARE(small.importImage(path), QString());
+            QCOMPARE(small.activeLayer()->name, QString("Blue"));
+        }
+        if (!ImageImport::canReadPdf()) QSKIP("No Qt PDF in this build");
+        // PDF: every page a layer, page 1 on top; a new canvas is page 1 at 300 DPI.
+        const QString pdf = folder.filePath("Pages.pdf");
+        {
+            QPdfWriter writer(pdf);
+            writer.setPageSize(QPageSize(QSizeF(72, 36), QPageSize::Point));
+            writer.setPageMargins(QMarginsF());
+            QPainter painter(&writer);
+            painter.fillRect(QRect(0, 0, writer.width() / 2, writer.height()), Qt::black);
+            writer.newPage();
+            painter.fillRect(QRect(0, 0, writer.width(), writer.height()), Qt::green);
+        }
+        EditorSession paged;
+        QCOMPARE(paged.importImage(pdf), QString());
+        QCOMPARE(QSize(paged.document()->width, paged.document()->height), QSize(300, 150));
+        QCOMPARE(paged.document()->resolution, 300.0);
+        QCOMPARE(paged.document()->layers.size(), qsizetype(2));
+        QCOMPARE(paged.document()->layers.last().name, QString("Page 1"));
+        QCOMPARE(qAlpha(paged.document()->layers.last().image.pixel(250, 75)), 0); // The paper stays see-through.
+        QVERIFY(qAlpha(paged.document()->layers.last().image.pixel(50, 75)) > 200);
+        // A locked or broken one says so.
+        QFile broken(folder.filePath("Broken.pdf"));
+        QVERIFY(broken.open(QIODevice::WriteOnly));
+        broken.write("%PDF-1.4 nothing");
+        broken.close();
+        QVERIFY(!paged.importImage(broken.fileName()).isEmpty());
+    }
+
     void savingInTheBackgroundKeepsEditing() {
         EditorSession session;
         session.newDocument(300, 200, 72, QColor(Qt::white));

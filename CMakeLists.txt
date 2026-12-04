@@ -59,6 +59,7 @@ add_library(pe_core STATIC
     src/document/Distort.cpp
     src/document/LayerDistances.cpp
     src/document/ImageExport.cpp
+    src/document/ImageImport.cpp
     src/document/Adjustments.cpp
     src/document/Filters.cpp
     src/document/LensEffects.cpp
@@ -77,7 +78,39 @@ qt_add_resources(pe_core "cameraraw" PREFIX "/cameraraw" BASE resources/camerara
     FILES resources/cameraraw/CameraRawTables.bin resources/cameraraw/CameraRawShadows.bin)
 find_package(Threads REQUIRED)
 target_link_libraries(pe_pixels PUBLIC Threads::Threads)
-target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Concurrent Threads::Threads pe_pixels)
+target_link_libraries(pe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Svg Qt6::Concurrent Threads::Threads pe_pixels)
+
+# Import decoders (src/document/ImageImport.cpp). PDF pages through Qt PDF where it's installed; HEIC/HEIF and camera
+# RAW through Windows Imaging Component on Windows, and libheif and LibRaw elsewhere when found. Without one, that kind
+# of file is refused with a message saying so.
+find_package(Qt6 6.4 QUIET COMPONENTS Pdf)
+if(TARGET Qt6::Pdf)
+    target_link_libraries(pe_core PUBLIC Qt6::Pdf)
+    target_compile_definitions(pe_core PUBLIC PE_HAS_PDF)
+    message(STATUS "PDF import: Qt PDF")
+else()
+    message(STATUS "PDF import: off (install the Qt PDF module)")
+endif()
+if(WIN32)
+    target_link_libraries(pe_core PUBLIC windowscodecs ole32)
+    target_compile_definitions(pe_core PUBLIC PE_HAS_WIC)
+    message(STATUS "HEIC and RAW import: Windows Imaging Component")
+else()
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(LIBHEIF QUIET IMPORTED_TARGET libheif)
+        pkg_check_modules(LIBRAW QUIET IMPORTED_TARGET libraw_r)
+    endif()
+    if(LIBHEIF_FOUND)
+        target_link_libraries(pe_core PUBLIC PkgConfig::LIBHEIF)
+        target_compile_definitions(pe_core PUBLIC PE_HAS_HEIF)
+    endif()
+    if(LIBRAW_FOUND)
+        target_link_libraries(pe_core PUBLIC PkgConfig::LIBRAW)
+        target_compile_definitions(pe_core PUBLIC PE_HAS_LIBRAW)
+    endif()
+    message(STATUS "HEIC import: ${LIBHEIF_FOUND}; RAW import: ${LIBRAW_FOUND}")
+endif()
 
 # ONNX Runtime, which runs the subject and depth models (src/ml): the Microsoft.ML.OnnxRuntime NuGet package unpacked
 # at PE_ONNXRUNTIME_DIR (see .github/workflows). Without it the app builds and runs, and the filters that want a
