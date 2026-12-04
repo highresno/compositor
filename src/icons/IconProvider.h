@@ -15,7 +15,7 @@ enum class Icon {
     WorkspacePhoto, WorkspaceVector,
     ZoomIn, ZoomOut, Add, Close, Visible, Hidden, Folder, FolderOpen, Image, Lock, Mask, Adjustment, Delete,
     ChevronDown, ChevronRight, LayerNew, FolderNew, LayerAdjustment, LayerFilter, LayerEffects, Search, FilterList,
-    Link, Layers, FilterNone, PenPressure, SwapColors, SelectionExpand, SelectionContract, SelectionFeather,
+    Link, Layers, SmartObject, FilterNone, PenPressure, SwapColors, SelectionExpand, SelectionContract, SelectionFeather,
     AlignLeft, AlignHorizontalCenter, AlignRight, AlignTop, AlignVerticalCenter, AlignBottom, DistributeHorizontalCenters, DistributeVerticalCenters, DistributeHorizontalSpacing, DistributeVerticalSpacing, FlipHorizontal, FlipVertical,
     TargetedAdjustment, Reset, GuideLine, Play, Pause, Print, Warning, Sound, Muted,
     SettingsGeneral, SettingsShortcuts, SettingsUpdates,

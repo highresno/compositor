@@ -58,6 +58,7 @@ QString iconName(Icon icon) {
     case Icon::FilterList: return QStringLiteral("filter.list");
     case Icon::Link: return QStringLiteral("link");
     case Icon::Layers: return QStringLiteral("layers");
+    case Icon::SmartObject: return QStringLiteral("layer.smartObject");
     case Icon::FilterNone: return QStringLiteral("filter.none");
     case Icon::PenPressure: return QStringLiteral("pen.pressure");
     case Icon::SwapColors: return QStringLiteral("colors.swap");

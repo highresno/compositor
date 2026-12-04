@@ -1113,6 +1113,77 @@ private slots:
         session().newDocument(400, 300, 72, QColor(Qt::white)); // As init() left it, for cleanup().
     }
 
+    void smartObjectsOpenInATabAndSaveBack() {
+        EditorSession* parent = window_->session();
+        const QUuid red = addPixels(*parent, "Red", QRectF(20, 20, 60, 40), Qt::red);
+        const QUuid blue = addPixels(*parent, "Blue", QRectF(50, 40, 80, 60), Qt::blue);
+        parent->selectLayers({red, blue}, blue);
+        QTest::qWait(20);
+        auto* convert = window_->findChild<QAction*>(QStringLiteral("smart.convert"));
+        QVERIFY(convert && convert->isEnabled());
+        convert->trigger();
+        const Layer* smart = parent->activeLayer();
+        QVERIFY(smart && smart->isSmartObject());
+        const QUuid smartID = smart->id;
+        QCOMPARE(parent->document()->layers.size(), 2);
+        QTest::qWait(20);
+        shoot(window_.get(), "smart-object");
+        // Edit Contents: a tab of its own, right after the project, named after the layer.
+        auto* editContents = window_->findChild<QAction*>(QStringLiteral("smart.edit"));
+        QVERIFY(editContents && editContents->isEnabled());
+        editContents->trigger();
+        QCOMPARE(window_->projectCount(), 2);
+        EditorSession* contents = window_->session();
+        QVERIFY(contents != parent);
+        QCOMPARE(window_->smartObjectParent(contents), parent);
+        ProjectTabStrip* strip = window_->projectTabs();
+        QCOMPARE(strip->tabs()[1].title, QString("Blue"));
+        QVERIFY(!strip->tabs()[1].modified);
+        QCOMPARE(contents->document()->layers.size(), 2);
+        QCOMPARE(contents->document()->width, 110);
+        // Opening it again shows the same tab.
+        window_->selectProject(strip->tabs()[0].id);
+        window_->editSmartObject(smartID);
+        QCOMPARE(window_->session(), contents);
+        QCOMPARE(window_->projectCount(), 2);
+        // An edit inside, saved with Ctrl+S, goes back into the layer as one step there.
+        addPixels(*contents, "Green", QRectF(0, 0, 10, 10), Qt::green);
+        QVERIFY(strip->tabs()[1].modified);
+        QTest::keyClick(window_.get(), Qt::Key_S, Qt::ControlModifier);
+        QVERIFY(!contents->isModified());
+        QCOMPARE(parent->document()->layer(smartID)->smart->layers.size(), 3);
+        QCOMPARE(parent->history().undoLabel(), QString("Edit Smart Object"));
+        QCOMPARE(QColor(parent->document()->layer(smartID)->image.pixel(2, 2)), QColor(Qt::green));
+        // Closing the project closes the contents' tab first.
+        const QUuid parentTab = strip->tabs()[0].id;
+        parent->close();
+        QVERIFY(window_->closeProjectTab(parentTab));
+        QCOMPARE(window_->projectCount(), 1);
+        QVERIFY(!window_->session()->document());
+        session().newDocument(400, 300, 72, QColor(Qt::white)); // As init() left it, for cleanup().
+    }
+
+    void placeEmbeddedBringsAFileInAsASmartObject() {
+        QTemporaryDir folder;
+        QImage picture(80, 60, QImage::Format_ARGB32);
+        picture.fill(Qt::magenta);
+        const QString path = folder.filePath("Logo.png");
+        QVERIFY(picture.save(path));
+        QCOMPARE(window_->placeEmbeddedFile(path), QString());
+        const Layer* placed = window_->session()->activeLayer();
+        QVERIFY(placed->isSmartObject());
+        QCOMPARE(placed->name, QString("Logo"));
+        QCOMPARE(placed->transform.size, QSizeF(80, 60));
+        // Painting on it is explained, not done.
+        QVERIFY(!window_->session()->canPaint());
+        auto* rasterize = window_->findChild<QAction*>(QStringLiteral("smart.rasterize"));
+        QTest::qWait(20);
+        QVERIFY(rasterize && rasterize->isEnabled());
+        rasterize->trigger();
+        QVERIFY(!window_->session()->activeLayer()->smart);
+        QVERIFY(window_->session()->canPaint());
+    }
+
     void toolOptionsCarryAcrossProjects() {
         // Auto Select is the person's, like View's options: a new project starts with it as last set.
         auto* autoSelect = window_->findChild<QCheckBox*>();

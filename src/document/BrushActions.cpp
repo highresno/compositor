@@ -23,6 +23,9 @@ QString EditorSession::paintRefusal() const {
     if (!document_->isEffectivelyVisible(*layer)) return tr("“%1” is hidden, or inside a hidden folder. Show it to paint on it.").arg(layer->name);
     if (mask && !layer->mask->enabled) return tr("The layer mask is turned off. Shift-click its thumbnail to turn it on, then paint.");
     if (!mask && layer->hasAdjustment()) return tr("“%1” is an adjustment layer, with no pixels to paint. Paint on its mask instead.").arg(layer->name);
+    if (!mask && layer->isSmartObject())
+        return tr("“%1” is a smart object. Double-click its thumbnail to edit its contents, paint on its mask, or choose "
+                  "Layer › Smart Objects › Rasterize Layer to paint on it directly.").arg(layer->name);
     if (document_->selection && document_->selection->isEmpty())
         return tr("Nothing is selected, so there’s nowhere to paint. Choose Select › Deselect (Ctrl+D) to paint anywhere.");
     return {};

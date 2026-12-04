@@ -169,6 +169,15 @@ namespace pe {
 
 void EditorSession::beginDistort() {
     if (!transform_ || transform_->corners || !transform_->draft.isValid()) return;
+    // Distorting redraws the pixels, which would turn a smart object into plain pixels without asking.
+    QList<QUuid> targets = transform_->group ? transform_->originals.keys() : QList<QUuid>{transform_->layerID};
+    for (const QUuid& id : targets)
+        if (const Layer* layer = document_ ? document_->layer(id) : nullptr; layer && layer->isSmartObject()) {
+            emit actionRefused(tr("Can’t Distort a Smart Object"),
+                               tr("“%1” is a smart object. Move, scale, turn and flip it freely, or choose Layer › Smart Objects › "
+                                  "Rasterize Layer to distort its pixels.").arg(layer->name));
+            return;
+        }
     transform_->corners = DistortWarp::corners(transform_->draft);
     transform_->persistent = true;
     transform_->fromFields = false;

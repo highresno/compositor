@@ -147,3 +147,9 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [ ] Vectors drawn at screen resolution when zoomed in (now drawn at document resolution, like other layers)
 - [x] Pen and Node bar: fill and stroke on or off and their colors, stroke width, inside/center/outside, caps, joins, dashes; selected points' kind
 - [x] Vector-mask thumbnail in the Layers panel (crossed out when disabled). Paths live as layers, as in Affinity, so there is no separate Paths panel
+
+## Beyond the original: smart objects
+
+- [x] Smart objects, as Photoshop's: Layer › Smart Objects › Convert to Smart Object (also in the layer's right-click menu) packs the selected layers (folders with their contents) into one layer holding a document of its own, cut to their pixels and effects; layers clipped to them clip to the smart object. Moving, scaling, turning and flipping never lose detail, and Image Size only rescales them. A badge marks the thumbnail; double-clicking it (or Edit Contents) opens the contents in a tab beside the project, and Ctrl+S there puts them back into the layer as one undo step (Save As writes a copy of the contents as a project). Duplicate Layer makes instances that share contents and all follow an edit; New Smart Object via Copy makes one with contents of its own. Replace Contents…, Export Contents…, Rasterize Layer, and File › Place Embedded… (images, PSD/PSB, PDF pages) are there too. Painting, filters on the pixels and distorting are refused with an explanation until rasterized; masks, effects, blend modes and clipped adjustment layers work on them as on any layer. Saved as a project inside the project (`images/<contents UUID>.comp`), up to 16 deep; older copies show the picture
+- [ ] Smart filters (filters kept live on a smart object) and warping a smart object without rasterizing it
+- [ ] Linked smart objects (contents in a file beside the project, updated when it changes)

@@ -56,6 +56,7 @@
     "filter.list": "filter.svg",
     "link": "link.svg",
     "layers": "stack-2.svg",
+    "layer.smartObject": "box.svg",
     "filter.none": "filter-off.svg",
     "pen.pressure": "pencil.svg",
     "colors.swap": "arrows-left-right.svg",

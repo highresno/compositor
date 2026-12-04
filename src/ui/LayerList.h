@@ -110,6 +110,8 @@ signals:
     // A double-click on an adjustment layer's thumbnail opens its settings.
     void editAdjustmentRequested(const QUuid& id);
     void editTextRequested(const QUuid& id);
+    // A double-click on a smart object's thumbnail (or Edit Contents): its contents open in a tab of their own.
+    void editSmartObjectRequested(const QUuid& id);
     // A row dragged out of the list and let go there (global coordinates): onto another project's tab, it's copied.
     void layersDroppedOutside(const QList<QUuid>& ids, const QPoint& globalPoint);
     void exportLayersRequested(); // Export Layer(s) as PNG… in the context menu.

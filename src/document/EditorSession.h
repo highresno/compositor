@@ -481,6 +481,34 @@ public:
     // Makes a vector layer of `path` (document pixels) with `style`, above the active layer. Returns its id.
     QUuid addVectorLayer(const VectorPath& path, const VectorStyle& style, const QString& name);
 
+    // MARK: Smart objects (SmartObject.h, SmartObjectActions.cpp): layers holding a document of their own, transformed
+    // without losing detail and edited in a tab of their own.
+    // The selected layers (folders with their contents) into one smart object where the topmost of them was.
+    bool canConvertToSmartObject() const;
+    void convertToSmartObject(); // "Convert to Smart Object"
+    // The active layer, when it's a smart object (and the only one selected).
+    const Layer* smartObjectLayer() const;
+    // Edited contents back from their tab: every instance (each layer with contents of that id) shows them. False when
+    // no layer here holds them any more.
+    bool updateSmartObject(const QUuid& contentID, const Document& contents); // "Edit Smart Object"
+    // The smart object as plain pixels, its picture kept ("Rasterize Layer").
+    void rasterizeSmartObject();
+    // A copy above it with contents of its own, so editing one leaves the other ("New Smart Object via Copy").
+    // Duplicate Layer makes another instance instead, sharing the contents.
+    void newSmartObjectViaCopy();
+    // Other contents for the active smart object and its instances ("Replace Contents"): an image or a project.
+    bool replaceSmartObjectContents(const Document& contents);
+    // A picture or project brought in as a smart object, centered (or on `center`), above the active layer ("Place
+    // Embedded"). Starts a document at its size when none is open.
+    void placeEmbedded(const Document& contents, const QString& name, std::optional<QPointF> center = std::nullopt);
+    // An image file read for Place Embedded or Replace Contents: a .comp project as it is, anything else as one layer.
+    // None, with `error` saying why, when it can't be read.
+    static std::optional<Document> readEmbeddable(const QString& path, QString& error);
+    // A smart object's contents opened for editing in their own tab: unsaved, no file, nothing to undo.
+    void openContents(const Document& contents);
+    // The edits so far count as saved (a smart object's tab, once they went back into the layer).
+    void markSaved();
+
     // MARK: Type (TypeTool.swift): a click starts point text, a drag a paragraph box, a click on text edits it. The
     // draft is typed on the canvas and becomes (or redraws) a text layer when it's done.
     struct TextDraft {
@@ -968,6 +996,8 @@ signals:
     void overlayChanged();       // Transform box, snap lines.
     void brushPainted(const QRectF& documentRect); // A stroke in progress changed this part of the canvas.
     void paintRefused(const QString& message);
+    // Something else that can't be done to the layer as it is, explained in an alert.
+    void actionRefused(const QString& title, const QString& message);
     void subjectSelected();
     void objectSelected();
     void wandModeChanged();

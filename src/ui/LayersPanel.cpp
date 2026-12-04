@@ -83,6 +83,7 @@ LayersPanel::LayersPanel(EditorSession* session, QWidget* parent) : QWidget(pare
     list_ = new LayerListView(session_, model_, this);
     connect(list_, &LayerListView::editAdjustmentRequested, this, &LayersPanel::editAdjustmentRequested);
     connect(list_, &LayerListView::editTextRequested, this, &LayersPanel::editTextRequested);
+    connect(list_, &LayerListView::editSmartObjectRequested, this, &LayersPanel::editSmartObjectRequested);
     connect(list_, &LayerListView::layersDroppedOutside, this, &LayersPanel::layersDroppedOutside);
     connect(list_, &LayerListView::exportLayersRequested, this, &LayersPanel::exportLayersRequested);
 

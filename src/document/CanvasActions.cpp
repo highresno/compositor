@@ -92,6 +92,22 @@ bool EditorSession::resizeImage(int width, int height, double resolution, Sampli
     const double sx = double(width) / doc.width, sy = double(height) / doc.height;
     QList<Layer> layers = doc.layers;
     for (Layer& layer : layers) {
+        // A smart object keeps its picture and only scales where it sits, unless a turned one is stretched unevenly
+        // (a shear, which its box can't describe).
+        if (layer.isSmartObject() && (std::abs(sx - sy) < 1e-9 || std::fmod(std::abs(layer.transform.rotation), 180.0) < 1e-9)) {
+            LayerTransform scaled = layer.transform;
+            const QPointF center(layer.transform.center().x() * sx, layer.transform.center().y() * sy);
+            scaled.size = QSizeF(layer.transform.size.width() * sx, layer.transform.size.height() * sy);
+            scaled.origin = center - QPointF(scaled.size.width() / 2, scaled.size.height() / 2);
+            if (!scaled.isValid()) return false;
+            if (layer.mask && layer.mask->placement) {
+                LayerTransform& at = *layer.mask->placement;
+                at.origin = QPointF(at.origin.x() * sx, at.origin.y() * sy);
+                at.size = QSizeF(at.size.width() * sx, at.size.height() * sy);
+            }
+            layer.transform = scaled;
+            continue;
+        }
         // Each layer into its own upright box: stretching a turned rectangle unevenly shears it, which a width,
         // height and angle can't describe.
         const QPolygonF corners = QTransform::fromScale(sx, sy).map(layerToDocument(layer.transform, QSize(1, 1)).map(QPolygonF(QRectF(0, 0, 1, 1))));

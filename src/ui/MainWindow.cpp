@@ -5,6 +5,7 @@
 #include "document/ImageExport.h"
 #include "document/ImageImport.h"
 #include "document/PsdImport.h"
+#include "document/ProjectStore.h"
 
 #include "app/Brand.h"
 #include "document/EditorSession.h"
@@ -244,6 +245,7 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
         target->session->receiveLayers(*session, ids);
         showPage(target);
     });
+    connect(page->layers, &LayersPanel::editSmartObjectRequested, this, &MainWindow::editSmartObject);
     connect(page->layers, &LayersPanel::editTextRequested, this, [this] {
         selectTool(Tool::Type);
         session_->editActiveText();
@@ -331,6 +333,12 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
     // painting simply stops.
     connect(session, &EditorSession::paintRefused, this, [this](const QString& message) {
         auto* box = new QMessageBox(QMessageBox::Information, tr("Can’t Paint Here"), message, QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setWindowModality(Qt::WindowModal);
+        box->open();
+    });
+    connect(session, &EditorSession::actionRefused, this, [this](const QString& title, const QString& message) {
+        auto* box = new QMessageBox(QMessageBox::Information, title, message, QMessageBox::Ok, this);
         box->setAttribute(Qt::WA_DeleteOnClose);
         box->setWindowModality(Qt::WindowModal);
         box->open();
@@ -460,6 +468,10 @@ bool MainWindow::closeProjectTab(const QUuid& id) {
     const auto it = std::find_if(projects_.begin(), projects_.end(), [&](const Page* page) { return page->id == id; });
     if (it == projects_.end() || !canClose(*it)) return false;
     Page* page = *it;
+    // A smart object's tab open from this project closes first, so its edits can still go back into it.
+    for (Page* child : QList<Page*>(projects_))
+        if (child->smart && child->smart->parent == page->session && !closeProjectTab(child->id)) return false;
+    if (!projects_.contains(page)) return true;
     // Asked about on screen, so it's clear which project the question is about.
     showPage(page);
     if (!confirmDiscard()) return false;
@@ -965,6 +977,22 @@ QString MainWindow::importPhotoshop(const QString& path) {
 
 bool MainWindow::save(bool asNew, bool background) {
     if (!session_->document()) return false;
+    if (current_ && current_->smart) {
+        if (!asNew) return saveSmartObject(current_);
+        // Save As: the contents as a project of their own; the tab still saves into its layer.
+        QString path = QFileDialog::getSaveFileName(this, tr("Save Contents As"),
+                                                    QDir(lastFolder()).filePath(pageTitle(current_) + QStringLiteral(".comp")),
+                                                    tr("Project (*.comp)"));
+        if (path.isEmpty()) return false;
+        if (!path.endsWith(QLatin1String(".comp"), Qt::CaseInsensitive)) path += QStringLiteral(".comp");
+        rememberFolder(path);
+        session_->commitTransform();
+        if (const QString error = ProjectStore::save(*session_->document(), path); !error.isEmpty()) {
+            showError(tr("The project couldn’t be saved"), error);
+            return false;
+        }
+        return true;
+    }
     QString path = session_->filePath();
     if (asNew || path.isEmpty()) {
         const QString suggested = QDir(lastFolder()).filePath(
@@ -1248,6 +1276,7 @@ void MainWindow::buildMenus() {
         clear->setEnabled(!paths.isEmpty());
     });
     add(file, tr("&Import…"), {}, &MainWindow::importImages, false);
+    add(file, tr("Place &Embedded…"), {}, &MainWindow::placeEmbedded, false)->setObjectName(QStringLiteral("file.placeEmbedded"));
     file->addSeparator();
     add(file, tr("&Save"), {QKeySequence(Qt::CTRL | Qt::Key_S)}, [this] { save(false, true); }, true);
     add(file, tr("Save &As…"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S)}, [this] { save(true, true); }, true);
@@ -1419,6 +1448,32 @@ void MainWindow::buildMenus() {
         sixteen->setVisible(toSixteen || !toEight);
         eight->setVisible(toEight);
     });
+    {
+        // Smart objects, as Photoshop's Layer › Smart Objects.
+        QMenu* smart = layer->addMenu(tr("S&mart Objects"));
+        smart->setObjectName(QStringLiteral("layer.smartObjects"));
+        const auto addSmart = [&](const QString& text, const QString& name, auto slot, std::function<bool()> enabled) {
+            QAction* action = add(smart, text, {}, slot, false);
+            action->setObjectName(name);
+            layerActions_.append({action, std::move(enabled)});
+            return action;
+        };
+        addSmart(tr("&Convert to Smart Object"), QStringLiteral("smart.convert"), [this] { session_->convertToSmartObject(); },
+                 [this] { return session_->canConvertToSmartObject(); });
+        addSmart(tr("New Smart Object via &Copy"), QStringLiteral("smart.viaCopy"), [this] { session_->newSmartObjectViaCopy(); },
+                 [this] { return session_->smartObjectLayer() != nullptr; });
+        smart->addSeparator();
+        addSmart(tr("&Edit Contents"), QStringLiteral("smart.edit"),
+                 [this] { if (const Layer* layer = session_->smartObjectLayer()) editSmartObject(layer->id); },
+                 [this] { return session_->smartObjectLayer() != nullptr; });
+        addSmart(tr("&Replace Contents…"), QStringLiteral("smart.replace"), &MainWindow::replaceSmartContents,
+                 [this] { return session_->smartObjectLayer() != nullptr; });
+        addSmart(tr("E&xport Contents…"), QStringLiteral("smart.export"), &MainWindow::exportSmartContents,
+                 [this] { return session_->smartObjectLayer() != nullptr; });
+        smart->addSeparator();
+        addSmart(tr("Ra&sterize Layer"), QStringLiteral("smart.rasterize"), [this] { session_->rasterizeSmartObject(); },
+                 [this] { return session_->smartObjectLayer() != nullptr; });
+    }
     layer->addSeparator();
     addLayerAction(tr("Flip Layer &Horizontal"), {}, [this] { session_->flipLayers(true); }, [this] { return session_->canTransform(); });
     addLayerAction(tr("Flip Layer &Vertical"), {}, [this] { session_->flipLayers(false); }, [this] { return session_->canTransform(); });
@@ -1971,10 +2026,120 @@ void MainWindow::dropPaths(const QStringList& paths, QPoint at) {
     openPaths(paths);
 }
 
+// MARK: - Smart objects
+
+EditorSession* MainWindow::smartObjectParent(EditorSession* session) const {
+    for (const Page* page : projects_)
+        if (page->session == session) return page->smart ? page->smart->parent.data() : nullptr;
+    return nullptr;
+}
+
+void MainWindow::editSmartObject(const QUuid& layerID) {
+    if (!session_ || !session_->document() || !canSwitch()) return;
+    const Layer* layer = session_->document()->layer(layerID);
+    if (!layer || !layer->isSmartObject()) return;
+    const QUuid contentID = layer->smart->id;
+    EditorSession* parent = session_;
+    // Open already: that tab.
+    for (Page* page : projects_)
+        if (page->smart && page->smart->parent == parent && page->smart->contentID == contentID) {
+            showPage(page);
+            return;
+        }
+    session_->commitTransform();
+    const Document contents = *layer->smart;
+    const QString name = layer->name;
+    const qsizetype parentIndex = projects_.indexOf(current_);
+    Page* page = createPage(name);
+    page->smart = Page::SmartLink{parent, contentID};
+    page->session->openContents(contents);
+    // Right after the project it belongs to.
+    projects_.move(projects_.indexOf(page), std::clamp<qsizetype>(parentIndex + 1, 0, projects_.size() - 1));
+    showPage(page);
+    refreshTabs();
+}
+
+bool MainWindow::saveSmartObject(Page* page) {
+    if (!page || !page->smart || !page->session->document()) return false;
+    EditorSession* parent = page->smart->parent;
+    if (!parent || !parent->document()) {
+        showError(tr("The smart object couldn’t be saved"), tr("The project it belongs to has been closed."));
+        return false;
+    }
+    page->session->endBrushStroke();
+    page->session->commitTransform();
+    page->session->finishOpacityEdit();
+    if (!parent->updateSmartObject(page->smart->contentID, *page->session->document())) {
+        showError(tr("The smart object couldn’t be saved"),
+                  tr("Its layer is no longer in the project it came from: it was deleted, rasterized or undone."));
+        return false;
+    }
+    page->session->markSaved();
+    refreshTabs();
+    return true;
+}
+
+QString MainWindow::placeEmbeddedFile(const QString& path) {
+    QString error;
+    const std::optional<Document> contents = EditorSession::readEmbeddable(path, error);
+    if (!contents) return error;
+    const QFileInfo info(path);
+    session_->placeEmbedded(*contents, info.completeBaseName());
+    return {};
+}
+
+QString MainWindow::replaceSmartObjectContents(const QString& path) {
+    QString error;
+    const std::optional<Document> contents = EditorSession::readEmbeddable(path, error);
+    if (!contents) return error;
+    if (!session_->replaceSmartObjectContents(*contents)) return tr("The contents couldn’t be replaced.");
+    return {};
+}
+
+void MainWindow::placeEmbedded() {
+    if (!canSwitch()) return;
+    const QString path = QFileDialog::getOpenFileName(this, tr("Place Embedded"), lastFolder(),
+                                                      tr("Images (%1)").arg(ImageImport::filePatterns().join(u' ')));
+    if (path.isEmpty()) return;
+    rememberFolder(path);
+    if (const QString error = placeEmbeddedFile(path); !error.isEmpty()) showError(tr("The file couldn’t be placed"), error);
+}
+
+void MainWindow::replaceSmartContents() {
+    if (!session_->smartObjectLayer()) return;
+    const QString path = QFileDialog::getOpenFileName(this, tr("Replace Contents"), lastFolder(),
+                                                      tr("Images (%1)").arg(ImageImport::filePatterns().join(u' ')));
+    if (path.isEmpty()) return;
+    rememberFolder(path);
+    if (const QString error = replaceSmartObjectContents(path); !error.isEmpty()) showError(tr("The contents couldn’t be replaced"), error);
+}
+
+void MainWindow::exportSmartContents() {
+    const Layer* layer = session_->smartObjectLayer();
+    if (!layer) return;
+    const Document contents = *layer->smart;
+    QString base = layer->name;
+    base.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")), QStringLiteral("-"));
+    QString path = QFileDialog::getSaveFileName(this, tr("Export Contents"), QDir(lastFolder()).filePath(base + QStringLiteral(".comp")),
+                                                tr("Project (*.comp)"));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(QLatin1String(".comp"), Qt::CaseInsensitive)) path += QStringLiteral(".comp");
+    rememberFolder(path);
+    if (const QString error = ProjectStore::save(contents, path); !error.isEmpty()) showError(tr("The contents couldn’t be exported"), error);
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
     // Each project with unsaved changes is asked about: the one showing first, then the rest left to right.
     QList<Page*> order = projects_;
     if (current_) order.move(order.indexOf(current_), 0);
+    // Smart objects' tabs before the projects they save into, the deepest first.
+    const auto depth = [this](const Page* page) {
+        int levels = 0;
+        for (EditorSession* parent = page->smart ? page->smart->parent.data() : nullptr; parent && levels < 64; ++levels)
+            parent = smartObjectParent(parent);
+        return levels;
+    };
+    std::stable_sort(order.begin(), order.end(), [&](const Page* a, const Page* b) { return depth(a) > depth(b); });
     for (Page* page : order) {
         page->session->waitForSave(); // A save in flight counts once it's written.
         if (!page->session->isModified()) continue;

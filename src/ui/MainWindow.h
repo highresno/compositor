@@ -80,6 +80,16 @@ public:
     ProjectTabStrip* projectTabs() const { return tabs_; }
     void selectProject(const QUuid& id);
     bool closeProjectTab(const QUuid& id);
+    // Smart objects: a layer's contents opened in a tab of their own, next to the project's (or that tab again when it's
+    // open). Saving there (Ctrl+S) puts the contents back into the layer and every instance of it, as one undo step in
+    // the project; Save As writes a copy of the contents as a project of their own.
+    void editSmartObject(const QUuid& layerID);
+    // The project a smart object's tab saves into: none for an ordinary project.
+    EditorSession* smartObjectParent(EditorSession* session) const;
+    // File › Place Embedded…: an image, Photoshop file or project as a smart object. Why it couldn't be, or empty.
+    QString placeEmbeddedFile(const QString& path);
+    // Layer › Smart Objects › Replace Contents…, with the file chosen.
+    QString replaceSmartObjectContents(const QString& path);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -175,7 +185,17 @@ private:
         QPointer<EffectsPanel> effects;
         QList<QWidget*> rulers, chrome;
         std::optional<ExportFormat> exportedFormat; // What Export As starts on next time.
+        // A smart object's contents being edited: the project they go back into, and which contents they are.
+        struct SmartLink {
+            QPointer<EditorSession> parent;
+            QUuid contentID;
+        };
+        std::optional<SmartLink> smart;
     };
+    bool saveSmartObject(Page* page);
+    void placeEmbedded();
+    void replaceSmartContents();
+    void exportSmartContents();
     Page* createPage(const QString& name);
     void showPage(Page* page);
     Page* addProject(bool reuseEmpty);
