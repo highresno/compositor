@@ -62,7 +62,10 @@ public:
     void dropPaths(const QStringList& paths, QPoint at);
     // One project folder, or one file to import into the project showing: why it couldn't be done, or empty.
     QString openProjectAt(const QString& path);
-    QString importFile(const QString& path);
+    // `interactive`: a camera RAW opens Develop first (automation takes it as shot). For tests, rawDevelopHook works the
+    // dialog instead of it opening, and closes it with done().
+    QString importFile(const QString& path, bool interactive = true);
+    std::function<void(class RawDevelopDialog&)> rawDevelopHook;
     // Every menu command and tool, as Search Commands lists them.
     QList<CommandEntry> commandEntries();
     class EditorAutomation* automation() const { return automation_; }

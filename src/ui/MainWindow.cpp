@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include "ui/RawDevelopDialog.h"
 #include "document/ImageExport.h"
 #include "document/ImageImport.h"
 #include "document/PsdImport.h"
@@ -808,18 +809,31 @@ void MainWindow::openPaths(const QStringList& paths) {
 }
 
 // An image, Photoshop file or movie into the project showing; the reason when it couldn't be.
-QString MainWindow::importFile(const QString& path) {
+QString MainWindow::importFile(const QString& path, bool interactive) {
     if (PsdImport::matches(path)) return importPhotoshop(path);
     if (Movie::matches(path)) return importMovie(path);
     const bool begins = !session_->document() && session_->filePath().isEmpty();
-    const QString error = session_->importImage(path);
+    // A camera RAW is developed first: what to keep of its range is chosen, not assumed.
+    std::optional<RawDevelop::Settings> developed;
+    bool opensCameraRaw = false;
+    if (interactive && ImageImport::isRaw(path) && ImageImport::canReadRaw()) {
+        const auto asShot = RawDevelop::asShot(path);
+        if (!asShot) return QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), tr("The file couldn’t be read."));
+        RawDevelopDialog dialog(path, *asShot, this);
+        if (rawDevelopHook) rawDevelopHook(dialog);
+        else if (dialog.exec() != QDialog::Accepted) return {};
+        if (dialog.result() != QDialog::Accepted) return {};
+        developed = dialog.settings().clamped();
+        opensCameraRaw = dialog.opensCameraRaw();
+    }
+    const QString error = session_->importImage(path, std::nullopt, developed ? &*developed : nullptr);
     if (!error.isEmpty()) return error;
     // A CMYK file: proofing and CMYK export go back to the inks it was made for.
     if (const auto& profile = session_->lastImportCmykProfile()) session_->setProofProfile(Cmyk::adopt(*profile));
-    // A camera RAW goes on to its develop step: Camera Raw on the new 16-bit layer.
-    if (session_->lastImportWasRaw()) QTimer::singleShot(0, this, [this] { beginAdjustment(AdjustmentKind::CameraRaw); });
+    // Developed with Camera Raw… : on into the Camera Raw filter on the new layer.
+    if (opensCameraRaw) QTimer::singleShot(0, this, [this] { beginAdjustment(AdjustmentKind::CameraRaw); });
     // A document begun from an image is named after it until it's saved, as an opened project is.
-    else if (begins && session_->document()) {
+    if (begins && session_->document()) {
         current_->defaultName = QFileInfo(path).completeBaseName();
         refreshTabs();
     }

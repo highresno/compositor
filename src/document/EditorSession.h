@@ -3,6 +3,7 @@
 #include "document/Adjustments.h"
 #include "document/Cmyk.h"
 #include "document/Movie.h"
+#include "document/RawDevelop.h"
 #include <QFutureWatcher>
 #include "document/BrushStroke.h"
 #include "document/ColorPicker.h"
@@ -65,7 +66,8 @@ public:
 
     // Bring in an image file as a new layer on top, centered (or centered on `center`, in document pixels).
     // With no document open, the image starts one at its own size. Returns an error message, or empty.
-    QString importImage(const QString& path, std::optional<QPointF> center = std::nullopt);
+    // A camera RAW comes in developed with `raw` (the Develop dialog's choices), or as shot.
+    QString importImage(const QString& path, std::optional<QPointF> center = std::nullopt, const RawDevelop::Settings* raw = nullptr);
     // A Photoshop file read into a document (PsdImport): it becomes the document when there is none, otherwise its
     // layers come in as a folder named `name`, centered (or centered on `center`).
     void importDocument(const Document& source, const QString& name, std::optional<QPointF> center = std::nullopt);

@@ -1,4 +1,5 @@
 #include "document/ImageImport.h"
+#include "document/RawDevelop.h"
 
 #include "document/Hdr.h"
 
@@ -20,9 +21,6 @@
 #endif
 #ifdef PE_HAS_HEIF
 #include <libheif/heif.h>
-#endif
-#ifdef PE_HAS_LIBRAW
-#include <libraw/libraw.h>
 #endif
 #ifdef PE_HAS_WIC
 #define NOMINMAX
@@ -207,39 +205,6 @@ QImage decodeHeifImage(const QString& path) {
 }
 #endif
 
-#ifdef PE_HAS_LIBRAW
-// A camera RAW developed as shot: the camera's white balance, sRGB, 16 bits, turned upright.
-QImage decodeRawImage(const QString& path) {
-    libraw_data_t* raw = libraw_init(0);
-    if (!raw) return {};
-    QImage result;
-    raw->params.output_bps = 16;
-    raw->params.use_camera_wb = 1;
-    raw->params.output_color = 1; // sRGB.
-    raw->params.no_auto_bright = 0;
-    if (libraw_open_file(raw, QFile::encodeName(path).constData()) == LIBRAW_SUCCESS && libraw_unpack(raw) == LIBRAW_SUCCESS &&
-        libraw_dcraw_process(raw) == LIBRAW_SUCCESS) {
-        int error = 0;
-        if (libraw_processed_image_t* processed = libraw_dcraw_make_mem_image(raw, &error)) {
-            if (processed->type == LIBRAW_IMAGE_BITMAP && processed->colors == 3 && processed->bits == 16) {
-                QImage wide(processed->width, processed->height, QImage::Format_RGBA64);
-                const auto* in = reinterpret_cast<const quint16*>(processed->data);
-                for (int y = 0; y < processed->height; ++y) {
-                    auto* out = reinterpret_cast<quint16*>(wide.scanLine(y));
-                    for (int x = 0; x < processed->width; ++x) {
-                        const quint16* pixel = in + (qsizetype(y) * processed->width + x) * 3;
-                        out[x * 4] = pixel[0], out[x * 4 + 1] = pixel[1], out[x * 4 + 2] = pixel[2], out[x * 4 + 3] = 0xffff;
-                    }
-                }
-                result = wide;
-            }
-            libraw_dcraw_clear_mem(processed);
-        }
-    }
-    libraw_close(raw);
-    return result;
-}
-#endif
 
 #ifdef PE_HAS_WIC
 // HEIC and camera RAW on Windows: the system's codecs (the HEIF and Raw Image extensions), as 64-bit RGBA.
@@ -338,7 +303,7 @@ QStringList filePatterns() {
     return sorted;
 }
 
-Result decode(const QString& path, std::optional<QSizeF> fitting, qint64 remainingPixels) {
+Result decode(const QString& path, std::optional<QSizeF> fitting, qint64 remainingPixels, const RawDevelop::Settings* raw) {
     if (!QFileInfo(path).isFile()) return {.error = unreadable};
     if (isSvg(path)) return decodeSvg(path, fitting, remainingPixels);
     if (isPdf(path)) {
@@ -349,8 +314,15 @@ Result decode(const QString& path, std::optional<QSizeF> fitting, qint64 remaini
 #endif
     }
     if (isRaw(path)) {
+        if (raw && canReadRaw()) {
+            const QImage developed = RawDevelop::develop(path, *raw);
+            if (developed.isNull()) return {.error = unreadable};
+            return single(path, developed, remainingPixels, true);
+        }
 #if defined(PE_HAS_LIBRAW)
-        return single(path, decodeRawImage(path), remainingPixels, true);
+        // As shot, as Develop starts.
+        const auto asShot = RawDevelop::asShot(path);
+        return single(path, asShot ? RawDevelop::develop(path, *asShot) : QImage(), remainingPixels, true);
 #elif defined(PE_HAS_WIC)
         const QImage image = decodeWithWic(path);
         if (image.isNull())

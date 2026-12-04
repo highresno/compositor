@@ -190,7 +190,7 @@ void EditorSession::close() {
     emit documentChanged();
 }
 
-QString EditorSession::importImage(const QString& path, std::optional<QPointF> center) {
+QString EditorSession::importImage(const QString& path, std::optional<QPointF> center, const RawDevelop::Settings* raw) {
     if (QFileInfo(path).suffix().compare(QLatin1String("gif"), Qt::CaseInsensitive) == 0) {
         QFile file(path);
         if (file.size() <= DocumentLimits::maxAssetBytes && file.open(QIODevice::ReadOnly)) {
@@ -220,7 +220,7 @@ QString EditorSession::importImage(const QString& path, std::optional<QPointF> c
         }
     }
     const std::optional<QSizeF> fitting = document_ ? std::optional(QSizeF(document_->width, document_->height)) : std::nullopt;
-    const ImageImport::Result imported = ImageImport::decode(path, fitting, DocumentLimits::remainingPixels(document_ ? &*document_ : nullptr));
+    const ImageImport::Result imported = ImageImport::decode(path, fitting, DocumentLimits::remainingPixels(document_ ? &*document_ : nullptr), raw);
     if (!imported.error.isEmpty()) return QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), imported.error);
     lastImportWasRaw_ = imported.isRaw;
     lastImportCmyk_ = imported.cmykProfile;

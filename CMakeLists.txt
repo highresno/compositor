@@ -69,6 +69,7 @@ add_library(pe_core STATIC
     src/document/Cmyk.cpp
     src/document/Movie.cpp
     src/document/FloatingSelection.cpp
+    src/document/RawDevelop.cpp
     src/document/MovieActions.cpp
     src/document/ColorRangeActions.cpp
     src/document/AutomationActions.cpp
@@ -243,6 +244,7 @@ set(UI_SOURCES
     src/ui/ColorPalette.cpp
     src/ui/CommandPalette.cpp
     src/ui/FontPicker.cpp
+    src/ui/RawDevelopDialog.cpp
     src/ui/ImageDialogs.cpp
     src/ui/LayersPanel.cpp
     src/ui/LayerList.cpp
@@ -327,6 +329,7 @@ foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests Brush
     if(MSVC)
         target_compile_options(${test} PRIVATE /utf-8)
     endif()
+    target_compile_definitions(${test} PRIVATE PE_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     add_test(NAME ${test} COMMAND ${test})
 endforeach()
 

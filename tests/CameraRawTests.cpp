@@ -2,6 +2,8 @@
 // them, by the original's measured numbers.
 #include "document/CameraRaw.h"
 #include "document/EditorSession.h"
+#include "document/ImageImport.h"
+#include "document/RawDevelop.h"
 
 #include <QPainter>
 #include <QTest>
@@ -269,6 +271,59 @@ private slots:
         QCOMPARE(session.history().undoLabel(), QStringLiteral("Camera Raw Filter"));
         const auto result = at(session.document()->layers.front().image);
         QVERIFY(std::abs(result[0] - 181) <= 2 && chroma(result) <= 1);
+    }
+
+    void rawFilesDevelopBeforeTheyComeIn() {
+        // Color temperature and its white: there and back.
+        double white[3], kelvin = 0, tint = 0;
+        RawDevelop::whiteOf(3200, 0, white);
+        QVERIFY(white[0] > 1 && white[2] < 1); // Warm light.
+        RawDevelop::temperatureOf(white, kelvin, tint);
+        QVERIFY(std::abs(kelvin - 3200) < 5 && std::abs(tint) < 0.5);
+        RawDevelop::whiteOf(5000, 40, white);
+        RawDevelop::temperatureOf(white, kelvin, tint);
+        QVERIFY(std::abs(kelvin - 5000) < 5 && std::abs(tint - 40) < 0.5);
+
+        if (!ImageImport::canReadRaw()) QSKIP("This build can't read camera RAW files.");
+        // A gray card and white under warm light (tests/data/make_test_raw.py).
+        const QString path = QStringLiteral(PE_TEST_DATA "/raw.dng");
+        const auto asShot = RawDevelop::asShot(path);
+        QVERIFY(asShot);
+        QVERIFY(asShot->isAsShot());
+        const QImage shot = RawDevelop::develop(path, *asShot);
+        if (shot.isNull()) QSKIP("This system's RAW codec can't read DNG.");
+        QCOMPARE(shot.size(), QSize(64, 48));
+        const QColor gray = shot.pixelColor(10, 20);
+        if (asShot->supportsHighlightRecovery) {
+            // LibRaw: the camera's white balance found as a temperature, and the card comes out gray.
+            QVERIFY2(std::abs(asShot->asShotTemperature - 3200) < 100, qPrintable(QString::number(asShot->asShotTemperature)));
+            QVERIFY(std::abs(gray.red() - gray.blue()) <= 3);
+        }
+        // Warmer and cooler, brighter and darker.
+        RawDevelop::Settings settings = *asShot;
+        settings.temperature = asShot->temperature + 2500;
+        const QColor warm = RawDevelop::develop(path, settings).pixelColor(10, 20);
+        QVERIFY2(warm.red() > warm.blue() + 20, qPrintable(warm.name()));
+        settings.temperature = asShot->temperature - 1000;
+        const QColor cool = RawDevelop::develop(path, settings).pixelColor(10, 20);
+        QVERIFY2(cool.blue() > cool.red() + 20, qPrintable(cool.name()));
+        settings = *asShot;
+        settings.exposure = 1;
+        QVERIFY(RawDevelop::develop(path, settings).pixelColor(10, 20).green() > gray.green() + 25);
+        settings.exposure = -3;
+        QVERIFY(RawDevelop::develop(path, settings).pixelColor(10, 20).green() < gray.green() / 2);
+        QVERIFY(!settings.isAsShot());
+        settings.reset();
+        QVERIFY(settings.isAsShot());
+        // A preview at most the size asked.
+        const QImage small = RawDevelop::develop(path, *asShot, 16);
+        QVERIFY(std::max(small.width(), small.height()) <= 16);
+        // Imported developed: the choices come in with it.
+        settings.exposure = 1;
+        EditorSession session;
+        QCOMPARE(session.importImage(path, std::nullopt, &settings), QString());
+        QVERIFY(session.lastImportWasRaw());
+        QVERIFY(session.activeLayer()->image.pixelColor(10, 20).green() > gray.green() + 25);
     }
 };
 

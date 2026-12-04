@@ -342,6 +342,12 @@ QToolButton#SelectionModifyButton:pressed {
     padding: {{size.commandPalette.listPadding}}px {{size.commandPalette.listPadding}}px 0 {{size.commandPalette.listPadding}}px;
 }
 
+/* Develop a camera RAW: the preview on a dark well. */
+#RawDevelopPreview {
+    background: rgba(0, 0, 0, 89);
+    border-radius: {{size.rawDevelop.previewRadius}}px;
+}
+
 /* The Type bar's font list: a search box over the faces, each in its own face. */
 #FontList {
     background: {{color.commandPalette.background}};

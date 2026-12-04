@@ -324,7 +324,7 @@ QJsonObject EditorAutomation::perform(const QString& action, const QJsonObject& 
         if (action == QLatin1String("import_media")) {
             QSet<QUuid> before;
             for (const Layer& layer : document.layers) before.insert(layer.id);
-            if (const QString error = w->importFile(args[QStringLiteral("path")].toString()); !error.isEmpty()) throw Failure{error};
+            if (const QString error = w->importFile(args[QStringLiteral("path")].toString(), false); !error.isEmpty()) throw Failure{error};
             QJsonArray inserted;
             if (session->document())
                 for (const Layer& layer : session->document()->layers)

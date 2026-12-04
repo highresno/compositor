@@ -13,6 +13,10 @@
 
 namespace pe {
 
+namespace RawDevelop {
+struct Settings;
+}
+
 // Image files brought in as layers (ImageImporter.swift): what Qt's readers open (JPEG, PNG, TIFF, WebP, BMP, GIF's
 // first frame), SVG and PDF drawn into pixels, and HEIC/HEIF and camera RAW through the system's or a library's decoder.
 namespace ImageImport {
@@ -37,7 +41,8 @@ constexpr double pdfResolution = 300;
 
 // `fitting` is the canvas an SVG or PDF is drawn to fit; without one, an SVG comes in at the size it declares and a
 // PDF's pages at pdfResolution. `remainingPixels` is what's left of the document's budget.
-Result decode(const QString& path, std::optional<QSizeF> fitting, qint64 remainingPixels);
+// A camera RAW comes in developed with `raw` (RawDevelop.h), or as shot without.
+Result decode(const QString& path, std::optional<QSizeF> fitting, qint64 remainingPixels, const RawDevelop::Settings* raw = nullptr);
 
 bool isRaw(const QString& path);
 bool isPdf(const QString& path);

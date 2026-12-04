@@ -18,6 +18,9 @@
 #include "ui/ToolRail.h"
 #include "ui/GifTimeline.h"
 #include "ui/FontPicker.h"
+#include "ui/RawDevelopDialog.h"
+#include "document/ImageImport.h"
+#include "document/RawDevelop.h"
 #include <QListWidget>
 #ifdef PE_HAS_MULTIMEDIA
 #include "ui/MovieTimeline.h"
@@ -2333,6 +2336,53 @@ private slots:
         QVERIFY(timeline->failure().isEmpty());
     }
 #endif
+
+    void rawFilesOpenDevelopFirst() {
+        if (!ImageImport::canReadRaw()) QSKIP("This build can't read camera RAW files.");
+        const QString path = QStringLiteral(PE_TEST_DATA "/raw.dng");
+        const auto asShot = RawDevelop::asShot(path);
+        QVERIFY(asShot);
+        if (RawDevelop::develop(path, *asShot).isNull()) QSKIP("This system's RAW codec can't read DNG.");
+        const int layers = session().document() ? int(session().document()->layers.size()) : 0;
+        // Cancel: nothing comes in.
+        window_->rawDevelopHook = [](RawDevelopDialog& dialog) { dialog.done(QDialog::Rejected); };
+        QCOMPARE(window_->importFile(path), QString());
+        QCOMPARE(session().document() ? int(session().document()->layers.size()) : 0, layers);
+        // Brighter by a stop, seen in the preview first, then imported so.
+        int shownGreen = 0;
+        window_->rawDevelopHook = [&](RawDevelopDialog& dialog) {
+            QTRY_VERIFY(dialog.isPreviewReady());
+            const int before = dialog.previewImage().pixelColor(dialog.previewImage().width() / 6, dialog.previewImage().height() / 2).green();
+            RawDevelop::Settings settings = dialog.settings();
+            settings.exposure = 1;
+            dialog.setSettings(settings);
+            auto* reset = dialog.findChild<QPushButton*>(QStringLiteral("RawReset"));
+            QVERIFY(reset && reset->isEnabled());
+            QTRY_VERIFY(dialog.isPreviewReady());
+            shownGreen = dialog.previewImage().pixelColor(dialog.previewImage().width() / 6, dialog.previewImage().height() / 2).green();
+            QVERIFY(shownGreen > before + 25);
+            dialog.show();
+            shoot(&dialog, "raw-develop");
+            dialog.done(QDialog::Accepted);
+        };
+        QCOMPARE(window_->importFile(path), QString());
+        QVERIFY(shownGreen > 0);
+        const Layer* layer = session().activeLayer();
+        QVERIFY(layer);
+        QCOMPARE(layer->name, QString("raw"));
+        QVERIFY(std::abs(layer->image.pixelColor(10, 20).green() - shownGreen) <= 6);
+        QVERIFY(!session().adjustmentEdit());
+        // Camera Raw…: imported, then on into the Camera Raw filter.
+        window_->rawDevelopHook = [](RawDevelopDialog& dialog) {
+            auto* cameraRaw = dialog.findChild<QPushButton*>(QStringLiteral("RawCameraRaw"));
+            QVERIFY(cameraRaw);
+            cameraRaw->click();
+        };
+        QCOMPARE(window_->importFile(path), QString());
+        QTRY_VERIFY(session().adjustmentEdit() && session().adjustmentEdit()->settings.kind == AdjustmentKind::CameraRaw);
+        session().cancelAdjustment();
+        window_->rawDevelopHook = nullptr;
+    }
 
     void recentProjectsAreListed() {
         QTemporaryDir folder;
