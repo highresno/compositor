@@ -2,6 +2,13 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 124)</title>
+      <sparkle:version>0.1.0.124</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 124)</sparkle:shortVersionString>
+      <changes>PDF and Illustrator files open as paths, each page an artboard</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.124/Compositor-0.1.0.124-setup.exe" length="54408074" sparkle:os="windows" sparkle:sha256="b41a464a107ce19212f7f4ffbc90ded5b90d0ec4edd0a7a3be6da28b94a628c3" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 120)</title>
       <sparkle:version>0.1.0.120</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 120)</sparkle:shortVersionString>
