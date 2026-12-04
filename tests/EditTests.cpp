@@ -215,7 +215,7 @@ private slots:
         for (const char* kind : {"tiff", "webp"}) {
             if (!QImageReader::supportedImageFormats().contains(kind)) continue;
             const QString path = folder.filePath(QStringLiteral("Blue.") + QLatin1String(kind));
-            QVERIFY(pixels.save(path, kind, 100));
+            QVERIFY(pixels.save(path, kind, 90));
             QCOMPARE(small.importImage(path), QString());
             QCOMPARE(small.activeLayer()->name, QString("Blue"));
         }

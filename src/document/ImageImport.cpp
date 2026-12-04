@@ -328,6 +328,8 @@ Result decode(const QString& path, std::optional<QSizeF> fitting, qint64 remaini
     const QSize size = reader.size();
     if (size.isValid() && !fits(size, remainingPixels)) return {.error = tooLarge};
     QImage image = reader.read();
+    // Some plugins read a file only once named by its own format.
+    if (image.isNull()) image = QImage(path, suffix(path).toLatin1().constData());
     if (image.isNull())
         return {.error = reader.error() == QImageReader::UnsupportedFormatError
                              ? QStringLiteral("Choose a JPEG, PNG, GIF, HEIC, HEIF, TIFF, WebP, SVG, PDF, or camera RAW file.")
