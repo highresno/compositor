@@ -275,7 +275,7 @@ private:
         painter.save();
         const QRectF box(ring->at - QPointF(43, 43), QSizeF(86, 86));
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(QColor(115, 115, 115), 24));
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.sampleBand")), 24));
         painter.drawEllipse(box);
         for (const auto& [color, top] : {std::pair{ring->sampled, true}, std::pair{ring->original, false}}) {
             painter.save();
@@ -302,12 +302,12 @@ private:
         if (draft) lines.emplace_back(toView(draft->first.x(), draft->first.y()), toView(draft->second.x(), draft->second.y()));
         painter.setBrush(Qt::NoBrush);
         for (const auto& [a, b] : lines) {
-            painter.setPen(QPen(QColor(0, 0, 0, 160), 3));
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.haloSoft")), 3));
             painter.drawLine(a, b);
-            painter.setPen(QPen(QColor(255, 214, 10), 1.5));
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.guide")), 1.5));
             painter.drawLine(a, b);
-            painter.setBrush(QColor(255, 214, 10));
-            painter.setPen(QPen(QColor(0, 0, 0, 160), 1));
+            painter.setBrush(Theme::color(QStringLiteral("color.overlay.guide")));
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.haloSoft")), 1));
             painter.drawEllipse(a, 3.5, 3.5);
             painter.drawEllipse(b, 3.5, 3.5);
             painter.setBrush(Qt::NoBrush);
@@ -347,18 +347,18 @@ private:
         painter.setBrush(Qt::NoBrush);
         if (session->gradientSettings().shape == GradientShape::Radial) {
             const double radius = std::hypot(end.x() - start.x(), end.y() - start.y());
-            QPen pen(QColor(0, 0, 0, 128), 2);
+            QPen pen(Theme::color(QStringLiteral("color.overlay.haloFaint")), 2);
             pen.setDashPattern({2, 2});
             painter.setPen(pen);
             painter.drawEllipse(start, radius, radius);
-            pen = QPen(QColor(255, 255, 255, 204), 1);
+            pen = QPen(Theme::color(QStringLiteral("color.overlay.lineSoft")), 1);
             pen.setDashPattern({4, 4});
             painter.setPen(pen);
             painter.drawEllipse(start, radius, radius);
         }
-        painter.setPen(QPen(QColor(0, 0, 0, 178), 3));
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.halo")), 3));
         painter.drawLine(start, end);
-        painter.setPen(QPen(Qt::white, 1));
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.line")), 1));
         painter.drawLine(start, end);
         // The palette's colors, not a mask's black and white.
         QColor first = session->foregroundColor(), last = first;
@@ -366,11 +366,11 @@ private:
         else last.setAlphaF(0);
         if (session->gradientSettings().reversed) std::swap(first, last);
         for (const auto& [point, color] : {std::pair{start, first}, std::pair{end, last}}) {
-            painter.setPen(QPen(Qt::black, 1));
-            painter.setBrush(Qt::white);
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.handleEdge")), 1));
+            painter.setBrush(Theme::color(QStringLiteral("color.overlay.handleFill")));
             painter.drawEllipse(point, 6, 6);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(191, 191, 191));
+            painter.setBrush(Theme::color(QStringLiteral("color.overlay.handleBack")));
             painter.drawEllipse(point, 3.5, 3.5);
             painter.setBrush(color);
             painter.drawEllipse(point, 3.5, 3.5);
@@ -388,26 +388,26 @@ private:
             painter.setBrush(Qt::NoBrush);
             if (f.progressiveRadial) {
                 const double radius = std::hypot(end.x() - start.x(), end.y() - start.y());
-                QPen pen(QColor(0, 0, 0, 128), 2);
+                QPen pen(Theme::color(QStringLiteral("color.overlay.haloFaint")), 2);
                 pen.setDashPattern({2, 2});
                 painter.setPen(pen);
                 painter.drawEllipse(start, radius, radius);
-                pen = QPen(QColor(255, 255, 255, 204), 1);
+                pen = QPen(Theme::color(QStringLiteral("color.overlay.lineSoft")), 1);
                 pen.setDashPattern({4, 4});
                 painter.setPen(pen);
                 painter.drawEllipse(start, radius, radius);
             }
-            painter.setPen(QPen(QColor(0, 0, 0, 178), 3));
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.halo")), 3));
             painter.drawLine(start, end);
-            painter.setPen(QPen(Qt::white, 1));
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.line")), 1));
             painter.drawLine(start, end);
-            painter.setPen(QPen(Qt::black, 1));
-            painter.setBrush(Qt::white);
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.handleEdge")), 1));
+            painter.setBrush(Theme::color(QStringLiteral("color.overlay.handleFill")));
             painter.drawEllipse(start, 6, 6);
-            painter.setBrush(QColor(153, 153, 153, 230));
+            painter.setBrush(Theme::color(QStringLiteral("color.overlay.handleBlurred")));
             painter.drawEllipse(end, 6, 6);
             painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(Qt::white, 2));
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.line")), 2));
             painter.drawEllipse(end, 5, 5);
         }
         const std::optional<QPointF> marked = edit->settings.kind == AdjustmentKind::RGBSplit && f.rgbSplitRadial ? f.rgbSplitCenter
@@ -417,7 +417,7 @@ private:
         if (marked) {
             const QPointF c = canvas_->viewPoint(*marked);
             painter.setBrush(Qt::NoBrush);
-            for (const auto& [width, color] : {std::pair{3.0, QColor(0, 0, 0, 178)}, std::pair{1.0, QColor(Qt::white)}}) {
+            for (const auto& [width, color] : {std::pair{3.0, Theme::color(QStringLiteral("color.overlay.halo"))}, std::pair{1.0, Theme::color(QStringLiteral("color.overlay.line"))}}) {
                 painter.setPen(QPen(color, width));
                 painter.drawEllipse(c, 7, 7);
                 painter.drawLine(QPointF(c.x() - 12, c.y()), QPointF(c.x() - 4, c.y()));
@@ -1593,7 +1593,7 @@ QCursor CanvasView::eyedropperCursor() {
             painter.fillRect(out.rect(), color);
             return out;
         };
-        const QPixmap dark = tinted(QColor(0, 0, 0, 220)), light = tinted(Qt::white);
+        const QPixmap dark = tinted(Theme::color(QStringLiteral("color.overlay.cursorShadow"))), light = tinted(Theme::color(QStringLiteral("color.overlay.cursor")));
         QPixmap pixmap(side, side);
         pixmap.fill(Qt::transparent);
         QPainter painter(&pixmap);
@@ -1640,7 +1640,7 @@ QCursor CanvasView::rotationCursor(double angle) {
     const double pi = std::numbers::pi;
     arrowHead(heads, QPointF(std::cos(200 * pi / 180) * 7, -std::sin(200 * pi / 180) * 7), 290 * pi / 180);
     arrowHead(heads, QPointF(std::cos(70 * pi / 180) * 7, -std::sin(70 * pi / 180) * 7), -20 * pi / 180);
-    for (const auto& [color, width] : {std::pair{QColor(Qt::white), 3.5}, std::pair{QColor(Qt::black), 1.5}}) {
+    for (const auto& [color, width] : {std::pair{Theme::color(QStringLiteral("color.overlay.cursor")), 3.5}, std::pair{Theme::color(QStringLiteral("color.overlay.cursorEdge")), 1.5}}) {
         painter.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter.drawPath(arc);
         painter.drawPath(heads);

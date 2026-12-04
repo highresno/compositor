@@ -967,17 +967,17 @@ protected:
         QPainterPath shape;
         shape.addRoundedRect(frame, 3, 3);
         painter.setClipPath(shape);
-        painter.fillRect(rect(), Qt::white);
+        painter.fillRect(rect(), Theme::color(QStringLiteral("color.overlay.swatchBack")));
         const int tile = 4;
         for (int y = 0; y < height(); y += tile)
             for (int x = 0; x < width(); x += tile)
-                if ((x / tile + y / tile) % 2 == 0) painter.fillRect(x, y, tile, tile, QColor(128, 128, 128, 115));
+                if ((x / tile + y / tile) % 2 == 0) painter.fillRect(x, y, tile, tile, Theme::color(QStringLiteral("color.overlay.checker")));
         QLinearGradient fill(frame.topLeft(), frame.topRight());
         fill.setColorAt(0, colors.first);
         fill.setColorAt(1, colors.second);
         painter.fillRect(rect(), fill);
         painter.setClipping(false);
-        painter.setPen(QPen(QColor(0, 0, 0, 128), 1));
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.swatchEdge")), 1));
         painter.drawPath(shape);
     }
 };

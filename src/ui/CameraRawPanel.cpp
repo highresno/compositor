@@ -143,7 +143,7 @@ protected:
             path.lineTo(x + 9 * d, 6);
             path.lineTo(x, 15);
             path.closeSubpath();
-            QColor tint = on ? (left ? QColor(60, 130, 255) : QColor(255, 70, 60)) : palette().color(QPalette::WindowText);
+            QColor tint = on ? (left ? Theme::color(QStringLiteral("color.control.tintCool")) : Theme::color(QStringLiteral("color.control.tintWarm"))) : palette().color(QPalette::WindowText);
             if (!on) tint.setAlphaF(0.55f);
             painter.fillPath(path, tint);
         };
@@ -368,11 +368,11 @@ protected:
         painter.drawEllipse(center, side / 2 - 1, side / 2 - 1);
         painter.setOpacity(1);
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(QColor(255, 255, 255, 204), 1));
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.control.knobRing")), 1));
         painter.drawEllipse(center, side / 2 - 1, side / 2 - 1);
         const double angle = hue_ * M_PI / 180, distance = saturation_ / 100 * radius;
-        painter.setPen(QPen(QColor(0, 0, 0, 90), 1));
-        painter.setBrush(Qt::white);
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.control.knobEdge")), 1));
+        painter.setBrush(Theme::color(QStringLiteral("color.control.knob")));
         painter.drawEllipse(center + QPointF(std::cos(angle) * distance, -std::sin(angle) * distance), 5, 5);
     }
     void mousePressEvent(QMouseEvent* event) override { pick(event->position()); }
@@ -410,7 +410,7 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(chosen_ ? QPen(Qt::white, 2) : QPen(QColor(0, 0, 0, 60), 1));
+        painter.setPen(chosen_ ? QPen(Theme::color(QStringLiteral("color.control.swatchChosen")), 2) : QPen(Theme::color(QStringLiteral("color.control.swatchEdge")), 1));
         painter.setBrush(fill_);
         painter.drawEllipse(QRectF(rect()).adjusted(2, 2, -2, -2));
     }

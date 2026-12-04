@@ -47,7 +47,7 @@ void paintHandle(QPainter& painter, double x, double top, const QColor& fill, bo
     triangle.lineTo(x - size / 2, top + 3 + size * 0.85);
     triangle.closeSubpath();
     painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(128, 128, 128, 160));
+    painter.setBrush(Theme::color(QStringLiteral("color.control.markerFill")));
     painter.drawPath(triangle.translated(0, 0.5));
     painter.setBrush(fill);
     painter.drawPath(triangle);
@@ -388,7 +388,7 @@ void LevelsOutputBar::paintEvent(QPaintEvent*) {
     gradient.setColorAt(1, Qt::white);
     painter.fillRect(QRectF(0, 0, width(), barHeight), gradient);
     if (color("color.adjust.handleOutline").alpha() > 0) {
-        painter.setPen(QPen(QColor(0, 0, 0, 36), 0.5));
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.control.barEdge")), 0.5));
         painter.drawRect(QRectF(0.25, 0.25, width() - 0.5, barHeight - 0.5));
     }
     paintHandle(painter, range_.outputBlack / 255 * width(), barHeight, Qt::black, false);
