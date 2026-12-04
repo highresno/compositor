@@ -104,6 +104,7 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    bool event(QEvent* event) override; // Picks up a new display scale when the window moves between screens.
     void resizeEvent(QResizeEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -119,6 +120,7 @@ protected:
 
 private:
     void documentChanged();
+    void updateViewportSize();
     // Repaints, on the GPU surface when there is one.
     void refreshView();
     void dropGpuSurface();

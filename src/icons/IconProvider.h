@@ -20,6 +20,7 @@ enum class Icon {
     TargetedAdjustment, Reset, GuideLine, Play, Pause, Print, Warning, Sound, Muted,
     SettingsGeneral, SettingsShortcuts, SettingsUpdates,
     Download, Refresh, Launch, OpenWeb, PullRequest, LocalBuild,
+    UpdateNew, UpdateImproved, UpdateFixed, UpdateNotes,
 };
 
 // The stable name an Icon has in map.json files ("tool.brush", "zoom.in", ...).

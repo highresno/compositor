@@ -266,6 +266,7 @@ QJsonObject VectorPaint::toJson() const {
     static const char* names[] = {"none", "solid", "linear", "radial"};
     QJsonObject json{{QStringLiteral("kind"), QLatin1String(names[int(kind)])}, {QStringLiteral("color"), colorJson(color)}};
     if (opacity != 1) json.insert(QStringLiteral("opacity"), opacity);
+    if (!swatch.isEmpty() && kind == PaintKind::Solid) json.insert(QStringLiteral("swatch"), swatch);
     if (kind == PaintKind::Linear || kind == PaintKind::Radial) {
         QJsonArray list;
         for (const auto& [position, c] : stops) list.append(QJsonObject{{QStringLiteral("at"), position}, {QStringLiteral("color"), colorJson(c)}});
@@ -285,6 +286,7 @@ VectorPaint VectorPaint::fromJson(const QJsonObject& json) {
                                                    : PaintKind::Solid;
     paint.color = colorFrom(json.value(QStringLiteral("color")), Qt::black);
     paint.opacity = std::clamp(json.value(QStringLiteral("opacity")).toDouble(1), 0.0, 1.0);
+    if (paint.kind == PaintKind::Solid) paint.swatch = json.value(QStringLiteral("swatch")).toString();
     for (const QJsonValue& v : json.value(QStringLiteral("stops")).toArray())
         paint.stops.append({v.toObject().value(QStringLiteral("at")).toDouble(), colorFrom(v.toObject().value(QStringLiteral("color")), Qt::black)});
     bool ok = true;

@@ -37,7 +37,7 @@ QPixmap whiteIcon(Icon icon, int size, qreal ratio) {
     QPixmap pixmap = Icons::get(icon).pixmap(QSize(size, size), ratio);
     QPainter painter(&pixmap);
     painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    painter.fillRect(pixmap.rect(), Qt::white);
+    painter.fillRect(pixmap.rect(), Theme::color(QStringLiteral("color.canvasPill.title")));
     return pixmap;
 }
 

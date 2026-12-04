@@ -91,6 +91,10 @@
     "launcher.launch": "rocket.svg",
     "launcher.web": "external-link.svg",
     "launcher.pullRequest": "git-pull-request.svg",
-    "launcher.localBuild": "terminal-2.svg"
+    "launcher.localBuild": "terminal-2.svg",
+    "update.new": "sparkles.svg",
+    "update.improved": "trending-up.svg",
+    "update.fixed": "bug.svg",
+    "update.notes": "external-link.svg"
   }
 }

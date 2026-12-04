@@ -22,6 +22,9 @@ cmake --build --preset windows-release
 build\release\PhotoEditor.exe
 ```
 
+On your own PC the quickest way is `bygg.bat`: it sets everything up the first time, then builds only what changed and
+starts the app ([docs/bygge-lokalt.md](docs/bygge-lokalt.md)).
+
 Every push to `main` is also built by GitHub Actions; the ready-to-run app is under the run's **Artifacts**.
 
 ## Rules of the code

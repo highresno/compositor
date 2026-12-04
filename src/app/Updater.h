@@ -17,13 +17,26 @@ class QWidget;
 
 namespace pe {
 
+// One line of what's new. The feed writes it as "New: …", "Improved: …" or "Fixed: …" (packaging/release_notes.py);
+// a line without one of those words counts as New.
+struct ReleaseNote {
+    enum class Kind { New, Improved, Fixed };
+    Kind kind = Kind::New;
+    QString text;
+};
+
 // One release in the update feed: a Sparkle-style appcast (the original's), so the same feed format and tools serve
-// both. Each <item> holds <sparkle:version>, <sparkle:shortVersionString>, <changes> (plain text, a line a change) and
-// an <enclosure url="…" length="…" sparkle:os="windows|linux" sparkle:sha256="…"/>.
+// both. Each <item> holds <sparkle:version>, <sparkle:shortVersionString>, <changes> (plain text, a line a change),
+// optionally <sparkle:releaseNotesLink>, and an <enclosure url="…" length="…" sparkle:os="windows|linux"
+// sparkle:sha256="…"/>.
 struct UpdateItem {
     QString version;      // Compared, as a version number.
     QString shownVersion; // As people read it.
+    // What's new. In the item newest() offers: every build's changes from just after the installed version up to this
+    // one, newest first and each change once, so skipping a few builds still shows all they brought.
     QStringList changes;
+    int builds = 1; // How many of the feed's builds those changes come from.
+    QUrl notesLink; // The release's page, for the full notes.
     QUrl download;
     qint64 length = 0;
     QByteArray sha256; // Hex.
@@ -52,6 +65,8 @@ public:
     // `switching`: the channel was just changed, so its newest build counts whenever it isn't this very version.
     static std::optional<UpdateItem> newest(const QByteArray& appcast, const QString& current, const QString& system,
                                             bool switching = false);
+    // `changes` sorted into kinds, in the order given: New, then Improved, then Fixed.
+    static QList<ReleaseNote> releaseNotes(const QStringList& changes);
 
     static const QList<UpdateChannel>& channels();
     // The channel followed: the saved one, else the first.

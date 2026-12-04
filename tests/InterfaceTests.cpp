@@ -12,6 +12,9 @@
 #include "theme/Theme.h"
 #include "ui/LayerList.h"
 #include "ui/AppearancePanel.h"
+#include "ui/LibraryPanel.h"
+#include "document/Symbols.h"
+#include "document/Swatches.h"
 #include "ui/ColorPalette.h"
 #include "ui/CommandPalette.h"
 #include "ui/LayersPanel.h"
@@ -37,6 +40,7 @@
 #include "ui/McpConnect.h"
 #include "document/ProjectStore.h"
 #include "ui/SettingsDialog.h"
+#include "ui/UpdateDialog.h"
 #include "document/Navigation.h"
 #include "automation/AutomationProtocol.h"
 #include "document/Flatten.h"
@@ -79,6 +83,8 @@
 #include <QSettings>
 #include <QMenuBar>
 #include <QtTest>
+#include <QStyleHints>
+#include <functional>
 
 using namespace pe;
 
@@ -497,6 +503,98 @@ private slots:
         // A click without a drag deselects.
         QTest::mouseClick(canvas, Qt::LeftButton, {}, at(110, 100));
         QVERIFY(!session().selection());
+    }
+
+    // Every selection tool's outline is drawn where the pointer is: the outline being dragged and the marching ants
+    // after, mapped to view coordinates as the overlay draws them, at several zooms and pans. CTest runs this again
+    // with QT_SCALE_FACTOR=1.5, as on a Windows display scaled to 150%, where outlines used to grow away from the
+    // pointer.
+    void selectionOutlinesFollowThePointer() {
+        addPixels(session(), "Square", QRectF(150, 100, 100, 100), QColor(30, 120, 200));
+        CanvasView* canvas = window_->canvas();
+        const double expectedScale = qEnvironmentVariableIsSet("QT_SCALE_FACTOR") ? qEnvironmentVariable("QT_SCALE_FACTOR").toDouble() : 0;
+        if (expectedScale > 0) QCOMPARE(canvas->devicePixelRatioF(), expectedScale);
+        QCOMPARE(canvas->viewport().backingScale(), std::max(1.0, canvas->devicePixelRatioF()));
+        const auto near = [](QPointF a, QPointF b, double tolerance) { return QLineF(a, b).length() <= tolerance; };
+        const auto text = [](QPointF p) { return QString("%1,%2").arg(p.x()).arg(p.y()); };
+        // A press and drag in view coordinates, starting from the document's middle.
+        const struct View {
+            const char* name;
+            std::function<void()> set;
+        } views[] = {
+            {"fit", [&] { canvas->fit(true); }},
+            {"100%", [&] { canvas->zoomToActualPixels(); }},
+            {"300% panned", [&] { canvas->zoomTo(3); canvas->centerOn(QPointF(180, 130)); }},
+            {"50% panned", [&] { canvas->zoomTo(0.5); canvas->centerOn(QPointF(260, 90)); }},
+        };
+        for (const View& view : views) {
+            view.set();
+            QTest::qWait(10);
+            const QTransform toView = canvas->documentToView();
+            const QPointF middle = canvas->viewPoint(QPointF(200, 150));
+            const QPoint a = (middle + QPointF(-30, -20)).toPoint(), b = (middle + QPointF(25, 18)).toPoint(),
+                         c = (middle + QPointF(-10, 30)).toPoint();
+            // The Marquee, both kinds: the box's corners sit under the press and the pointer.
+            window_->selectTool(Tool::Marquee);
+            for (const OutlineKind kind : {OutlineKind::Rectangle, OutlineKind::Ellipse}) {
+                session().deselect();
+                session().marqueeKind = kind;
+                QTest::mousePress(canvas, Qt::LeftButton, {}, a);
+                QTest::mouseMove(canvas, (QPointF(a + b) / 2).toPoint());
+                QTest::mouseMove(canvas, b);
+                QVERIFY(session().lassoDraft());
+                QRectF drawn;
+                for (const QPointF& p : session().lassoDraft()->points) drawn = drawn.united(QRectF(toView.map(p), QSizeF(0.001, 0.001)));
+                // Marquee corners snap to whole document pixels: up to one pixel's width on screen.
+                const double tolerance = 1.5 + toView.m11();
+                QVERIFY2(near(drawn.topLeft(), a, tolerance) && near(drawn.bottomRight(), b, tolerance),
+                         qPrintable(QString("%1: drawn %2 – %3, pointer %4 – %5").arg(view.name, text(drawn.topLeft()), text(drawn.bottomRight()),
+                                                                                       text(a), text(b))));
+                QTest::mouseRelease(canvas, Qt::LeftButton, {}, b);
+                QVERIFY(session().selection());
+                const QRectF ants = toView.map(session().selection()->path).boundingRect();
+                QVERIFY2(near(ants.topLeft(), a, tolerance) && near(ants.bottomRight(), b, tolerance),
+                         qPrintable(QString("%1: ants %2 – %3").arg(view.name, text(ants.topLeft()), text(ants.bottomRight()))));
+            }
+            // The freehand Lasso: each point of the line under where the pointer went.
+            window_->selectTool(Tool::Lasso);
+            session().deselect();
+            session().lassoKind = OutlineKind::Freehand;
+            QTest::mousePress(canvas, Qt::LeftButton, {}, a);
+            QTest::mouseMove(canvas, b);
+            QTest::mouseMove(canvas, c);
+            QVERIFY(session().lassoDraft());
+            QVERIFY2(near(toView.map(session().lassoDraft()->points.first()), a, 1.5) && near(toView.map(session().lassoDraft()->points.last()), c, 1.5),
+                     qPrintable(QString("%1: lasso ends at %2").arg(view.name, text(toView.map(session().lassoDraft()->points.last())))));
+            QTest::mouseRelease(canvas, Qt::LeftButton, {}, c);
+            // The Polygonal Lasso: corners and the rubber band to the pointer.
+            session().deselect();
+            session().lassoKind = OutlineKind::Polygonal;
+            // Clicks apart in time, so neither reads as the double-click that closes the outline.
+            const int apart = QGuiApplication::styleHints()->mouseDoubleClickInterval() + 30;
+            QTest::qWait(apart);
+            QTest::mouseClick(canvas, Qt::LeftButton, {}, a);
+            QTest::qWait(apart);
+            QTest::mouseClick(canvas, Qt::LeftButton, {}, b);
+            QTest::mouseMove(canvas, (QPointF(b + c) / 2).toPoint());
+            QTest::mouseMove(canvas, c);
+            QVERIFY(session().lassoDraft() && session().lassoDraft()->cursor);
+            QVERIFY2(near(toView.map(session().lassoDraft()->points.at(1)), b, 1.5) && near(toView.map(*session().lassoDraft()->cursor), c, 1.5),
+                     qPrintable(QString("%1: corner at %2, band to %3").arg(view.name, text(toView.map(session().lassoDraft()->points.at(1))),
+                                                                          text(toView.map(*session().lassoDraft()->cursor)))));
+            QTest::keyClick(canvas, Qt::Key_Escape);
+            // The Magic Wand: the square selected around the click, outlined around it on screen.
+            window_->selectTool(Tool::Wand);
+            session().deselect();
+            QTest::mouseClick(canvas, Qt::LeftButton, {}, middle.toPoint());
+            QVERIFY(session().selection());
+            const QRectF square = toView.map(session().selection()->path).boundingRect();
+            const QRectF expected(canvas->viewPoint(QPointF(150, 100)), canvas->viewPoint(QPointF(250, 200)));
+            QVERIFY2(near(square.topLeft(), expected.topLeft(), 1.5) && near(square.bottomRight(), expected.bottomRight(), 1.5),
+                     qPrintable(QString("%1: wand outline %2 – %3, square %4 – %5").arg(view.name, text(square.topLeft()), text(square.bottomRight()),
+                                                                                        text(expected.topLeft()), text(expected.bottomRight()))));
+            session().deselect();
+        }
     }
 
     void polygonalLassoAndSelectMenu() {
@@ -1671,7 +1769,7 @@ private slots:
         QVERIFY(!tolerance->isVisible());
         auto* edge = window_->findChild<NumberControl*>(QStringLiteral("ObjectEdge"));
         QVERIFY(edge && edge->isVisible());
-        session().objectSelectionSettings.sampleAllLayers = false;
+        session().objectSelectionSettings.sample = SampleLayers::Current;
         QSignalSpy done(&session(), &EditorSession::objectSelected);
         session().deselect();
         QTest::mouseClick(canvas, Qt::LeftButton, {}, center);
@@ -1965,6 +2063,48 @@ private slots:
         QCOMPARE(page.pixelColor(page.width() / 2 - 10, page.height() / 2 - 15).rgb(), QColor(30, 120, 220).rgb());
         QCOMPARE(page.pixelColor(2, 2).rgb(), QColor(Qt::white).rgb());
         QCOMPARE(window_->exportArtboardsTo(folder.path(), ExportFormat::SVG).size(), 2);
+    }
+
+    void swatchesAndSymbolsInTheLibrary() {
+        window_->setWorkspace(Workspace::Vector);
+        auto* library = window_->findChild<LibraryPanel*>(QStringLiteral("LibraryPanel"));
+        QVERIFY(library && library->isVisible());
+        const QUuid dot = session().addVectorLayer(
+            VectorPath::fromPainterPath([] { QPainterPath p; p.addEllipse(QPointF(80, 80), 30, 30); return p; }()),
+            VectorStyle::filled(QColor(30, 120, 220)), "Dot");
+        session().selectLayers({dot}, dot);
+        // "+ Global" keeps the selected fill as a global color, tied to the dot.
+        auto* addGlobal = library->findChild<QToolButton*>(QStringLiteral("LibraryAddGlobal"));
+        QVERIFY(addGlobal);
+        addGlobal->click();
+        QCOMPARE(session().documentSwatches().size(), 1);
+        const QString id = session().documentSwatches().first().id;
+        QVERIFY(session().documentSwatches().first().global);
+        session().addSwatch(QColor(240, 180, 20), false, "Amber");
+        session().addSwatch(QColor(40, 40, 40), true, "Ink");
+        // Make the dot a symbol and place two more instances.
+        auto* create = window_->findChild<QAction*>(QStringLiteral("symbol.create"));
+        QVERIFY(create);
+        QVERIFY(create->isEnabled());
+        create->trigger();
+        const QString symbol = session().activeSymbol();
+        QVERIFY(!symbol.isEmpty());
+        auto* place = library->findChild<QToolButton*>(QStringLiteral("LibraryPlaceSymbol"));
+        QVERIFY(place && place->isEnabled());
+        place->click();
+        place->click();
+        QCOMPARE(Symbols::instances(*session().document(), symbol).size(), 3);
+        auto* list = library->findChild<QListWidget*>(QStringLiteral("LibrarySymbols"));
+        QVERIFY(list && list->count() == 1 && list->item(0)->text().contains("(3)"));
+        // Changing the global swatch recolors all three dots.
+        session().setSwatchColor(id, QColor(200, 40, 90));
+        int recolored = 0;
+        for (const Layer& layer : session().document()->layers)
+            if (const auto object = liveVector(layer); object && object->style.fills.last().color == QColor(200, 40, 90)) ++recolored;
+        QCOMPARE(recolored, 3);
+        window_->canvas()->fit(true);
+        QTest::qWait(20);
+        shoot(window_.get(), "library");
     }
 
     void zoomedInPathsAndTextStaySharp() {
@@ -2378,10 +2518,21 @@ private slots:
         QCOMPARE(session().blurMode(), BlurToolMode::Blur);
         QVERIFY(bar->findChild<QWidget*>(QStringLiteral("BlurRadius"))->isVisible());
         shoot(window_.get(), "blur-tool-window");
-        // Spot Healing: its types.
+        QVERIFY(bar->findChild<QWidget*>(QStringLiteral("BlurSample"))->isVisible());
+        // Spot Healing: its types, and which layers it samples.
         window_->selectTool(Tool::SpotHealing);
         QVERIFY(bar->findChild<QWidget*>(QStringLiteral("SpotHealingType"))->isVisible());
         QVERIFY(!mode->isVisible());
+        QVERIFY(!bar->findChild<QWidget*>(QStringLiteral("BlurSample"))->isVisible());
+        auto* sample = bar->findChild<ChoiceControl*>(QStringLiteral("SpotHealingSample"));
+        QVERIFY(sample && sample->isVisible());
+        QCOMPARE(sample->comboBox()->count(), 3);
+        QCOMPARE(sample->comboBox()->itemText(1), QStringLiteral("Current & Below"));
+        emit sample->comboBox()->activated(2);
+        QCOMPARE(session().spotHealingSample(), SampleLayers::All);
+        QCOMPARE(sample->current(), 2);
+        session().setSpotHealingSample(SampleLayers::Current);
+        QCOMPARE(sample->current(), 0);
         const QPoint spot = canvas->viewPoint(QPointF(80, 80)).toPoint();
         QTest::mousePress(canvas, Qt::LeftButton, {}, spot);
         QTest::mouseRelease(canvas, Qt::LeftButton, {}, spot);
@@ -2779,6 +2930,79 @@ private slots:
             QVERIFY(notice.contains("aren’t set up"));
             updater->notice_ = nullptr;
         }
+    }
+
+    void updateShowsWhatsNewSinceTheInstalledVersion() {
+        // Three builds newer than the installed one: the offer carries all their changes, newest first, each once,
+        // and the link to the newest release's notes. An older build's changes stay out.
+        const QByteArray sha = QCryptographicHash::hash("hello", QCryptographicHash::Sha256).toHex();
+        const auto build = [&](const char* version, const char* changes) {
+            return QByteArray("<item><sparkle:version>") + version + "</sparkle:version><changes>" + changes + "</changes>"
+                   "<sparkle:releaseNotesLink>https://example.com/notes/" + version + "</sparkle:releaseNotesLink>"
+                   "<enclosure url=\"https://example.com/" + version + ".exe\" length=\"5\" sparkle:os=\"windows\" sparkle:sha256=\"" + sha + "\"/></item>";
+        };
+        const QByteArray feed = "<rss xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\"><channel>"
+                                + build("0.1.0.130", "New: Liquify filter\nFixed: Crash when closing a tab")
+                                + build("0.1.0.125", "Improved: Faster brush strokes\nFixed: Crash when closing a tab")
+                                + build("0.1.0.121", "Older build without a word")
+                                + build("0.1.0.120", "New: Already installed") + "</channel></rss>";
+        const auto item = Updater::newest(feed, "0.1.0.120", "windows");
+        QVERIFY(item);
+        QCOMPARE(item->version, QString("0.1.0.130"));
+        QCOMPARE(item->builds, 3);
+        QCOMPARE(item->changes, QStringList({"New: Liquify filter", "Fixed: Crash when closing a tab",
+                                             "Improved: Faster brush strokes", "Older build without a word"}));
+        QCOMPARE(item->notesLink, QUrl("https://example.com/notes/0.1.0.130"));
+        // A channel switch shows only the offered build's own notes.
+        QCOMPARE(Updater::newest(feed, "0.1.0.200", "windows", true)->builds, 1);
+
+        // Sorted into New, Improved and Fixed; a line without a kind is New.
+        const QList<ReleaseNote> notes = Updater::releaseNotes(item->changes);
+        QCOMPARE(notes.size(), 4);
+        QCOMPARE(notes[0].kind, ReleaseNote::Kind::New);
+        QCOMPARE(notes[0].text, QString("Liquify filter"));
+        QCOMPARE(notes[1].text, QString("Older build without a word"));
+        QCOMPARE(notes[2].kind, ReleaseNote::Kind::Improved);
+        QCOMPARE(notes[3].kind, ReleaseNote::Kind::Fixed);
+        QCOMPARE(notes[3].text, QString("Crash when closing a tab"));
+
+        // The window: what's new listed, the extra lines behind Show all, and each button answering.
+        UpdateItem many = *item;
+        for (int i = 0; i < 8; ++i) many.changes.append(QString("Fixed: Problem %1").arg(i));
+        auto* dialog = new UpdateDialog(many, "0.1.0.120", "Experimental", false, false, window_.get());
+        QCOMPARE(dialog->findChildren<QLabel*>("UpdateNote").size(), 12);
+        auto* showAll = dialog->findChild<QPushButton*>("UpdateShowAll");
+        QVERIFY(showAll);
+        QVERIFY(dialog->findChild<QPushButton*>("UpdateNotesLink"));
+        QVERIFY(dialog->findChild<QLabel*>("UpdateBuilds"));
+        dialog->show();
+        QApplication::processEvents();
+        int visible = 0;
+        for (QLabel* note : dialog->findChildren<QLabel*>("UpdateNote")) visible += note->isVisible();
+        QCOMPARE(visible, Theme::size("size.update.collapsed"));
+        shoot(dialog, "update-offer");
+        showAll->click();
+        visible = 0;
+        for (QLabel* note : dialog->findChildren<QLabel*>("UpdateNote")) visible += note->isVisible();
+        QCOMPARE(visible, 12);
+        dialog->findChild<QPushButton*>("UpdateSkip")->click();
+        QCOMPARE(dialog->choice(), Updater::Choice::Skip);
+        delete dialog;
+        dialog = new UpdateDialog(*item, "0.1.0.120", "Experimental", false, true, window_.get());
+        QVERIFY(!dialog->findChild<QPushButton*>("UpdateShowAll"));
+        QVERIFY(dialog->installsAutomatically());
+        dialog->findChild<QPushButton*>("PrimaryButton")->click();
+        QCOMPARE(dialog->choice(), Updater::Choice::Install);
+        delete dialog;
+        UpdateItem bare = *item;
+        bare.changes.clear();
+        bare.builds = 1;
+        dialog = new UpdateDialog(bare, "0.1.0.120", "Experimental", false, false, window_.get());
+        QVERIFY(dialog->findChild<QLabel*>("UpdateNoNotes"));
+        QVERIFY(!dialog->findChild<QLabel*>("UpdateBuilds"));
+        dialog->findChild<QPushButton*>("UpdateLater")->click();
+        QCOMPARE(dialog->choice(), Updater::Choice::Later);
+        delete dialog;
     }
 
     void statusBarShowsTheSelectionsSize() {

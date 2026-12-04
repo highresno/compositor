@@ -30,6 +30,17 @@ jobs:
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
+      # A compiler cache: files that didn't change since the last build come from it instead of being compiled again.
+      # Only pushes save it (pull requests read the one their branch's builds saved), so pull requests don't fill the
+      # repository's cache space.
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          variant: sccache
+          key: windows-release
+          max-size: 2G
+          save: ${{ github.event_name == 'push' }}
+
       - name: Get ONNX Runtime
         shell: pwsh
         run: |
@@ -59,8 +70,16 @@ jobs:
           "shown=$shown" >> $env:GITHUB_OUTPUT
           "PE_APP_VERSION=$version" >> $env:GITHUB_ENV
 
+      - name: Check the local build script
+        shell: pwsh
+        run: |
+          # bygg.bat runs tools/build-local.ps1 on a PC; a syntax error there would only show up when someone runs it.
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/tools/build-local.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors; throw 'tools/build-local.ps1 has syntax errors' }
+
       - name: Configure
-        run: cmake --preset windows-release -DPE_ONNXRUNTIME_DIR="${{ github.workspace }}/onnxruntime" -DPE_UPDATE_CHANNEL=${{ steps.channel.outputs.channel }} -DPE_BUILD_NUMBER=${{ steps.channel.outputs.build }}
+        run: cmake --preset windows-release -DPE_ONNXRUNTIME_DIR="${{ github.workspace }}/onnxruntime" -DPE_UPDATE_CHANNEL=${{ steps.channel.outputs.channel }} -DPE_BUILD_NUMBER=${{ steps.channel.outputs.build }} -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       - name: Build
         run: cmake --build --preset windows-release
@@ -233,18 +252,24 @@ jobs:
 
       - name: What's new
         run: |
-          # Experimental: the commits this push brought. Stable: the tag's message, else the commits since the last tag.
+          # A short list for the update window, sorted into New / Improved / Fixed, with build, test and CI commits
+          # left out (packaging/release_notes.py). Experimental: the commits this push brought. Stable: the tag's
+          # message when it has one, else the commits since the previous stable tag.
           if [ "$CHANNEL" = stable ]; then
             git fetch --tags --force -q
             message=$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")
-            if [ -n "$message" ]; then echo "$message" > changes.txt
+            if [ -n "$message" ]; then printf '%s\n' "$message" | sed '/^-----BEGIN PGP/,$d' | tr '\n' '\036' | python3 packaging/release_notes.py --stdin > changes.txt
             else
-              previous=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
-              git log --format='%s' ${previous:+$previous..}"${GITHUB_REF_NAME}" | head -20 > changes.txt
+              git fetch -q --unshallow 2>/dev/null || true
+              previous=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+              python3 packaging/release_notes.py "${previous:+$previous..}${GITHUB_REF_NAME}" > changes.txt
             fi
           else
-            git log --format='%s' "${{ github.event.before }}..${{ github.sha }}" 2>/dev/null | head -20 > changes.txt || true
-            [ -s changes.txt ] || git log -1 --format='%s' > changes.txt
+            before="${{ github.event.before }}"
+            if [ -n "$before" ] && git cat-file -e "$before^{commit}" 2>/dev/null; then
+              python3 packaging/release_notes.py "$before..${{ github.sha }}" > changes.txt
+            fi
+            [ -s changes.txt ] || python3 packaging/release_notes.py -1 > changes.txt || true
           fi
           cat changes.txt
 
@@ -264,6 +289,7 @@ jobs:
               -H 'Content-Type: application/octet-stream' --input "$zip" > /dev/null
           done
           echo "url=https://github.com/$REPO/releases/download/$tag/$name" >> "$GITHUB_ENV"
+          echo "notes=https://github.com/$REPO/releases/tag/$tag" >> "$GITHUB_ENV"
           echo "file=$file" >> "$GITHUB_ENV"
 
       - name: Appcast
@@ -276,7 +302,7 @@ jobs:
             jq -r .content current.json | base64 -d > "$feed"
           fi
           python3 packaging/appcast.py "$feed" --version "$VERSION" --shown "$SHOWN" --url "$url" \
-            --length "$(stat -c %s "$file")" --sha256 "$(sha256sum "$file" | cut -d' ' -f1)" --changes changes.txt
+            --length "$(stat -c %s "$file")" --sha256 "$(sha256sum "$file" | cut -d' ' -f1)" --changes changes.txt --notes-link "$notes"
           gh api -X PUT "repos/$REPO/contents/$feed" -f branch=updates -f message="$SHOWN" -f content="$(base64 -w0 "$feed")" \
             ${sha:+-f sha="$sha"} > /dev/null
 

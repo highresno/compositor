@@ -94,6 +94,10 @@ QString iconName(Icon icon) {
     case Icon::OpenWeb: return QStringLiteral("launcher.web");
     case Icon::PullRequest: return QStringLiteral("launcher.pullRequest");
     case Icon::LocalBuild: return QStringLiteral("launcher.localBuild");
+    case Icon::UpdateNew: return QStringLiteral("update.new");
+    case Icon::UpdateImproved: return QStringLiteral("update.improved");
+    case Icon::UpdateFixed: return QStringLiteral("update.fixed");
+    case Icon::UpdateNotes: return QStringLiteral("update.notes");
     }
     return {};
 }

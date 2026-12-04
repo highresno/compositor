@@ -18,6 +18,7 @@
 #include "ui/Controls.h"
 #include "ui/LayersPanel.h"
 #include "ui/AppearancePanel.h"
+#include "ui/LibraryPanel.h"
 #include "document/SvgImport.h"
 #include "document/PdfImport.h"
 #include "ui/NewCanvasPanel.h"
@@ -261,10 +262,17 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
     page->appearanceDivider = divider(Qt::Horizontal);
     page->appearanceDivider->setParent(page->side);
     sideColumn->addWidget(page->appearanceDivider);
+    page->library = new LibraryPanel(session, page->side);
+    sideColumn->addWidget(page->library);
+    page->libraryDivider = divider(Qt::Horizontal);
+    page->libraryDivider->setParent(page->side);
+    sideColumn->addWidget(page->libraryDivider);
     sideColumn->addWidget(page->layers, 1);
     const bool vector = workspace_ == Workspace::Vector;
     page->appearance->setVisible(vector);
     page->appearanceDivider->setVisible(vector);
+    page->library->setVisible(vector);
+    page->libraryDivider->setVisible(vector);
     page->rail->setWorkspace(workspace_);
     page->splitter->addWidget(canvasArea);
     page->splitter->addWidget(page->side);
@@ -647,6 +655,8 @@ void MainWindow::setWorkspace(Workspace workspace) {
         page->rail->setWorkspace(workspace);
         page->appearance->setVisible(vector);
         page->appearanceDivider->setVisible(vector);
+        page->library->setVisible(vector);
+        page->libraryDivider->setVisible(vector);
     }
     for (int i = 0; i < workspaceButtons_.size(); ++i) workspaceButtons_[i]->setChecked(i == int(workspace));
     for (int i = 0; i < workspaceActions_.size(); ++i) workspaceActions_[i]->setChecked(i == int(workspace));
@@ -1525,6 +1535,20 @@ void MainWindow::buildMenus() {
         QAction* fit = add(boards, tr("&Fit Canvas to Artboards"), {}, [this] { session_->fitCanvasToArtboards(); }, false);
         fit->setObjectName(QStringLiteral("artboard.fitCanvas"));
         layerActions_.append({fit, [this] { return session_->document() && !artboards(*session_->document()).isEmpty(); }});
+    }
+    {
+        // Symbols: instances that stay alike (the Library panel lists them).
+        QMenu* symbols = layer->addMenu(tr("S&ymbol"));
+        symbols->setObjectName(QStringLiteral("layer.symbol"));
+        QAction* create = add(symbols, tr("&Create Symbol"), {QKeySequence(Qt::Key_F8)}, [this] { session_->createSymbol(); }, false);
+        create->setObjectName(QStringLiteral("symbol.create"));
+        layerActions_.append({create, [this] { return session_->canCreateSymbol(); }});
+        QAction* place = add(symbols, tr("&Place Another Instance"), {}, [this] { session_->placeSymbol(session_->activeSymbol()); }, false);
+        place->setObjectName(QStringLiteral("symbol.place"));
+        layerActions_.append({place, [this] { return session_->canDetachSymbol(); }});
+        QAction* detach = add(symbols, tr("&Detach Symbol"), {}, [this] { session_->detachSymbol(); }, false);
+        detach->setObjectName(QStringLiteral("symbol.detach"));
+        layerActions_.append({detach, [this] { return session_->canDetachSymbol(); }});
     }
     {
         QMenu* alignMenu = layer->addMenu(tr("&Align"));

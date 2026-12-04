@@ -38,7 +38,7 @@ CanvasTextEditor::CanvasTextEditor(CanvasView* canvas, EditorSession* session)
     setFocus(Qt::OtherFocusReason);
 }
 
-double CanvasTextEditor::scale() const { return canvas_->viewport().zoom() * session_->textDraftScale(); }
+double CanvasTextEditor::scale() const { return canvas_->viewport().pointsPerPixel() * session_->textDraftScale(); }
 
 void CanvasTextEditor::rebuild() {
     const auto& draft = session_->textDraft();

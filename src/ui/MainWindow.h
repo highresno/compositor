@@ -169,6 +169,8 @@ private:
         LayersPanel* layers = nullptr;
         class AppearancePanel* appearance = nullptr; // Above the layers, in the Vector workspace.
         QWidget* appearanceDivider = nullptr;
+        class LibraryPanel* library = nullptr; // Swatches and symbols, under Appearance in the Vector workspace.
+        QWidget* libraryDivider = nullptr;
         QWidget* side = nullptr;                     // The right column: Appearance and Layers.
         StatusBar* status = nullptr;
         QSplitter* splitter = nullptr;

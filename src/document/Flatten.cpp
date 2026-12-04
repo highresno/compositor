@@ -479,6 +479,31 @@ QImage flattenDocument(const Document& document) {
     return Flattener(document, QRect(QPoint(0, 0), document.size()), false).run();
 }
 
+QString sampleLayersName(SampleLayers sample) {
+    switch (sample) {
+    case SampleLayers::Current: return QStringLiteral("Current Layer");
+    case SampleLayers::CurrentAndBelow: return QStringLiteral("Current & Below");
+    case SampleLayers::All: return QStringLiteral("All Layers");
+    }
+    return {};
+}
+
+SampleLayers nextSampleLayers(SampleLayers sample) { return SampleLayers((int(sample) + 1) % 3); }
+
+Document documentThrough(const Document& document, const QUuid& layerID) {
+    Document result = document;
+    const int active = document.indexOf(layerID);
+    if (active < 0) return result;
+    QSet<QUuid> kept = document.descendantIDs(layerID);
+    for (const Layer* layer = &document.layers[active]; layer && !layer->parentID.isNull(); layer = document.layer(layer->parentID)) {
+        if (kept.contains(layer->parentID)) break; // A loop in broken data.
+        kept.insert(layer->parentID);
+    }
+    for (int index = active + 1; index < result.layers.size(); ++index)
+        if (!kept.contains(result.layers[index].id)) result.layers[index].visible = false;
+    return result;
+}
+
 QImage flattenDocument(const Document& document, const QRect& region) {
     const QRect clipped = region.intersected(QRect(QPoint(0, 0), document.size()));
     if (clipped.isEmpty()) return {};

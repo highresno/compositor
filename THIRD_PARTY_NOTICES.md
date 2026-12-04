@@ -13,7 +13,8 @@ The full license text is in [LICENSE](LICENSE).
 
 ## Tabler Icons
 
-Icons in `resources/icons/tabler/` are from [Tabler Icons](https://tabler.io/icons) 3.55.0.
+Icons in `resources/icons/tabler/` are from [Tabler Icons](https://tabler.io/icons) 3.55.0 (`bug`, `trending-up` and
+`external-link` from its main branch).
 
     MIT License
     Copyright (c) 2020-2026 Paweł Kuna
