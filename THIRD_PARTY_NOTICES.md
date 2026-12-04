@@ -4,9 +4,7 @@
 
 This program is a Windows port of [Compositor](https://github.com/robbietilton/Compositor), whose design,
 behavior and parts of whose code it reproduces. The pixel routines in `src/pixels/` are its `Rendering/*.c`
-files, brought over as C++ with their Grand Central Dispatch blocks run on standard threads. The app icon
-(`packaging/windows/app.ico`, `resources/brand/app-icon-*.png`) is its icon artwork
-(`packaging/icons/original-mac-1024.png`), reframed for Windows by `packaging/icons/make_icons.py`.
+files, brought over as C++ with their Grand Central Dispatch blocks run on standard threads.
 
     MIT License
     Copyright (c) 2026 Wonder Assembly LLC

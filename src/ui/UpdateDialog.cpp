@@ -72,8 +72,10 @@ UpdateDialog::UpdateDialog(const UpdateItem& item, const QString& installed, con
     header->setSpacing(token("settings.spacing"));
     auto* icon = new QLabel(this);
     const int iconSize = token("update.appIcon");
+    // Whatever icon the app has set for its windows.
     icon->setPixmap(QApplication::windowIcon().pixmap(QSize(iconSize, iconSize), devicePixelRatioF()));
     icon->setFixedSize(iconSize, iconSize);
+    icon->setVisible(!QApplication::windowIcon().isNull());
     header->addWidget(icon, 0, Qt::AlignTop);
     auto* about = new QVBoxLayout;
     about->setSpacing(4);

@@ -7,7 +7,6 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
-#include <QIcon>
 #include <QSettings>
 #include <QTimer>
 
@@ -22,10 +21,6 @@ int main(int argc, char* argv[]) {
     QApplication::setApplicationDisplayName(brand.displayName);
     QApplication::setOrganizationName(brand.organization);
     QApplication::setApplicationVersion(QStringLiteral(PE_VERSION));
-    // The app icon for every window (title bar, taskbar, Alt+Tab, Linux docks), at the sizes packaging/icons made.
-    QIcon appIcon;
-    for (int size : {32, 64, 128, 256, 512}) appIcon.addFile(QStringLiteral(":/brand/app-icon-%1.png").arg(size), QSize(size, size));
-    QApplication::setWindowIcon(appIcon);
 
     // The subject and depth models, for the filters that light or cut out the subject, once they're downloaded.
     pe::ml::install();

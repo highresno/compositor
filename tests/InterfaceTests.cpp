@@ -2697,8 +2697,6 @@ private slots:
         dialog->findChild<QPushButton*>("UpdateLater")->click();
         QCOMPARE(dialog->choice(), Updater::Choice::Later);
         delete dialog;
-        // The app has its icon, which the window shows.
-        QVERIFY(!QIcon(":/brand/app-icon-256.png").isNull());
     }
 
     void statusBarShowsTheSelectionsSize() {

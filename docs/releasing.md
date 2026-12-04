@@ -101,11 +101,3 @@ With them set, CI signs `PhotoEditor.exe` and the installer (SHA-256, timestampe
 and Windows SmartScreen warns on first launch. An EV or Azure Trusted Signing certificate clears SmartScreen at once;
 an ordinary OV one builds reputation over time.
 
-## The app icon
-
-The icon is the original Mac app's artwork (`packaging/icons/original-mac-1024.png`), reframed for Windows: no macOS
-margin or shadow, nearly filling its square with gently rounded corners, and zoomed in on the page peel at 24 px and
-below so it still reads in the taskbar. `python3 packaging/icons/make_icons.py` (needs Pillow) writes
-`packaging/windows/app.ico` (16–256 px: the .exe through `app.rc`, and the installer) and
-`resources/brand/app-icon-*.png` (every window's icon, set in `main.cpp`). The outputs are committed, so building
-doesn't need Python.
