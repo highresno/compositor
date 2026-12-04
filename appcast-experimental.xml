@@ -2,6 +2,14 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 100)</title>
+      <sparkle:version>0.1.0.100</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 100)</sparkle:shortVersionString>
+      <changes>Vector masks, Select › Path (Ctrl+Enter), New Path from Selection; paths survive saving
+Vector layers: Bézier paths with fills and strokes, the Pen (P) and Node (A) tools</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.100/Compositor-0.1.0.100-setup.exe" length="54252609" sparkle:os="windows" sparkle:sha256="78ec82645868b1354990f41707b1da4aab7370797a66d604c5a71a470b135930" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 97)</title>
       <sparkle:version>0.1.0.97</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 97)</sparkle:shortVersionString>
