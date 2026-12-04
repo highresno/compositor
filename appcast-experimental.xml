@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <item>
+      <title>Version 0.1.0 (Experimental 97)</title>
+      <sparkle:version>0.1.0.97</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 97)</sparkle:shortVersionString>
+      <changes>CI: read an update feed only when it exists</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.97/Compositor-0.1.0.97-setup.exe" length="54213280" sparkle:os="windows" sparkle:sha256="186c9d7b0fd47f3ed90e01e8027f406e505379bd7d9f1c88a656879f15a31cdb" type="application/octet-stream" />
+    </item>
+  </channel>
+</rss>
