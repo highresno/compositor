@@ -638,6 +638,12 @@ public:
     bool canMergeLayers() const;
     QString mergeTitle() const; // "Merge Down", "Merge Layers" or "Merge Group"
     void mergeLayers();
+    // Layer › Convert to 16-Bit / 8-Bit (DeepLayers.swift): the selected pixel layers, and those in selected folders, as
+    // one step. To 16 bits the pixels stay as they are and later edits keep the precision; a blank layer becomes clear
+    // 16-bit pixels over the canvas. To 8 bits they're dithered down, halving their memory and file size.
+    bool canConvertToSixteenBit() const;
+    bool canConvertToEightBit() const;
+    void convertLayers(bool toSixteenBit);
     // Copy and Paste. Pixels copied here go back where they came from; Copy with no selection copies the layers.
     struct PixelClipboard {
         QImage image;

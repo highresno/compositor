@@ -790,6 +790,10 @@ void LayerListView::contextMenuEvent(QContextMenuEvent* event) {
     if (isGroup) item(tr("Ungroup Layers"), session->canUngroupLayers(), [session] { session->ungroupLayers(); });
     item(tr("Move Out of Folder"), editable && !session->activeLayer()->parentID.isNull(), [session] { session->moveActiveLayerOutOfGroup(); });
     menu->addSeparator();
+    const bool toSixteen = session->canConvertToSixteenBit(), toEight = session->canConvertToEightBit();
+    if (toSixteen || !toEight) item(tr("Convert to 16-Bit"), toSixteen, [session] { session->convertLayers(true); });
+    if (toEight) item(tr("Convert to 8-Bit"), true, [session] { session->convertLayers(false); });
+    menu->addSeparator();
     const bool hasMask = session->activeLayer() && session->activeLayer()->mask.has_value();
     QMenu* addMask = menu->addMenu(tr("Add Mask"));
     addMask->setEnabled(session->canEditMask() && !hasMask);

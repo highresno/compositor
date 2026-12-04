@@ -371,7 +371,8 @@ void EditorSession::mergeLayers() {
         if (!copy.maskSourceID.isNull() && !kept.contains(copy.maskSourceID)) copy.maskSourceID = QUuid();
         subset.layers.append(copy);
     }
-    const QImage full = flattenDocument(subset);
+    // Any 16-bit layer among them keeps the result at 16 bits.
+    const QImage full = hasDeepLayers(subset) ? flattenDocumentDeep(subset) : flattenDocument(subset);
     const QRect bounds = opaqueBounds(full);
     Layer merged;
     merged.id = QUuid::createUuid();

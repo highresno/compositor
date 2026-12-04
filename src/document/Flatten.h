@@ -22,5 +22,9 @@ QImage maskOnLayerGrid(const Layer& layer, QSize grid);
 QImage flattenDocument(const Document& document);
 // Just `region` of it (in document pixels, cut to the canvas), the same pixels as that part of the whole.
 QImage flattenDocument(const Document& document, const QRect& region);
+// The same at 16 bits a channel (Format_RGBA64_Premultiplied), for merges of 16-bit layers.
+QImage flattenDocumentDeep(const Document& document);
+// Whether any layer keeps 16 bits a channel.
+bool hasDeepLayers(const Document& document);
 
 } // namespace pe

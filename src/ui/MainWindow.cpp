@@ -1101,6 +1101,16 @@ void MainWindow::buildMenus() {
     QAction* merge = addLayerAction(tr("&Merge Down"), {QKeySequence(Qt::CTRL | Qt::Key_E)}, [this] { session_->mergeLayers(); },
                                     [this] { return session_->canMergeLayers(); });
     titledActions_.append({merge, [this] { return session_->mergeTitle(); }});
+    // As in the original: whichever would change a selected layer, both for a mix.
+    QAction* sixteen = addLayerAction(tr("Convert to &16-Bit"), {}, [this] { session_->convertLayers(true); },
+                                      [this] { return session_->canConvertToSixteenBit(); });
+    QAction* eight = addLayerAction(tr("Convert to &8-Bit"), {}, [this] { session_->convertLayers(false); },
+                                    [this] { return session_->canConvertToEightBit(); });
+    connect(layer, &QMenu::aboutToShow, this, [this, sixteen, eight] {
+        const bool toSixteen = session_ && session_->canConvertToSixteenBit(), toEight = session_ && session_->canConvertToEightBit();
+        sixteen->setVisible(toSixteen || !toEight);
+        eight->setVisible(toEight);
+    });
     layer->addSeparator();
     addLayerAction(tr("Flip Layer &Horizontal"), {}, [this] { session_->flipLayers(true); }, [this] { return session_->canTransform(); });
     addLayerAction(tr("Flip Layer &Vertical"), {}, [this] { session_->flipLayers(false); }, [this] { return session_->canTransform(); });

@@ -46,6 +46,58 @@ void selectRect(EditorSession& session, QRectF rect) {
 class EditTests : public QObject {
     Q_OBJECT
 private slots:
+    void layersConvertBetweenEightAndSixteenBits() {
+        EditorSession session;
+        session.newDocument(64, 32, 72, QColor(Qt::white));
+        const QUuid red = addPixels(session, QRectF(0, 0, 20, 20), QColor(200, 40, 10));
+        QVERIFY(session.canConvertToSixteenBit());
+        QVERIFY(!session.canConvertToEightBit());
+        session.convertLayers(true);
+        QCOMPARE(session.document()->layer(red)->image.format(), QImage::Format_RGBA64_Premultiplied);
+        QCOMPARE(session.document()->layer(red)->image.pixelColor(5, 5).toRgb(), QColor(200, 40, 10));
+        QVERIFY(!session.canConvertToSixteenBit());
+        QVERIFY(session.canConvertToEightBit());
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Convert to 16-Bit"));
+
+        // A smooth 16-bit ramp goes down to 8 bits within a step.
+        session.edit("Ramp", [&](Document& doc) {
+            QImage& image = doc.layer(red)->image;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    reinterpret_cast<QRgba64*>(image.scanLine(y))[x] = QRgba64::fromRgba64(quint16(x * 3000), 0x8080, 0x1234, 0xffff);
+        });
+        session.convertLayers(false);
+        const QImage eight = session.document()->layer(red)->image;
+        QVERIFY(eight.depth() <= 32);
+        QVERIFY(std::abs(qRed(eight.pixel(10, 3)) - 30000 / 257) <= 1);
+        QVERIFY(std::abs(qGreen(eight.pixel(10, 3)) - 0x80) <= 1);
+        session.undo();
+        QVERIFY(session.document()->layer(red)->image.depth() > 32);
+
+        // A blank layer becomes clear 16-bit pixels over the canvas.
+        session.addBlankLayer();
+        const QUuid blank = session.activeLayer()->id;
+        session.convertLayers(true);
+        QCOMPARE(session.document()->layer(blank)->image.size(), QSize(64, 32));
+        QCOMPARE(session.document()->layer(blank)->image.format(), QImage::Format_RGBA64_Premultiplied);
+    }
+
+    void mergingKeepsSixteenBits() {
+        EditorSession session;
+        session.newDocument(40, 40, 72, QColor(Qt::white));
+        addPixels(session, QRectF(0, 0, 40, 40), Qt::black, "Under");
+        const QUuid top = addPixels(session, QRectF(0, 0, 40, 40), Qt::black, "Over");
+        session.convertLayers(true);
+        // A value between two 8-bit steps.
+        session.edit("Fine", [&](Document& doc) { doc.layer(top)->image.fill(QColor::fromRgba64(0x1234, 0x5678, 0x9abc, 0xffff)); });
+        session.mergeLayers();
+        const Layer* merged = session.activeLayer();
+        QVERIFY(merged && merged->id != top);
+        QCOMPARE(merged->image.format(), QImage::Format_RGBA64_Premultiplied);
+        const QRgba64 pixel = reinterpret_cast<const QRgba64*>(merged->image.constScanLine(20))[20];
+        QVERIFY(std::abs(int(pixel.red()) - 0x1234) <= 2);
+        QVERIFY(std::abs(int(pixel.blue()) - 0x9abc) <= 2);
+    }
     void tracingFollowsPixelEdges() {
         QImage image(6, 6, QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
