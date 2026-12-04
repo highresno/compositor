@@ -45,6 +45,9 @@ add_library(pe_core STATIC
     src/document/GradientActions.cpp
     src/document/Shape.cpp
     src/document/Artboard.cpp
+    src/document/Swatches.cpp
+    src/document/Symbols.cpp
+    src/document/LibraryActions.cpp
     src/document/SharpRender.cpp
     src/document/PdfImport.cpp
     src/document/ArtboardActions.cpp
@@ -251,6 +254,7 @@ set(UI_SOURCES
     src/ui/Shortcuts.cpp
     src/ui/ToolHeaderBar.cpp
     src/ui/AppearancePanel.cpp
+    src/ui/LibraryPanel.cpp
     src/ui/Controls.cpp
     src/ui/ColorPalette.cpp
     src/ui/CommandPalette.cpp

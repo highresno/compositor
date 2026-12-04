@@ -9,6 +9,8 @@
 #include "document/ColorPicker.h"
 #include "document/Distort.h"
 #include "document/Document.h"
+#include "document/Swatches.h"
+#include "document/Symbols.h"
 #include "document/Guides.h"
 #include "document/LayerAlign.h"
 #include "document/LayerDistances.h"
@@ -937,6 +939,28 @@ public:
     void cancelCrop();
     bool commitCrop(); // "Crop": the canvas becomes the frame; artwork outside it stays, as Canvas Size leaves it.
     void cropSnapTargets(QList<double>& xs, QList<double>& ys) const;
+
+    // MARK: Swatches and global colors (Swatches.h): named colors kept with the document. A global swatch's paths
+    // change with it. Each is one undo step.
+    QList<ColorSwatch> documentSwatches() const;
+    QString addSwatch(const QColor& color, bool global = false, const QString& name = {}); // "Add ColorSwatch"
+    void removeSwatch(const QString& id);                     // "Delete ColorSwatch"; its paths keep the color
+    void renameSwatch(const QString& id, const QString& name); // "Rename ColorSwatch"
+    void setSwatchGlobal(const QString& id, bool global);      // "Global Color"
+    void setSwatchColor(const QString& id, const QColor& color); // "Edit ColorSwatch": its paths follow when global
+    // On the selected path's fill (or stroke), tied to the swatch when global; with no path selected, the
+    // foreground color (or, for `fill` false, the background).
+    void useSwatch(const QString& id, bool fill);
+
+    // MARK: Symbols (Symbols.h): instances that stay alike; edit one and the others follow.
+    bool canCreateSymbol() const;
+    void createSymbol();                       // "Create Symbol": the selected layers in a folder that is an instance
+    void placeSymbol(const QString& id);       // "Place Symbol": another instance, a little down and right
+    bool canDetachSymbol() const;
+    void detachSymbol();                       // "Detach Symbol": the active instance becomes a plain folder
+    QString activeSymbol() const;              // The symbol of the instance holding the active layer; empty for none
+    void renameSymbol(const QString& id, const QString& name);
+    QList<Symbols::Entry> documentSymbols() const;
 
     // MARK: Colors (ColorPalette.swift). The foreground color is the Brush's.
     QColor foregroundColor() const { return brushSettings_.color; }

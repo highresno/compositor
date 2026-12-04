@@ -12,6 +12,9 @@
 #include "theme/Theme.h"
 #include "ui/LayerList.h"
 #include "ui/AppearancePanel.h"
+#include "ui/LibraryPanel.h"
+#include "document/Symbols.h"
+#include "document/Swatches.h"
 #include "ui/ColorPalette.h"
 #include "ui/CommandPalette.h"
 #include "ui/LayersPanel.h"
@@ -1966,6 +1969,48 @@ private slots:
         QCOMPARE(page.pixelColor(page.width() / 2 - 10, page.height() / 2 - 15).rgb(), QColor(30, 120, 220).rgb());
         QCOMPARE(page.pixelColor(2, 2).rgb(), QColor(Qt::white).rgb());
         QCOMPARE(window_->exportArtboardsTo(folder.path(), ExportFormat::SVG).size(), 2);
+    }
+
+    void swatchesAndSymbolsInTheLibrary() {
+        window_->setWorkspace(Workspace::Vector);
+        auto* library = window_->findChild<LibraryPanel*>(QStringLiteral("LibraryPanel"));
+        QVERIFY(library && library->isVisible());
+        const QUuid dot = session().addVectorLayer(
+            VectorPath::fromPainterPath([] { QPainterPath p; p.addEllipse(QPointF(80, 80), 30, 30); return p; }()),
+            VectorStyle::filled(QColor(30, 120, 220)), "Dot");
+        session().selectLayers({dot}, dot);
+        // "+ Global" keeps the selected fill as a global color, tied to the dot.
+        auto* addGlobal = library->findChild<QToolButton*>(QStringLiteral("LibraryAddGlobal"));
+        QVERIFY(addGlobal);
+        addGlobal->click();
+        QCOMPARE(session().documentSwatches().size(), 1);
+        const QString id = session().documentSwatches().first().id;
+        QVERIFY(session().documentSwatches().first().global);
+        session().addSwatch(QColor(240, 180, 20), false, "Amber");
+        session().addSwatch(QColor(40, 40, 40), true, "Ink");
+        // Make the dot a symbol and place two more instances.
+        auto* create = window_->findChild<QAction*>(QStringLiteral("symbol.create"));
+        QVERIFY(create);
+        QVERIFY(create->isEnabled());
+        create->trigger();
+        const QString symbol = session().activeSymbol();
+        QVERIFY(!symbol.isEmpty());
+        auto* place = library->findChild<QToolButton*>(QStringLiteral("LibraryPlaceSymbol"));
+        QVERIFY(place && place->isEnabled());
+        place->click();
+        place->click();
+        QCOMPARE(Symbols::instances(*session().document(), symbol).size(), 3);
+        auto* list = library->findChild<QListWidget*>(QStringLiteral("LibrarySymbols"));
+        QVERIFY(list && list->count() == 1 && list->item(0)->text().contains("(3)"));
+        // Changing the global swatch recolors all three dots.
+        session().setSwatchColor(id, QColor(200, 40, 90));
+        int recolored = 0;
+        for (const Layer& layer : session().document()->layers)
+            if (const auto object = liveVector(layer); object && object->style.fills.last().color == QColor(200, 40, 90)) ++recolored;
+        QCOMPARE(recolored, 3);
+        window_->canvas()->fit(true);
+        QTest::qWait(20);
+        shoot(window_.get(), "library");
     }
 
     void zoomedInPathsAndTextStaySharp() {

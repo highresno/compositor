@@ -554,6 +554,7 @@ void EditorSession::setVectorColor(VectorStyle& style, const VectorPick& pick, c
     }
     paint.kind = PaintKind::Solid;
     paint.color = color;
+    paint.swatch.clear(); // A color picked by hand lets go of its global swatch.
 }
 
 namespace {

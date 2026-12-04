@@ -369,6 +369,8 @@ void EditorSession::endEdit() {
     if (editDepth_ == 0) return;
     if (--editDepth_ > 0) return;
     if (document_ && editStart_) keepHdrLight(*editStart_, *document_);
+    // Edited inside one symbol instance: the others follow.
+    if (document_ && editStart_ && Symbols::sync(*editStart_, *document_)) changed();
     if (document_ && editStart_ && !(*editStart_ == *document_)) {
         // Choosing a layer alone isn't a step; it rides along with the next real change.
         Document before = *editStart_;

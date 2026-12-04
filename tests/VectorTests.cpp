@@ -8,6 +8,8 @@
 #include "document/Flatten.h"
 #include "document/Artboard.h"
 #include "document/EditorSession.h"
+#include "document/Swatches.h"
+#include "document/Symbols.h"
 
 #include <QPainter>
 #include <QProcess>
@@ -295,6 +297,133 @@ private slots:
         // Even pressure leaves an even stroke.
         session.addPencilPath(points, 1.5, QList<double>(points.size(), 0.7));
         QVERIFY(liveVector(session.document()->layers.last())->style.strokes.last().profile.isEmpty());
+    }
+
+    void globalSwatchesFollowTheirPaths() {
+        EditorSession session;
+        session.newDocument(300, 200, 72, QColor(255, 255, 255));
+        VectorStyle style;
+        style.fills.append(VectorPaint::solid(QColor(10, 10, 10)));
+        session.setPenStyle(style);
+        const QUuid a = session.addVectorLayer(rectangle({10, 10, 50, 50}), style, QStringLiteral("A"));
+        const QString red = session.addSwatch(QColor(220, 30, 30), true, QStringLiteral("Brand red"));
+        const QString plain = session.addSwatch(QColor(30, 30, 220));
+        QCOMPARE(session.documentSwatches().size(), 2);
+        QCOMPARE(session.documentSwatches()[1].name, QStringLiteral("#1E1EDC"));
+        session.selectLayers({a}, a);
+        session.useSwatch(red, true);
+        const QUuid b = session.addVectorLayer(rectangle({100, 10, 50, 50}), style, QStringLiteral("B"));
+        session.selectLayers({b}, b);
+        session.useSwatch(red, false);
+        const QUuid c = session.addVectorLayer(rectangle({200, 10, 50, 50}), style, QStringLiteral("C"));
+        session.selectLayers({c}, c);
+        session.useSwatch(plain, true);
+        QCOMPARE(swatchUses(*session.document(), red), 2);
+        // Changing the global color repaints every path that uses it, in one step.
+        session.setSwatchColor(red, QColor(20, 160, 60));
+        const auto colorOf = [&](const QUuid& id, bool fill) {
+            const auto object = liveVector(*session.document()->layer(id));
+            return fill ? object->style.fills.last().color : object->style.strokes.last().paint.color;
+        };
+        QCOMPARE(colorOf(a, true), QColor(20, 160, 60));
+        QCOMPARE(colorOf(b, false), QColor(20, 160, 60));
+        QCOMPARE(colorOf(c, true), QColor(30, 30, 220));
+        const QImage flat = flattenDocument(*session.document()).convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(QColor(flat.pixel(35, 35)), QColor(20, 160, 60));
+        session.undo();
+        QCOMPARE(colorOf(a, true), QColor(220, 30, 30));
+        session.redo();
+        // A plain swatch doesn't tie paths to it.
+        session.setSwatchColor(plain, QColor(0, 0, 0));
+        QCOMPARE(colorOf(c, true), QColor(30, 30, 220));
+        // Saved with the document and read back.
+        Document copy = *session.document();
+        QCOMPARE(swatches(copy), session.documentSwatches());
+        QCOMPARE(VectorPaint::fromJson(liveVector(*copy.layer(a))->style.fills.last().toJson()).swatch, red);
+        // No longer global, or deleted: paths keep their color and let go.
+        session.setSwatchGlobal(red, false);
+        QCOMPARE(swatchUses(*session.document(), red), 0);
+        session.setSwatchColor(red, QColor(255, 255, 0));
+        QCOMPARE(colorOf(a, true), QColor(20, 160, 60));
+        session.removeSwatch(red);
+        QCOMPARE(session.documentSwatches().size(), 1);
+        // With no path selected, a swatch sets the foreground color.
+        session.selectLayers({}, QUuid());
+        session.useSwatch(plain, true);
+        QCOMPARE(session.foregroundColor(), QColor(0, 0, 0));
+    }
+
+    void symbolInstancesStayAlike() {
+        EditorSession session;
+        session.newDocument(400, 200, 72, QColor(255, 255, 255));
+        VectorStyle style;
+        style.fills.append(VectorPaint::solid(QColor(200, 0, 0)));
+        const QUuid dot = session.addVectorLayer(circle({40, 40}, 20), style, QStringLiteral("Dot"));
+        session.selectLayers({dot}, dot);
+        QVERIFY(session.canCreateSymbol());
+        session.createSymbol();
+        QCOMPARE(session.documentSymbols().size(), 1);
+        const QString id = session.documentSymbols().first().id;
+        const QUuid first = Symbols::instances(*session.document(), id).first();
+        QCOMPARE(session.document()->layer(dot)->parentID, first);
+        session.placeSymbol(id);
+        session.placeSymbol(id);
+        QList<QUuid> all = Symbols::instances(*session.document(), id);
+        QCOMPARE(all.size(), 3);
+        QCOMPARE(session.documentSymbols().first().count, 3);
+        // Moving one whole instance moves only it.
+        session.edit(QStringLiteral("Move"), [&](Document& doc) {
+            QSet<QUuid> moving = doc.descendantIDs(all[2]);
+            for (Layer& layer : doc.layers)
+                if (moving.contains(layer.id)) translateLayer(layer, QPointF(200, 0));
+        });
+        const auto dotOf = [&](const QUuid& instance) {
+            for (const Layer& layer : session.document()->layers)
+                if (layer.parentID == instance) return layer;
+            return Layer();
+        };
+        QCOMPARE(dotOf(all[0]).transform.origin, session.document()->layer(dot)->transform.origin);
+        QVERIFY(std::abs(dotOf(all[1]).transform.origin.x() - dotOf(all[0]).transform.origin.x() - 20) < 0.01);
+        QVERIFY(std::abs(dotOf(all[2]).transform.origin.x() - dotOf(all[0]).transform.origin.x() - 240) < 0.01);
+        // Recoloring the dot in the second instance recolors all three, each where it sits.
+        const QUuid second = dotOf(all[1]).id;
+        session.selectLayers({second}, second);
+        VectorStyle blue = session.displayedVectorStyle();
+        blue.fills.last().color = QColor(0, 0, 200);
+        session.setDisplayedVectorStyle(blue);
+        all = Symbols::instances(*session.document(), id);
+        for (const QUuid& instance : all) {
+            const auto object = liveVector(dotOf(instance));
+            QVERIFY(object);
+            QCOMPARE(object->style.fills.last().color, QColor(0, 0, 200));
+        }
+        QVERIFY(std::abs(dotOf(all[2]).transform.origin.x() - dotOf(all[0]).transform.origin.x() - 240) < 0.01);
+        const QImage flat = flattenDocument(*session.document()).convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(QColor(flat.pixel(40, 40)), QColor(0, 0, 200));
+        QVERIFY(qBlue(flat.pixel(280, 60)) > 180 && qRed(flat.pixel(280, 60)) < 30);
+        // A layer added inside one instance appears in all.
+        session.selectLayers({all[0]}, all[0]);
+        session.edit(QStringLiteral("Add"), [&](Document& doc) {
+            Layer extra;
+            extra.id = QUuid::createUuid();
+            extra.name = QStringLiteral("Square");
+            extra.parentID = all[0];
+            placeVector(extra, rectangle({10, 70, 20, 20}), style);
+            doc.layers.insert(doc.indexOf(all[0]), extra);
+        });
+        for (const QUuid& instance : Symbols::instances(*session.document(), id))
+            QCOMPARE(session.document()->childIndexes(instance).size(), 2);
+        // One undo step takes it back from all of them.
+        session.undo();
+        for (const QUuid& instance : Symbols::instances(*session.document(), id))
+            QCOMPARE(session.document()->childIndexes(instance).size(), 1);
+        // Detached, an instance is a plain folder and stops following.
+        session.selectLayers({all[2]}, all[2]);
+        QVERIFY(session.canDetachSymbol());
+        session.detachSymbol();
+        QCOMPARE(Symbols::instances(*session.document(), id).size(), 2);
+        session.renameSymbol(id, QStringLiteral("Badge"));
+        QCOMPARE(session.documentSymbols().first().name, QStringLiteral("Badge"));
     }
 
     void artboardsClipMoveAndExport() {
