@@ -2,6 +2,13 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 136)</title>
+      <sparkle:version>0.1.0.136</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 136)</sparkle:shortVersionString>
+      <changes>App icon: vector redraw of the original, built into the exe, window and installer (#4)</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.136/Compositor-0.1.0.136-setup.exe" length="54793800" sparkle:os="windows" sparkle:sha256="c2b92a19fd14805839272c4268bc6a7b85b0cdd4d91242da8a4aeda2853f8f56" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 134)</title>
       <sparkle:version>0.1.0.134</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 134)</sparkle:shortVersionString>
