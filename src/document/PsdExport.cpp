@@ -2,6 +2,7 @@
 
 #include "document/Flatten.h"
 #include "document/LayerEffects.h"
+#include "document/Vector.h"
 
 #include <QColorSpace>
 #include <QPainter>
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <optional>
 
 namespace pe::PsdExport {
@@ -172,7 +174,75 @@ struct Record {
     };
     std::optional<Mask> mask;
     int section = 0; // 1 a group, 3 the divider closing it.
+    QByteArray vectorMask; // vmsk: a vector mask, or a shape layer's path.
+    QByteArray solidColor; // SoCo: a shape layer's fill.
 };
+
+// A path as Photoshop's path records (vmsk): points as fractions of the canvas, y before x, in 8.24 fixed point.
+QByteArray pathRecords(const VectorPath& path, QSize canvas, bool disabled) {
+    Bytes out;
+    out.u32(3);
+    out.u32(disabled ? 4 : 0);
+    const auto record = [&](int type) {
+        out.i16(type);
+    };
+    record(6);
+    out.zeros(24);
+    record(8);
+    out.zeros(24);
+    const auto point = [&](QPointF p) {
+        out.i32(int(std::lround(p.y() / canvas.height() * 0x1000000)));
+        out.i32(int(std::lround(p.x() / canvas.width() * 0x1000000)));
+    };
+    for (const VectorContour& contour : path.contours) {
+        if (contour.nodes.isEmpty()) continue;
+        record(contour.closed ? 0 : 3);
+        out.i16(int(contour.nodes.size()));
+        out.zeros(22);
+        for (const VectorNode& node : contour.nodes) {
+            const bool linked = node.kind != NodeKind::Sharp;
+            record(contour.closed ? (linked ? 1 : 2) : (linked ? 4 : 5));
+            point(node.in);
+            point(node.point);
+            point(node.out);
+        }
+    }
+    return out.data;
+}
+
+// SoCo: a descriptor holding one RGB color.
+QByteArray solidColorDescriptor(const QColor& color) {
+    Bytes out;
+    out.u32(16);
+    const auto unicodeName = [&] {
+        out.u32(1);
+        out.u16(0);
+    };
+    const auto id = [&](const char* key) {
+        out.u32(0);
+        out.raw(key);
+    };
+    const auto f64 = [&](double value) {
+        quint64 bits;
+        std::memcpy(&bits, &value, 8);
+        out.u32(quint32(bits >> 32));
+        out.u32(quint32(bits & 0xffffffffu));
+    };
+    unicodeName();
+    id("null");
+    out.u32(1);
+    id("Clr ");
+    out.raw("Objc");
+    unicodeName();
+    id("RGBC");
+    out.u32(3);
+    for (const auto& [key, value] : {std::pair{"Rd  ", color.red()}, std::pair{"Grn ", color.green()}, std::pair{"Bl  ", color.blue()}}) {
+        id(key);
+        out.raw("doub");
+        f64(value);
+    }
+    return out.data;
+}
 
 QList<std::pair<int, QByteArray>> emptyChannels() {
     QList<std::pair<int, QByteArray>> channels;
@@ -215,6 +285,24 @@ Record pixelRecord(const Document& document, const Layer& layer, bool deep) {
     copy.opacity = 1;
     copy.blendMode = BlendMode::Normal;
     if (!effects) copy.mask.reset();
+    // A vector mask goes along as one (vmsk), over the whole picture, unless effects need it drawn in.
+    if (!effects && vectorMask(layer)) {
+        record.vectorMask = pathRecords(*vectorMask(layer), document.size(), !vectorMaskEnabled(layer));
+        copy.extra.remove(QStringLiteral("vectorMask"));
+    } else if (!effects && layer.blendMode == BlendMode::Normal) {
+        // A path filled with one color and nothing else is a Photoshop shape layer.
+        if (const auto object = liveVector(layer)) {
+            QList<VectorPaint> fills;
+            for (const VectorPaint& fill : object->style.fills)
+                if (fill.isVisible()) fills.append(fill);
+            bool stroked = false;
+            for (const VectorStroke& stroke : object->style.strokes) stroked = stroked || (stroke.paint.isVisible() && stroke.width > 0);
+            if (fills.size() == 1 && fills.first().kind == PaintKind::Solid && fills.first().opacity >= 1 && fills.first().color.alpha() == 255 && !stroked) {
+                record.vectorMask = pathRecords(documentPath(layer), document.size(), false);
+                record.solidColor = solidColorDescriptor(fills.first().color);
+            }
+        }
+    }
     solo.layers = {copy};
     const QImage drawn = (deep ? flattenDocumentDeep(solo) : flattenDocument(solo)).convertToFormat(surfaceFormat(deep));
     const QRect rect = opaqueRect(drawn, deep);
@@ -327,6 +415,8 @@ QByteArray layerSection(const QList<Record>& records) {
         unicode.u32(record.name.size());
         for (const QChar c : record.name) unicode.u16(c.unicode());
         extra.block("luni", unicode.data);
+        if (!record.solidColor.isEmpty()) extra.block("SoCo", record.solidColor);
+        if (!record.vectorMask.isEmpty()) extra.block("vmsk", record.vectorMask);
         if (record.section) {
             Bytes divider;
             divider.u32(record.section);

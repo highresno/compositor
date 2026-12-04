@@ -667,6 +667,8 @@ std::optional<Origination> sharpRect(const QByteArray& data, QSize canvas) {
 
 } // namespace
 
+std::optional<QColor> solidColor(const QByteArray& data) { return descriptorColor(data); }
+
 QPainterPath vectorPath(const QByteArray& data, QSize canvas) {
     QPainterPath path;
     if (data.size() < 8 || canvas.isEmpty()) return path;

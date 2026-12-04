@@ -1,6 +1,7 @@
 #include "document/PsdImport.h"
 #include "document/Cmyk.h"
 #include "document/PsdLive.h"
+#include "document/Vector.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -588,7 +589,20 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
             std::optional<PsdLive::Shape> liveShape;
             if (!rasterMask && hasAny(raw, {"TySh", "tySh"})) liveType = PsdLive::text(raw.extra);
             else if (!rasterMask && hasAny(raw, {"vmsk", "vsms", "vogk"})) liveShape = PsdLive::shape(raw.extra, canvas.size());
-            if (liveType) {
+            // Any other filled path (a Photoshop shape layer) comes in as a path layer; a path on pixels, as a vector mask.
+            const QByteArray pathData = raw.extra.value("vmsk", raw.extra.value("vsms"));
+            const VectorPath psdPath = pathData.isEmpty() ? VectorPath() : VectorPath::fromPainterPath(PsdLive::vectorPath(pathData, canvas.size()));
+            const bool pathDisabled = pathData.size() >= 8 && (qFromBigEndian<quint32>(pathData.constData() + 4) & 4);
+            bool vectorShape = false;
+            if (!liveType && !liveShape && !rasterMask && raw.extra.contains("SoCo") && !psdPath.isEmpty())
+                if (const auto fill = PsdLive::solidColor(raw.extra.value("SoCo"))) {
+                    VectorStyle style;
+                    style.fills.append(VectorPaint::solid(*fill));
+                    vectorShape = placeVector(*layer, psdPath, style);
+                    if (vectorShape && raw.extra.contains("vstk")) note(raw.name, QStringLiteral("The shape's stroke is left out."));
+                }
+            if (vectorShape) {
+            } else if (liveType) {
                 layer->image = liveType->image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
                 layer->transform = liveType->transform;
                 setLayerText(*layer, liveType->style);
@@ -606,12 +620,14 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
             } else {
                 layer->transform.size = QSizeF(width, height);
             }
-            if (liveType || liveShape) {
+            const bool vectorMasked = !vectorShape && !liveShape && !liveType && !raw.extra.contains("SoCo") && !psdPath.isEmpty() && !layer->image.isNull();
+            if (vectorMasked) setVectorMask(*layer, psdPath, !pathDisabled);
+            if (liveType || liveShape || vectorShape || vectorMasked) {
             } else if (hasAny(raw, {"TySh", "tySh", "txt2"})) note(raw.name, QStringLiteral("Type comes in as pixels."));
             else if (hasAny(raw, {"vmsk", "vsms", "vogk"})) note(raw.name, QStringLiteral("The shape comes in as pixels."));
             else if (hasAny(raw, {"SoLd", "SoLE", "PlLd"})) note(raw.name, QStringLiteral("The smart object comes in as pixels."));
             if (hasAny(raw, {"levl", "curv", "hue2", "hue ", "expA", "grdm", "brit", "blnc", "nvrt", "thrs", "post", "mixr", "selc",
-                             "blwh", "phfl", "vibA", "SoCo", "GdFl", "PtFl"}))
+                             "blwh", "phfl", "vibA", "GdFl", "PtFl"}) || (raw.extra.contains("SoCo") && !vectorShape && !liveShape))
                 note(raw.name, QStringLiteral("The adjustment or fill layer is left out."));
         }
         if (hasAny(raw, {"lfx2", "lrFX", "lmfx"})) note(raw.name, QStringLiteral("Layer effects are left out."));

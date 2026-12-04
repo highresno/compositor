@@ -36,6 +36,8 @@ struct Shape {
 // A filled rectangle or ellipse as a live shape; none for any other shape.
 std::optional<Shape> shape(const QHash<QByteArray, QByteArray>& extra, QSize canvas);
 
+// A fill layer's color (SoCo); none when it isn't one.
+std::optional<QColor> solidColor(const QByteArray& data);
 // A vector mask's path on a canvas of `canvas` pixels; empty when there's none.
 QPainterPath vectorPath(const QByteArray& data, QSize canvas);
 

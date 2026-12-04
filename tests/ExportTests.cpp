@@ -9,6 +9,7 @@
 #include "document/InkFiles.h"
 #include "document/PsdExport.h"
 #include "document/PsdImport.h"
+#include "document/Vector.h"
 
 #include <QBuffer>
 #include <QImageReader>
@@ -223,6 +224,52 @@ private slots:
         for (QPoint p : {QPoint(15, 15), QPoint(25, 25), QPoint(35, 25), QPoint(70, 50)})
             QVERIFY2(std::abs(qRed(before.pixel(p)) - qRed(after.pixel(p))) <= 2 && std::abs(qBlue(before.pixel(p)) - qBlue(after.pixel(p))) <= 2,
                      qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+    }
+
+    void photoshopFilesKeepShapesAndVectorMasks() {
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        const QUuid shape = addLayer(session, "Triangle", QRect(0, 0, 100, 80), QColor(0, 0, 0, 0));
+        const QUuid photo = addLayer(session, "Photo", QRect(0, 0, 100, 80), QColor(30, 160, 60));
+        VectorPath triangle;
+        VectorContour contour;
+        for (QPointF p : {QPointF(20, 10), QPointF(80, 30), QPointF(30, 70)}) contour.nodes.append(VectorNode{p, p, p});
+        contour.closed = true;
+        triangle.contours.append(contour);
+        VectorPath round;
+        round = VectorPath::fromPainterPath([] { QPainterPath p; p.addEllipse(QRectF(10, 10, 60, 50)); return p; }());
+        session.edit("Vectors", [&](Document& doc) {
+            QVERIFY(placeVector(*doc.layer(shape), triangle, VectorStyle::filled(QColor(200, 30, 30))));
+            setVectorMask(*doc.layer(photo), round, false);
+        });
+        const QByteArray data = PsdExport::write(*session.document()).data;
+        const PsdImport::Result read = PsdImport::read(data, "Vector.psd", 1'000'000);
+        QCOMPARE(read.error, QString());
+        const Document& doc = read.boards.first().document;
+        const Layer* readShape = nullptr;
+        const Layer* readPhoto = nullptr;
+        for (const Layer& layer : doc.layers) {
+            if (layer.name == "Triangle") readShape = &layer;
+            if (layer.name == "Photo") readPhoto = &layer;
+        }
+        QVERIFY(readShape && readPhoto);
+        const std::optional<VectorObject> object = liveVector(*readShape);
+        QVERIFY(object.has_value());
+        QCOMPARE(object->style.fills.size(), 1);
+        QCOMPARE(object->style.fills.first().color.red(), 200);
+        const VectorPath back = documentPath(*readShape);
+        QCOMPARE(back.contours.size(), 1);
+        QCOMPARE(back.contours.first().nodes.size(), 3);
+        QVERIFY(back.contours.first().closed);
+        for (int i = 0; i < 3; ++i) {
+            const QPointF delta = back.contours.first().nodes[i].point - contour.nodes[i].point;
+            QVERIFY2(std::abs(delta.x()) < 0.01 && std::abs(delta.y()) < 0.01, qPrintable(QString::number(i)));
+        }
+        const std::optional<VectorPath> mask = vectorMask(*readPhoto);
+        QVERIFY(mask.has_value());
+        QVERIFY(!vectorMaskEnabled(*readPhoto));
+        const QRectF box = mask->bounds();
+        QVERIFY2(std::abs(box.left() - 10) < 0.05 && std::abs(box.width() - 60) < 0.05, qPrintable(QString::number(box.width())));
     }
 
     void photoshopFilesSayWhatChanges() {
