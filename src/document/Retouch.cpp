@@ -29,15 +29,17 @@ QString blurToolModeName(BlurToolMode mode) {
 WarpStroke::WarpStroke(const Layer& layer, QSize canvas, BlurToolMode mode, const BrushSettings& settings)
     : layerID_(layer.id), mode_(mode), diameter_(std::max(2.0, settings.diameter)), hardness_(std::clamp(settings.hardness, 0.0, 0.98)),
       strength_(std::clamp(settings.opacity, 0.01, 1.0)) {
-    if (canvas.isEmpty() || layer.image.isNull() || !layer.transform.isValid()) return;
+    // A blank layer starts clear: there is nothing to move until setSource gives Smudge other layers' pixels.
+    if (canvas.isEmpty() || (!layer.image.isNull() && !layer.transform.isValid())) return;
     image_ = QImage(canvas, QImage::Format_ARGB32_Premultiplied);
     if (image_.isNull()) return;
     image_.fill(Qt::transparent);
-    QPainter painter(&image_);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, layer.transform.sampling != Sampling::Nearest);
-    painter.setTransform(layerToDocument(layer.transform, layer.image.size()));
-    painter.drawImage(QPointF(0, 0), layer.image);
-    painter.end();
+    if (!layer.image.isNull()) {
+        QPainter painter(&image_);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, layer.transform.sampling != Sampling::Nearest);
+        painter.setTransform(layerToDocument(layer.transform, layer.image.size()));
+        painter.drawImage(QPointF(0, 0), layer.image);
+    }
     if (layer.mask && !layer.mask->pixels.isNull()) {
         mask_ = QImage(canvas, QImage::Format_Grayscale8);
         if (mask_.isNull()) return;
@@ -47,6 +49,11 @@ WarpStroke::WarpStroke(const Layer& layer, QSize canvas, BlurToolMode mode, cons
         masking.setTransform(layerToDocument(maskTransform(layer), layer.mask->pixels.size()));
         masking.drawImage(QPointF(0, 0), layer.mask->pixels.convertToFormat(QImage::Format_Grayscale8));
     }
+}
+
+void WarpStroke::setSource(const QImage& canvasImage) {
+    if (!isValid() || last_ || canvasImage.size() != image_.size()) return;
+    image_ = canvasImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
 // How much a dab moves pixels at a distance `u` (0 center, 1 rim) from its center.

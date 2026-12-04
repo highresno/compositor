@@ -47,7 +47,7 @@ void EditorSession::beginColorRange() {
     if (!canSelectColorRange()) return;
     commitTransform();
     ColorRangeEdit edit;
-    edit.image = selectionSample(true);
+    edit.image = sampledPixels(SampleLayers::All);
     edit.original = document_->selection;
     colorRange_ = std::move(edit);
     emit colorRangeChanged();

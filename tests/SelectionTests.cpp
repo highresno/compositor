@@ -358,7 +358,7 @@ private slots:
         session.magicWand(QPointF(5, 5), SelectionMode::Add);
         QCOMPARE(selectedBox(session), QRectF(0, 0, 100, 80));
         // All Layers reads the white background too.
-        session.wandSettings.sampleAllLayers = true;
+        session.wandSettings.sample = SampleLayers::All;
         session.magicWand(QPointF(5, 5), SelectionMode::Replace);
         QVERIFY(session.selection()->path.contains(QPointF(5, 5)));
         QVERIFY(!session.selection()->path.contains(QPointF(30, 30)));
@@ -386,7 +386,7 @@ private slots:
             painter.drawRect(QRectF(75, 20, 30, 40));
         });
         session.setWandMode(WandMode::Object);
-        session.objectSelectionSettings.sampleAllLayers = false;
+        session.objectSelectionSettings.sample = SampleLayers::Current;
         QSignalSpy done(&session, &EditorSession::objectSelected);
         session.selectObject(QPointF(30, 40), SelectionMode::Replace);
         QVERIFY(session.isSelectingObject());

@@ -45,6 +45,9 @@ add_library(pe_core STATIC
     src/document/GradientActions.cpp
     src/document/Shape.cpp
     src/document/Artboard.cpp
+    src/document/Swatches.cpp
+    src/document/Symbols.cpp
+    src/document/LibraryActions.cpp
     src/document/SharpRender.cpp
     src/document/PdfImport.cpp
     src/document/ArtboardActions.cpp
@@ -253,6 +256,7 @@ set(UI_SOURCES
     src/ui/Shortcuts.cpp
     src/ui/ToolHeaderBar.cpp
     src/ui/AppearancePanel.cpp
+    src/ui/LibraryPanel.cpp
     src/ui/Controls.cpp
     src/ui/ColorPalette.cpp
     src/ui/CommandPalette.cpp
@@ -273,6 +277,7 @@ set(UI_SOURCES
     src/ui/EditorAutomation.cpp
     src/ui/McpConnect.cpp
     src/ui/SettingsDialog.cpp
+    src/ui/UpdateDialog.cpp
     src/ui/CameraRawPanel.cpp
     src/ui/EffectsPanel.cpp
     src/ui/ModelDownloads.cpp
@@ -294,7 +299,10 @@ set(PE_APP_VERSION "${PROJECT_VERSION}")
 if(PE_BUILD_NUMBER)
     set(PE_APP_VERSION "${PROJECT_VERSION}.${PE_BUILD_NUMBER}")
 endif()
-target_compile_definitions(pe_ui PUBLIC PE_VERSION="${PE_APP_VERSION}" PE_UPDATE_CHANNEL="${PE_UPDATE_CHANNEL}")
+# Only on the files that read them: the build number changes with every Experimental build, and as a definition on
+# the whole library it would make every file compile again (and miss the compiler cache) each time.
+set_property(SOURCE src/app/Updater.cpp src/main.cpp tests/InterfaceTests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+             PE_VERSION="${PE_APP_VERSION}" PE_UPDATE_CHANNEL="${PE_UPDATE_CHANNEL}")
 if(WIN32)
     target_link_libraries(pe_ui PRIVATE wintrust crypt32)
 endif()
@@ -388,3 +396,6 @@ if(PE_ONNXRUNTIME_RUNTIME AND WIN32)
 endif()
 # Movies decode in software: CI machines have no video hardware, and hardware decoding offscreen can fail or crash.
 set_tests_properties(InterfaceTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FFMPEG_DECODING_HW_DEVICE_TYPES=none")
+# The canvas again on a display scaled to 150%, as Windows often is: outlines must still land under the pointer.
+add_test(NAME InterfaceTestsScaled COMMAND InterfaceTests selectionOutlinesFollowThePointer)
+set_tests_properties(InterfaceTestsScaled PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FFMPEG_DECODING_HW_DEVICE_TYPES=none;QT_SCALE_FACTOR=1.5")

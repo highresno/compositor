@@ -1,5 +1,6 @@
 #include "ui/LayerList.h"
 #include "document/Artboard.h"
+#include "document/Symbols.h"
 
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
@@ -407,7 +408,7 @@ void LayerRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     QString details = layer->hasText()         ? QStringLiteral("Text · Double-click to edit")
                       : layer->hasAdjustment() ? QStringLiteral("Adjustment · Double-click to edit")
                       : layer->isSmartObject() ? QStringLiteral("Smart Object · Double-click to edit")
-                      : layer->isGroup         ? (artboard(*layer) ? QStringLiteral("Artboard") : QStringLiteral("Folder"))
+                      : layer->isGroup         ? (artboard(*layer) ? QStringLiteral("Artboard") : !Symbols::symbolID(*layer).isEmpty() ? QStringLiteral("Symbol") : QStringLiteral("Folder"))
                                                : sizeLabel(*layer);
     if (!layer->maskSourceID.isNull()) {
         const Layer* base = document->layer(layer->maskSourceID);

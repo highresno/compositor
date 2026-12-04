@@ -490,16 +490,21 @@ QImage BrushStroke::canvasSample(const QImage& canvasImage, QPointF documentOffs
     return sample;
 }
 
-QImage BrushStroke::blurredSample(double radius) const {
+QImage BrushStroke::blurredSample(double radius, const QImage& canvasImage) const {
     if (!valid_) return {};
+    const bool canvas = !canvasImage.isNull() && !mask_;
+    const QImage source = canvas ? canvasSample(canvasImage, QPointF()) : base_;
+    if (source.isNull()) return {};
     // The canvas's softening, carried into the layer's pixels: wider there when the layer is scaled down.
     const double perPixel = std::max(1e-6, std::sqrt(std::abs(pixelToDocument_.determinant())));
     const double sigma = std::min(std::clamp(radius, 0.5, 50.0) / perPixel, std::max(sourceRect_.width(), sourceRect_.height()) / 2.0);
-    // Past the layer's pixels it's clear (a mask keeps its edge), so only they and the room they spread into are blurred.
+    // Past the layer's pixels it's clear (a mask keeps its edge), so only they and the room they spread into are blurred;
+    // an image of the canvas is softened all over.
     const int margin = int(std::ceil(3 * sigma)) + 1;
-    const QRect region = mask_ ? QRect(QPoint(0, 0), gridSize_) : sourceRect_.adjusted(-margin, -margin, margin, margin).intersected(QRect(QPoint(0, 0), gridSize_));
+    const QRect region = mask_ || canvas ? QRect(QPoint(0, 0), gridSize_)
+                                         : sourceRect_.adjusted(-margin, -margin, margin, margin).intersected(QRect(QPoint(0, 0), gridSize_));
     if (region.isEmpty()) return {};
-    const Filters::Buffer soft = Filters::gaussianBlur(Filters::toBuffer(base_.copy(region)), sigma, mask_ ? 15 : 0);
+    const Filters::Buffer soft = Filters::gaussianBlur(Filters::toBuffer(source.copy(region)), sigma, mask_ ? 15 : 0);
     QImage part = Filters::fromBuffer(soft, mask_ ? QImage::Format_RGBA8888_Premultiplied : base_.format());
     part = part.convertToFormat(mask_ ? QImage::Format_Grayscale8 : base_.format());
     if (region.size() == gridSize_) return part;
@@ -512,9 +517,10 @@ QImage BrushStroke::blurredSample(double radius) const {
     return sample;
 }
 
-void BrushStroke::setHealing(int mode) {
+void BrushStroke::setHealing(int mode, QImage source) {
     if (!valid_ || mask_) return;
     healMode_ = std::clamp(mode, 0, 2);
+    healSource_ = source.size() == gridSize_ ? std::move(source) : QImage();
 }
 
 void BrushStroke::heal(quint32 seed) {
@@ -539,7 +545,9 @@ void BrushStroke::heal(quint32 seed) {
     // Room for the patch search, which looks up to about three spot-widths away.
     const int reach = int(std::ceil((std::max(spot.width(), spot.height()) + 32) * 3.2));
     const QRect region = spot.adjusted(-reach, -reach, reach, reach).intersected(QRect(QPoint(0, 0), gridSize_));
-    QImage pixels = base_.copy(region).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    const bool sampled = !healSource_.isNull();
+    QImage pixels = (sampled ? healSource_ : base_).copy(region).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    const QImage before = sampled ? pixels.copy() : QImage();
     QImage coverage = painted.copy(region);
     if (pixels.isNull() || coverage.isNull()) return;
     // spot_heal reads the coverage as tightly packed rows.
@@ -548,6 +556,34 @@ void BrushStroke::heal(quint32 seed) {
     if (spot_heal(pixels.bits(), packed.data(), size_t(region.width()), size_t(region.height()), size_t(pixels.bytesPerLine()),
                   float(settings_.opacity), healMode_, seed) != 0)
         return;
+    // Healing other layers' pixels: the result replaced them by k = coverage × opacity, healed = before·(1 − k) +
+    // repair·k, so the layer takes the repair the same way, layer·(1 − k) + repair·k = healed + (layer − before)·(1 − k).
+    if (sampled) {
+        const QImage layer = base_.copy(region).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+        if (layer.isNull() || before.isNull()) return;
+        const float opacity = float(std::clamp(settings_.opacity, 0.0, 1.0));
+        for (int y = 0; y < region.height(); ++y) {
+            uchar* out = pixels.scanLine(y);
+            const uchar* was = before.constScanLine(y);
+            const uchar* own = layer.constScanLine(y);
+            const uchar* cov = packed.data() + size_t(y) * size_t(region.width());
+            for (int x = 0; x < region.width(); ++x) {
+                uchar* p = out + 4 * x;
+                const uchar* b = was + 4 * x;
+                const uchar* l = own + 4 * x;
+                if (cov[x] == 0) {
+                    std::copy_n(l, 4, p);
+                    continue;
+                }
+                const float keep = 1.0f - cov[x] / 255.0f * opacity;
+                float value[4];
+                for (int c = 0; c < 4; ++c) value[c] = std::clamp(p[c] + (float(l[c]) - float(b[c])) * keep, 0.0f, 255.0f);
+                const float alpha = std::round(value[3]);
+                p[3] = uchar(alpha);
+                for (int c = 0; c < 3; ++c) p[c] = uchar(std::min(alpha, std::round(value[c])));
+            }
+        }
+    }
     image_ = base_;
     image_.detach();
     QPainter painter(&image_);

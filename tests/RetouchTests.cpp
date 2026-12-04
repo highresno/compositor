@@ -84,12 +84,94 @@ private slots:
         session.endBrushStroke();
         QCOMPARE(pixelAt(*session.document(), 60, 60), qRgb(255, 255, 255)); // This layer: white.
         CloneSettings settings = session.cloneSettings();
-        settings.sampleAllLayers = true;
+        settings.sample = SampleLayers::All;
         settings.aligned = false;
         session.setCloneSettings(settings);
         QVERIFY(session.beginBrushStroke(QPointF(60, 60), 1, 1, PaintTool::CloneStamp));
         session.endBrushStroke();
         QCOMPARE(session.document()->layers[0].image.pixel(60, 60), qRgb(0, 0, 255));
+        // Current & Below leaves the blue layer above out.
+        session.undo();
+        settings.sample = SampleLayers::CurrentAndBelow;
+        session.setCloneSettings(settings);
+        QVERIFY(session.beginBrushStroke(QPointF(60, 60), 1, 1, PaintTool::CloneStamp));
+        session.endBrushStroke();
+        QCOMPARE(session.document()->layers[0].image.pixel(60, 60), qRgb(255, 255, 255));
+    }
+
+    void sampledPixelsReadTheChosenLayers() {
+        EditorSession session;
+        setUp(session, [](QPainter&) {});
+        // White background, a red layer, and a blue layer on top; the red one is active.
+        session.addBlankLayer();
+        session.addBlankLayer();
+        session.edit("Draw", [&](Document& doc) {
+            for (int index : {1, 2}) {
+                Layer& layer = doc.layers[index];
+                layer.image = QImage(20, 20, QImage::Format_RGBA8888_Premultiplied);
+                layer.image.fill(index == 1 ? Qt::red : Qt::blue);
+                layer.transform.origin = index == 1 ? QPointF(10, 10) : QPointF(20, 20);
+                layer.transform.size = QSizeF(20, 20);
+            }
+            doc.activeLayerID = doc.layers[1].id;
+        });
+        const auto at = [&](SampleLayers sample, int x, int y) { return session.sampledPixels(sample).pixel(x, y); };
+        QCOMPARE(at(SampleLayers::Current, 15, 15), qRgb(255, 0, 0));
+        QCOMPARE(qAlpha(at(SampleLayers::Current, 50, 50)), 0);
+        QCOMPARE(at(SampleLayers::CurrentAndBelow, 25, 25), qRgb(255, 0, 0));
+        QCOMPARE(at(SampleLayers::CurrentAndBelow, 50, 50), qRgb(255, 255, 255));
+        QCOMPARE(at(SampleLayers::All, 25, 25), qRgb(0, 0, 255));
+        // One pixel, as the Eyedropper reads it.
+        QCOMPARE(session.sampledColor(QPoint(25, 25), SampleLayers::CurrentAndBelow), std::optional<QColor>(QColor(Qt::red)));
+        QCOMPARE(session.sampledColor(QPoint(25, 25), SampleLayers::All), std::optional<QColor>(QColor(Qt::blue)));
+        QVERIFY(!session.sampledColor(QPoint(50, 50), SampleLayers::Current));
+        QVERIFY(!session.sampledColor(QPoint(150, 50), SampleLayers::All));
+        QCOMPARE(sampleLayersName(SampleLayers::CurrentAndBelow), QString("Current & Below"));
+    }
+
+    void spotHealingOntoAnEmptyLayer() {
+        EditorSession session;
+        setUp(session, [](QPainter& p) {
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(Qt::black);
+            p.drawEllipse(QPointF(50, 50), 3, 3);
+        });
+        session.addBlankLayer();
+        QCOMPARE(session.document()->activeLayerID, session.document()->layers[1].id);
+        useTip(session, 16);
+        session.setSpotHealingSample(SampleLayers::CurrentAndBelow);
+        QCOMPARE(session.spotHealingSample(), SampleLayers::CurrentAndBelow);
+        QVERIFY(session.beginBrushStroke(QPointF(50, 50), 1, 1, PaintTool::SpotHealing));
+        session.endBrushStroke();
+        const Document& doc = *session.document();
+        // The repair is on the new layer; the background keeps its spot.
+        QCOMPARE(qGray(doc.layers[0].image.pixel(50, 50)), 0);
+        QVERIFY2(qGray(pixelAt(doc, 50, 50)) > 230, qPrintable(QString::number(qGray(pixelAt(doc, 50, 50)))));
+        const QImage repair = session.sampledPixels(SampleLayers::Current);
+        QVERIFY(qAlpha(repair.pixel(50, 50)) > 230);
+        QCOMPARE(qAlpha(repair.pixel(10, 10)), 0); // Nothing copied away from the spot.
+    }
+
+    void blurAndSmudgeOntoAnEmptyLayer() {
+        for (BlurToolMode mode : {BlurToolMode::Blur, BlurToolMode::Smudge}) {
+            EditorSession session;
+            setUp(session, [](QPainter& p) { p.fillRect(QRect(0, 0, 50, 100), Qt::black); });
+            session.addBlankLayer();
+            useTip(session, 20, 0.5, 0.8);
+            session.setBlurMode(mode);
+            session.setBlurSample(SampleLayers::All);
+            session.setBlurRadius(4);
+            QVERIFY(session.beginBrushStroke(QPointF(45, 50), 1, 1, PaintTool::Blur));
+            for (int x = 46; x <= 58; ++x) session.continueBrushStroke(QPointF(x, 50));
+            session.endBrushStroke();
+            const Document& doc = *session.document();
+            QCOMPARE(doc.layers[0].image.pixel(52, 50), qRgb(255, 255, 255)); // The background is untouched.
+            const int shown = qGray(pixelAt(doc, 52, 50));
+            QVERIFY2(shown < 235, qPrintable(blurToolModeName(mode) + QString::number(shown)));
+            QVERIFY(qAlpha(session.sampledPixels(SampleLayers::Current).pixel(52, 50)) > 0);
+            QCOMPARE(pixelAt(doc, 52, 10), qRgb(255, 255, 255));
+        }
     }
 
     void blurSoftensAnEdge() {
@@ -182,7 +264,9 @@ private slots:
         session.cycleRetouchMode(PaintTool::SpotHealing);
         QCOMPARE(session.spotHealingMode(), SpotHealingMode::CreateTexture);
         session.cycleRetouchMode(PaintTool::CloneStamp);
-        QVERIFY(session.cloneSettings().sampleAllLayers);
+        QCOMPARE(session.cloneSettings().sample, SampleLayers::CurrentAndBelow);
+        session.cycleRetouchMode(PaintTool::CloneStamp);
+        QCOMPARE(session.cloneSettings().sample, SampleLayers::All);
     }
 
     void notOnAMask() {

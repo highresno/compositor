@@ -66,6 +66,7 @@ struct VectorPaint {
     QList<std::pair<double, QColor>> stops; // Gradients: position 0–1 and color.
     QPointF from{0, 0.5}, to{1, 0.5};       // Linear: start and end; radial: center and a point on the rim.
     double opacity = 1;
+    QString swatch; // A solid color tied to the document's global swatch with this id (Swatches.h); empty for none.
     bool isVisible() const { return kind != PaintKind::None && opacity > 0; }
     QBrush brush(const QRectF& box) const;
     static VectorPaint solid(const QColor& color);

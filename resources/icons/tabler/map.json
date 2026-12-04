@@ -86,6 +86,10 @@
     "media.muted": "volume-off.svg",
     "settings.general": "settings.svg",
     "settings.shortcuts": "keyboard.svg",
-    "settings.updates": "circle-arrow-down.svg"
+    "settings.updates": "circle-arrow-down.svg",
+    "update.new": "sparkles.svg",
+    "update.improved": "trending-up.svg",
+    "update.fixed": "bug.svg",
+    "update.notes": "external-link.svg"
   }
 }
