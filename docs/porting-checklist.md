@@ -129,4 +129,5 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Vector masks (Layer › Vector Mask): a path masks the layer below, live and sharp, editable with the Node tool; enable/disable, release back to a path, rasterize into the pixel mask, delete
 - [x] Select › Path (Ctrl+Enter) and Layer › New Path from Selection
 - [ ] Vectors drawn at screen resolution when zoomed in (now drawn at document resolution, like other layers)
-- [ ] Paths panel, a vector-mask thumbnail in the Layers panel
+- [x] Pen and Node bar: fill and stroke on or off and their colors, stroke width, inside/center/outside, caps, joins, dashes; selected points' kind
+- [x] Vector-mask thumbnail in the Layers panel (crossed out when disabled). Paths live as layers, as in Affinity, so there is no separate Paths panel

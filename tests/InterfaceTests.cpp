@@ -1791,6 +1791,12 @@ private slots:
         const QImage flat = flattenDocument(*session().document());
         QCOMPARE(flat.pixelColor(centre.toPoint()), QColor(20, 140, 220));
         QCOMPARE(flat.pixelColor(QPoint(380, 280)), QColor(Qt::white));
+        {
+            const Layer* masked = session().activeLayer();
+            const auto g = LayerRowGeometry::of(QRect(0, 0, 300, 60), *masked, 0, session().document()->size());
+            QVERIFY(!g.vectorMask.isNull());
+            QVERIFY(g.name.left() > g.vectorMask.right());
+        }
         shoot(window_.get(), "vector-mask");
         window_->selectTool(Tool::Node);
         QCOMPARE(session().nodePath().nodeCount(), 3);

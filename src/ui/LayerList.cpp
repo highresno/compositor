@@ -2,6 +2,7 @@
 
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
+#include "document/Vector.h"
 #include "icons/IconProvider.h"
 #include "theme/Theme.h"
 
@@ -249,7 +250,14 @@ LayerRowGeometry LayerRowGeometry::of(const QRect& row, const Layer& layer, int 
     g.mask = hasMask ? QRect(QPoint(g.maskSlot.center().x() - maskSize.width() / 2 + 1, middle - maskSize.height() / 2), maskSize) : QRect();
     // The chain between the thumbnails: a click links or unlinks the mask.
     g.link = linkable ? QRect(g.maskSlot.left() - 11, g.mask.center().y() - 10, 9, 20) : QRect();
-    const int textLeft = g.maskSlot.left() + g.maskSlot.width() + token("size.layerRow.textGap");
+    // A vector mask follows, drawn as its shape (Photoshop shows it after the pixel mask too).
+    int slotEnd = g.maskSlot.left() + g.maskSlot.width();
+    if (layer.extra.contains(QStringLiteral("vectorMask"))) {
+        const QRect slot(slotEnd + token("size.layerRow.maskGap"), row.top(), maskBox, height);
+        g.vectorMask = QRect(QPoint(slot.center().x() - maskSize.width() / 2 + 1, middle - maskSize.height() / 2), maskSize);
+        slotEnd = slot.right() + 1;
+    }
+    const int textLeft = slotEnd + token("size.layerRow.textGap");
     const int textRight = row.right() - token("size.layerRow.paddingRight");
     const QFontMetrics nameMetrics(Theme::font(FontRole::LayerName));
     const QFontMetrics detailMetrics(Theme::font(FontRole::Caption));
@@ -341,6 +349,28 @@ void LayerRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
             painter->setPen(QPen(color("color.danger"), 2));
             painter->drawLine(g.mask.bottomLeft() + QPoint(3, -3), g.mask.topRight() + QPoint(-3, 3));
             painter->restore();
+        }
+    }
+    if (!g.vectorMask.isNull()) {
+        if (const auto path = vectorMask(*layer); path && canvas.width() > 0) {
+            QPainterPath frame;
+            frame.addRoundedRect(QRectF(g.vectorMask), radius, radius);
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setClipPath(frame);
+            painter->fillRect(g.vectorMask, color("color.vectorMask.outside"));
+            const double scale = double(g.vectorMask.width()) / canvas.width();
+            painter->translate(g.vectorMask.topLeft());
+            painter->scale(scale, scale);
+            painter->fillPath(path->painterPath(), color("color.vectorMask.inside"));
+            painter->restore();
+            if (!vectorMaskEnabled(*layer)) {
+                painter->save();
+                painter->setRenderHint(QPainter::Antialiasing);
+                painter->setPen(QPen(color("color.danger"), 2));
+                painter->drawLine(g.vectorMask.bottomLeft() + QPoint(3, -3), g.vectorMask.topRight() + QPoint(-3, 3));
+                painter->restore();
+            }
         }
     }
     // The active layer's thumbnail (or its mask, when that's the paint target) is outlined in the accent color, when

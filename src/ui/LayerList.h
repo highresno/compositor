@@ -70,7 +70,7 @@ private:
 
 // Where things sit in a row, for drawing it and for clicks (NativeLayerList.swift, LayerCell).
 struct LayerRowGeometry {
-    QRect eye, disclosure, thumbnailSlot, thumbnail, maskSlot, mask, link, name, details;
+    QRect eye, disclosure, thumbnailSlot, thumbnail, maskSlot, mask, vectorMask, link, name, details;
     // The layer's effects, one short row each under it, with an eye and the effect's name.
     struct EffectRow {
         LayerEffectKind kind;
