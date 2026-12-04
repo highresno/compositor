@@ -20,18 +20,39 @@ offered even when it is older than the installed one, so going back from Experim
 The `publish` job in `.github/workflows/windows.yml` runs after the Windows build and all tests pass, on a push to
 `experimental` or a `v*` tag. It makes a GitHub release of this (public) repository with the installer (a
 pre-release, tagged `experimental-<version>`, for Experimental) and adds it to `appcast-<channel>.xml` on the
-`updates` branch with `packaging/appcast.py` (size, SHA-256 and what's new: the pushed commits' subjects, or a stable
-tag's message). The `updates` branch builds nothing, so writing a feed never starts another run. The feeds in
+`updates` branch with `packaging/appcast.py` (size, SHA-256, a link to the release's page, and what's new; see below). The `updates` branch builds nothing, so writing a feed never starts another run. The feeds in
 `brand.json` point at `https://raw.githubusercontent.com/highresno/compositor/updates/appcast-<channel>.xml`.
 
 ## Making a stable release
 
 1. Raise `VERSION` in `project(compositor VERSION x.y.z ...)` in `CMakeLists.txt` on `main`.
-2. Tag it: `git tag -a v0.2.0 -m "Faster brush strokes\nNew Split Channels command"` and push the tag. The tag's
-   message is the release's "what's new", one change a line.
+2. Tag it: `git tag -a v0.2.0 -m "Faster brush strokes\nFixed: Crash when closing a tab"` and push the tag. The
+   tag's message is the release's "what's new", one change a line (sorted as below). Without a message, the commits
+   since the previous `v*` tag are used.
 
 Experimental builds use the same base version with the run number added, so raise `VERSION` on `experimental` too
 once a stable release with that version is out.
+
+## What's new (release notes)
+
+Every update offer shows a short "What's new", so you can decide whether to install it now, later or skip it.
+
+- **Written by CI.** The publish job runs `packaging/release_notes.py` over the commits a build brought (Experimental:
+  the push; Stable: the tag's message or the commits since the last stable tag). It keeps what people using the app
+  would notice and sorts each line into **New**, **Improved** or **Fixed**: a `feat:` / `perf:` / `fix:` prefix decides,
+  otherwise the wording does ("crash", "no longer", "fix" → Fixed; "faster", "smoother", "better" → Improved; the rest
+  New). Commits about CI, tests, docs, builds or upstream bookkeeping, merges (a merged PR's title is used instead),
+  reverts and duplicates are left out, as are `(#12)` suffixes. So: write commit subjects as the change someone
+  would see ("Open SVG files as editable paths"), and prefix internal ones with `CI:`, `Tests:`, `Docs:` …
+- **Folded together in the app.** When several builds came out since the installed one, the update window lists the
+  changes of all of them (newest first, each once) and says how many builds that is. After a channel switch it shows
+  only the offered build's own notes.
+- **The window** (`src/ui/UpdateDialog.cpp`): the app icon, the new and installed versions and channel, the notes
+  grouped with an icon and color per kind (design tokens `color.update.*`, icons `update.*`), the first
+  `size.update.collapsed` lines with "Show all N changes" for the rest, a link to the full release notes on GitHub,
+  and Skip This Version / Remind Me Later / Install Update.
+
+Try the script locally: `python3 packaging/release_notes.py HEAD~20..HEAD`.
 
 ## The appcast format
 
@@ -45,8 +66,9 @@ The feeds are Sparkle-style appcasts, the format the original Mac app uses:
       <title>Version 0.2.0</title>
       <sparkle:version>0.2.0</sparkle:version>
       <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
-      <changes>Faster brush strokes
-New Split Channels command</changes>
+      <changes>Improved: Faster brush strokes
+New: Split Channels command</changes>
+      <sparkle:releaseNotesLink>https://github.com/highresno/compositor/releases/tag/v0.2.0</sparkle:releaseNotesLink>
       <enclosure url="https://example.com/Compositor-0.2.0-setup.exe" length="123456789"
                  sparkle:os="windows" sparkle:sha256="<64 hex digits>" type="application/octet-stream"/>
     </item>
@@ -54,7 +76,9 @@ New Split Channels command</changes>
 </rss>
 ```
 
-`<changes>` is plain text, one change a line; the update window lists it. Items for other systems use
+`<changes>` is plain text, one change a line, each starting with `New:`, `Improved:` or `Fixed:` (a line without
+one counts as New); the update window groups it. `<sparkle:releaseNotesLink>` (optional, HTTPS) is the "Full release
+notes" link. Items for other systems use
 `sparkle:os="linux"` (or `macos`); each copy of the app only looks at its own.
 
 ## What the app checks before installing
@@ -76,3 +100,4 @@ Store a code-signing certificate as repository secrets:
 With them set, CI signs `PhotoEditor.exe` and the installer (SHA-256, timestamped). Without them it builds unsigned,
 and Windows SmartScreen warns on first launch. An EV or Azure Trusted Signing certificate clears SmartScreen at once;
 an ordinary OV one builds reputation over time.
+

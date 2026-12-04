@@ -271,6 +271,7 @@ set(UI_SOURCES
     src/ui/EditorAutomation.cpp
     src/ui/McpConnect.cpp
     src/ui/SettingsDialog.cpp
+    src/ui/UpdateDialog.cpp
     src/ui/CameraRawPanel.cpp
     src/ui/EffectsPanel.cpp
     src/ui/ModelDownloads.cpp
