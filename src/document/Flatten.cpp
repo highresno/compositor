@@ -115,7 +115,7 @@ void drawPlaced(QPainter& painter, const QImage& image, const QTransform& toDocu
 QImage hdrPixels(const Layer& layer) {
     static QCache<qint64, QImage> cache(256 * 1024 * 1024);
     static QMutex guard;
-    const qint64 key = qint64(quintptr(layer.hdr.get()));
+    const qint64 key = layer.hdrImageKey; // Unique to the picture, unlike the OpenEXR's address.
     {
         QMutexLocker lock(&guard);
         if (const QImage* found = cache.object(key)) return *found;

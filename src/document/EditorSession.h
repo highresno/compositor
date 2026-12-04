@@ -102,6 +102,7 @@ public:
     void beginEdit(const QString& label);
     void endEdit();
     void undo();
+    static void keepHdrLight(const Document& before, Document& after);
     void redo();
     void setActiveLayer(const QUuid& id); // Not an undo step, as in the original.
 

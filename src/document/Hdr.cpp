@@ -158,6 +158,38 @@ QImage floatImage(const QByteArray& exr) {
     return image;
 }
 
+std::shared_ptr<const QByteArray> repainted(const QByteArray& exr, const QImage& before, const QImage& after) {
+    if (before.size() != after.size() || after.isNull()) return {};
+    QImage light = floatImage(exr);
+    if (light.size() != after.size()) return {};
+    const QImage was = before.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    const QImage now = after.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    const QImage deep = after.convertToFormat(QImage::Format_RGBA64_Premultiplied);
+    const int width = after.width(), height = after.height();
+    std::vector<float> rgba(size_t(width) * height * 4);
+    bool bright = false;
+    for (int y = 0; y < height; ++y) {
+        const auto* a = reinterpret_cast<const quint32*>(was.constScanLine(y));
+        const auto* b = reinterpret_cast<const quint32*>(now.constScanLine(y));
+        const auto* d = reinterpret_cast<const quint16*>(deep.constScanLine(y));
+        const auto* l = reinterpret_cast<const float*>(light.constScanLine(y));
+        float* out = rgba.data() + size_t(y) * width * 4;
+        for (int x = 0; x < width; ++x) {
+            if (a[x] == b[x]) {
+                for (int c = 0; c < 4; ++c) out[x * 4 + c] = l[x * 4 + c];
+                // A thousandth over: white through rounding isn't HDR.
+                bright = bright || l[x * 4] > 1.001f || l[x * 4 + 1] > 1.001f || l[x * 4 + 2] > 1.001f;
+            } else {
+                for (int c = 0; c < 4; ++c) out[x * 4 + c] = d[x * 4 + c] / 65535.0f;
+            }
+        }
+    }
+    if (!bright) return {};
+    QByteArray data = encodeExr(rgba.data(), width, height);
+    if (data.isEmpty()) return {};
+    return std::make_shared<const QByteArray>(std::move(data));
+}
+
 QByteArray exportExr(const QImage& image, QString* error) {
     if (image.isNull()) {
         if (error) *error = QStringLiteral("There's no image to write.");

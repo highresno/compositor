@@ -34,6 +34,11 @@ QImage floatImage(const QByteArray& exr);
 // Export As › OpenEXR: a merge in extended sRGB written in linear light, as OpenEXR files are.
 QByteArray exportExr(const QImage& image, QString* error = nullptr);
 
+// An HDR layer whose pixels were painted on: its light kept wherever the 8-bit pixels are as `before` (the copy shown
+// of `exr`), and `after`'s pixels elsewhere (deep_take_painted_hdr). Null when no light past white is left, or the
+// sizes differ.
+std::shared_ptr<const QByteArray> repainted(const QByteArray& exr, const QImage& before, const QImage& after);
+
 bool isExr(const QByteArray& data);
 bool isRadiance(const QByteArray& data);
 

@@ -212,6 +212,28 @@ private slots:
         Layer painted = opened;
         painted.image.setPixelColor(0, 0, Qt::red);
         QVERIFY(!painted.isHdr());
+        // Painting keeps the light where the paint didn't go (deep_take_painted_hdr): the painted pixel takes the
+        // paint, the untouched bright one stays twice white.
+        Document before;
+        before.layers.append(opened);
+        Document after;
+        after.layers.append(painted);
+        EditorSession::keepHdrLight(before, after);
+        QVERIFY(after.layers.first().isHdr());
+        std::vector<float> kept;
+        QVERIFY(Hdr::decodeExr(*after.layers.first().hdr, kept, width, height));
+        QCOMPARE(kept[0], 1.0f);
+        QCOMPARE(kept[1], 0.0f);
+        QCOMPARE(kept[4], 2.0f);
+        // Painting over all the light leaves a plain 16-bit layer.
+        Layer covered = opened;
+        covered.image.setPixelColor(0, 0, Qt::red);
+        covered.image.setPixelColor(1, 0, Qt::red);
+        covered.image.setPixelColor(0, 1, Qt::red);
+        covered.image.setPixelColor(1, 1, Qt::red);
+        after.layers.first() = covered;
+        EditorSession::keepHdrLight(before, after);
+        QVERIFY(!after.layers.first().hdr);
 
         // Export As › OpenEXR: merged in floats with a half-black veil over the right half, the light past white kept,
         // and written in linear light.

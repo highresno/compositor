@@ -1,4 +1,5 @@
 #include "document/EditorSession.h"
+#include "document/Hdr.h"
 
 #include <QPainter>
 
@@ -358,6 +359,7 @@ void EditorSession::beginEdit(const QString& label) {
 void EditorSession::endEdit() {
     if (editDepth_ == 0) return;
     if (--editDepth_ > 0) return;
+    if (document_ && editStart_) keepHdrLight(*editStart_, *document_);
     if (document_ && editStart_ && !(*editStart_ == *document_)) {
         // Choosing a layer alone isn't a step; it rides along with the next real change.
         Document before = *editStart_;
@@ -369,6 +371,22 @@ void EditorSession::endEdit() {
     }
     editStart_.reset();
     editLabel_.clear();
+}
+
+// HDR layers painted on in this step keep their light where the paint didn't go (BrushStroke.swift sixteenBit);
+// one left with none past white is a plain 16-bit layer.
+void EditorSession::keepHdrLight(const Document& before, Document& after) {
+    for (Layer& layer : after.layers) {
+        if (!layer.hdr || layer.isHdr()) continue;
+        std::shared_ptr<const QByteArray> light;
+        for (const Layer& was : before.layers)
+            if (was.id == layer.id && was.isHdr() && was.hdr == layer.hdr) {
+                light = Hdr::repainted(*was.hdr, was.image, layer.image);
+                break;
+            }
+        layer.hdr = light;
+        layer.hdrImageKey = light ? layer.image.cacheKey() : 0;
+    }
 }
 
 void EditorSession::changed() {
