@@ -1909,6 +1909,60 @@ private slots:
         QCOMPARE(session().activeLayer()->name, QString("Red"));
     }
 
+    void keyboardShortcutsCanBeChanged() {
+        QSettings().remove(QLatin1String(Shortcuts::settingsKey));
+        const auto find = [](Shortcuts& shortcuts, const QString& id) -> const Shortcuts::Entry* {
+            for (const Shortcuts::Entry& entry : shortcuts.entries())
+                if (entry.id == id) return &entry;
+            return nullptr;
+        };
+        Shortcuts& shortcuts = window_->shortcuts();
+        const Shortcuts::Entry* undo = find(shortcuts, "Menus:Edit/Undo");
+        const Shortcuts::Entry* brush = find(shortcuts, "Canvas & Layers:Brush Tool");
+        QVERIFY(undo && brush && find(shortcuts, "Menus:Edit/Keyboard Shortcuts"));
+        QCOMPARE(undo->action->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Z));
+        QCOMPARE(brush->action->shortcut(), QKeySequence(Qt::Key_B));
+        QVERIFY(shortcuts.problem({}).isEmpty());
+
+        bool opened = false;
+        window_->shortcutsDialogHook_ = [&](ShortcutsDialog* dialog) {
+            opened = true;
+            dialog->record("Menus:Edit/Undo", QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_U));
+            // Ctrl+Alt+U twice is a conflict; Save holds back until it's resolved.
+            dialog->record("Canvas & Layers:Brush Tool", QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_U));
+            QVERIFY(!dialog->findChild<QLabel*>("Warning")->text().isEmpty());
+            dialog->saveChanges();
+            QCOMPARE(window_->shortcuts().overrides().size(), 0);
+            dialog->record("Canvas & Layers:Brush Tool", QKeySequence());
+            QVERIFY(dialog->findChild<QLabel*>("Warning")->text().isEmpty());
+            dialog->saveChanges();
+        };
+        window_->editShortcuts();
+        window_->shortcutsDialogHook_ = nullptr;
+        QVERIFY(opened);
+        QCOMPARE(undo->action->shortcut(), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_U));
+        QVERIFY(brush->action->shortcuts().isEmpty());
+
+        // A new window reads them back.
+        Shortcuts again;
+        again.attach(window_.get());
+        QCOMPARE(again.overrides().value("Menus:Edit/Undo"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_U));
+        QVERIFY(again.overrides().contains("Canvas & Layers:Brush Tool"));
+        QVERIFY(again.overrides().value("Canvas & Layers:Brush Tool").isEmpty());
+
+        // Restore Defaults, saved.
+        window_->shortcutsDialogHook_ = [&](ShortcutsDialog* dialog) {
+            for (QPushButton* button : dialog->findChildren<QPushButton*>())
+                if (button->text() == "Restore Defaults") button->click();
+            dialog->saveChanges();
+        };
+        window_->editShortcuts();
+        window_->shortcutsDialogHook_ = nullptr;
+        QCOMPARE(undo->action->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Z));
+        QCOMPARE(brush->action->shortcut(), QKeySequence(Qt::Key_B));
+        QSettings().remove(QLatin1String(Shortcuts::settingsKey));
+    }
+
     void layersExportAsTrimmedPngs() {
         const QUuid a = addPixels(session(), "Left", QRectF(0, 0, 50, 40), Qt::red);
         const QUuid b = addPixels(session(), "Left", QRectF(100, 100, 20, 30), Qt::blue);

@@ -6,6 +6,7 @@
 #include "document/Adjustments.h"
 #include "document/ImageExport.h"
 #include "ui/AdjustmentPanel.h"
+#include "ui/Shortcuts.h"
 #include "ui/Tools.h"
 
 #include <QImage>
@@ -98,6 +99,10 @@ public:
     std::optional<bool> externalChangeAnswer_; // For tests: answers "changed on disk" (true reverts).
     QStringList lastPsdReport_;
     QString exportLayerPath_;
+    // Edit › Keyboard Shortcuts…; for tests, shortcutsDialogHook_ gets the dialog instead of it opening.
+    void editShortcuts();
+    Shortcuts& shortcuts() { return shortcuts_; }
+    std::function<void(ShortcutsDialog*)> shortcutsDialogHook_;
     // Image › Adjustments: opens the adjustment's panel beside the canvas (Ctrl+M Curves, Ctrl+L Levels, Ctrl+U Hue/Saturation).
     void beginAdjustment(AdjustmentKind kind);
     void selectSubject(); // Select › Subject, once the subject model is here.
@@ -180,6 +185,7 @@ private:
     void pasteFromClipboard();
     void searchCommands();
     CommandPalette* palette_ = nullptr;
+    Shortcuts shortcuts_;
     QList<QPushButton*> zoomButtons_;
     QList<std::pair<QAction*, std::function<bool()>>> layerActions_;
     QAction* visibilityAction_ = nullptr;

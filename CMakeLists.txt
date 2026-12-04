@@ -159,6 +159,7 @@ set(UI_SOURCES
     src/ui/MainWindow.cpp
     src/ui/ToolRail.cpp
     src/ui/GifTimeline.cpp
+    src/ui/Shortcuts.cpp
     src/ui/ToolHeaderBar.cpp
     src/ui/Controls.cpp
     src/ui/ColorPalette.cpp

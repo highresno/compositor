@@ -23,6 +23,7 @@
 #include "ui/StatusBar.h"
 #include "ui/ToolHeaderBar.h"
 #include "ui/ToolRail.h"
+#include "ui/Shortcuts.h"
 #include "ui/GifTimeline.h"
 
 #include <QActionGroup>
@@ -1002,6 +1003,8 @@ void MainWindow::buildMenus() {
             if (!data || !data->hasFormat(QString::fromLatin1(copyMarker))) session_->forgetCopy();
         });
     }
+    edit->addSeparator();
+    add(edit, tr("&Keyboard Shortcuts…"), {}, &MainWindow::editShortcuts, false)->setObjectName(QStringLiteral("edit.keyboardShortcuts"));
     QMenu* image = menuBar()->addMenu(tr("&Image"));
     {
         const struct {
@@ -1291,7 +1294,7 @@ void MainWindow::buildMenus() {
 
     // Tool keys, without modifiers, as in Photoshop and the original.
     for (const ToolInfo& info : railTools()) {
-        auto* action = new QAction(this);
+        auto* action = new QAction(tr("%1 Tool").arg(info.title), this);
         action->setShortcut(info.shortcut);
         action->setShortcutContext(Qt::WindowShortcut);
         const Tool tool = info.tool;
@@ -1303,7 +1306,7 @@ void MainWindow::buildMenus() {
         addAction(action);
     }
     // Shift-U: the Shape tool's next shape.
-    auto* nextShape = new QAction(this);
+    auto* nextShape = new QAction(tr("Next Shape"), this);
     nextShape->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_U));
     connect(nextShape, &QAction::triggered, this, [this] {
         if (tool_ == Tool::Shape) session_->toggleShapeKind();
@@ -1311,15 +1314,15 @@ void MainWindow::buildMenus() {
     });
     addAction(nextShape);
     // D and X: default colors and swap.
-    auto* resetColors = new QAction(this);
+    auto* resetColors = new QAction(tr("Default Colors"), this);
     resetColors->setShortcut(QKeySequence(Qt::Key_D));
     connect(resetColors, &QAction::triggered, this, [this] { session_->resetPaletteColors(); });
     addAction(resetColors);
-    auto* swapColors = new QAction(this);
+    auto* swapColors = new QAction(tr("Swap Colors"), this);
     swapColors->setShortcut(QKeySequence(Qt::Key_X));
     connect(swapColors, &QAction::triggered, this, [this] { session_->swapPaletteColors(); });
     addAction(swapColors);
-    auto* eraser = new QAction(this);
+    auto* eraser = new QAction(tr("Eraser"), this);
     eraser->setShortcut(QKeySequence(Qt::Key_E));
     eraser->setShortcutContext(Qt::WindowShortcut);
     connect(eraser, &QAction::triggered, this, [this] {
@@ -1327,10 +1330,17 @@ void MainWindow::buildMenus() {
         selectTool(Tool::Brush);
     });
     addAction(eraser);
-    auto* none = new QAction(this);
+    auto* none = new QAction(tr("No Tool"), this);
     none->setShortcut(QKeySequence(Qt::Key_A));
     connect(none, &QAction::triggered, this, [this] { selectTool(Tool::Idle); });
     addAction(none);
+    shortcuts_.attach(this);
+}
+
+void MainWindow::editShortcuts() {
+    ShortcutsDialog dialog(&shortcuts_, this);
+    if (shortcutsDialogHook_) shortcutsDialogHook_(&dialog);
+    else dialog.exec();
 }
 
 // Search Commands (Ctrl+F): every menu command and tool, by name.
