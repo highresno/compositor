@@ -35,6 +35,7 @@ private:
 
     QFileSystemWatcher watcher_;
     QTimer settle_; // Writers touch several files; wait for them to finish.
+    QTimer poll_;   // Windows: a look every so often instead of watching inside the package (see rewatch).
     QString path_;
     QByteArray known_;
     bool paused_ = false;
