@@ -73,6 +73,9 @@ QString iconName(Icon icon) {
     case Icon::Warning: return QStringLiteral("proof.warning");
     case Icon::Sound: return QStringLiteral("media.sound");
     case Icon::Muted: return QStringLiteral("media.muted");
+    case Icon::SettingsGeneral: return QStringLiteral("settings.general");
+    case Icon::SettingsShortcuts: return QStringLiteral("settings.shortcuts");
+    case Icon::SettingsUpdates: return QStringLiteral("settings.updates");
     }
     return {};
 }

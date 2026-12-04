@@ -1,0 +1,5 @@
+<RCC>
+  <qresource prefix="/">
+    <file alias="brand/brand.json">../../resources/brand/brand.json</file>
+  </qresource>
+</RCC>

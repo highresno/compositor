@@ -2,6 +2,7 @@
 #include "icons/SvgIconProvider.h"
 #include "ml/Models.h"
 #include "theme/Theme.h"
+#include "ui/EditorAutomation.h"
 #include "ui/MainWindow.h"
 
 #include <QApplication>
@@ -42,6 +43,8 @@ int main(int argc, char* argv[]) {
     pe::MainWindow window;
     window.show();
     if (!parser.positionalArguments().isEmpty()) window.openPaths(parser.positionalArguments());
+    // AI apps reach this copy of the editor over MCP (docs/mcp.md); a screenshot run doesn't listen.
+    if (!parser.isSet(screenshot)) window.automation()->listen();
     if (parser.isSet(screenshot)) {
         const QString path = parser.value(screenshot);
         QTimer::singleShot(500, &window, [&window, path] {

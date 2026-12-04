@@ -25,6 +25,16 @@
 #include "ui/AdjustmentControls.h"
 #include "ui/AdjustmentPanel.h"
 #include "ui/ColorRangePanel.h"
+#include "ui/EditorAutomation.h"
+#include "ui/McpConnect.h"
+#include "ui/SettingsDialog.h"
+#include "automation/AutomationProtocol.h"
+#include "document/Flatten.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QDateTime>
 #include "ui/CameraRawPanel.h"
 #include "ui/EffectsPanel.h"
 #include "ui/Controls.h"
@@ -2365,6 +2375,199 @@ private slots:
         QVERIFY(!session().colorRange());
         QCOMPARE(session().selection()->path.boundingRect(), QRectF(0, 0, 400, 300));
         QCOMPARE(session().history().undoLabel(), QString("Select All"));
+    }
+
+    // What an AI app does over MCP, handed to the window as the companion hands it.
+    QJsonObject automate(const QString& action, QJsonObject args = {}, bool withProject = true) {
+        if (withProject && !args.contains("project_id")) {
+            const QJsonArray projects = QJsonValue(automate("list_projects", {}, false))["result"]["projects"].toArray();
+            for (const QJsonValue& project : projects)
+                if (project["active"].toBool()) args["project_id"] = project["id"];
+        }
+        QJsonObject answer;
+        bool done = false;
+        window_->automation()->handle({{"id", "1"}, {"action", action}, {"arguments", args},
+                                       {"deadline", double(QDateTime::currentSecsSinceEpoch() + 60)}},
+                                      [&](const QJsonObject& reply) { answer = reply; done = true; });
+        if (!done) QTest::qWaitFor([&] { return done; }, 5000);
+        return answer;
+    }
+
+    void aiAppsWorkThroughMcp() {
+        // The first request asks; Don't Allow turns this and later ones away.
+        Automation::setAccess(Automation::Access::Undecided);
+        int asked = 0;
+        window_->automation()->askHook_ = [&] { ++asked; return false; };
+        QVERIFY(automate("list_projects", {}, false)["error"].toString().contains("MCP control is off"));
+        QCOMPARE(asked, 1);
+        QCOMPARE(Automation::access(), Automation::Access::Denied);
+        Automation::setAccess(Automation::Access::Allowed);
+
+        QJsonObject answer = automate("new_project", {{"width", 300}, {"height", 200}}, false);
+        QVERIFY2(answer.contains("result"), qPrintable(answer["error"].toString()));
+        const QString project = std::as_const(answer)["result"]["id"].toString();
+        QCOMPARE(std::as_const(answer)["result"]["canvas"]["width"].toInt(), 300);
+        QCOMPARE(window_->projectCount(), 2);
+        // Editing waits for the active tab's ID.
+        QVERIFY(automate("undo", {{"project_id", QUuid::createUuid().toString(QUuid::WithoutBraces)}})["error"].toString().contains("No project"));
+        // A shape, text and a stroke, each its own step.
+        answer = automate("add_shape", {{"kind", "ellipse"}, {"x", 20}, {"y", 30}, {"width", 100}, {"height", 60}, {"color", "#ff0000"}});
+        QVERIFY2(answer.contains("result"), qPrintable(answer["error"].toString()));
+        QJsonArray layers = std::as_const(answer)["result"]["layers"].toArray();
+        QCOMPARE(layers.last()["kind"].toString(), QString("shape"));
+        QCOMPARE(layers.last()["transform"]["width"].toDouble(), 100.0);
+        QCOMPARE(session().history().undoLabel(), QString("Ellipse"));
+        answer = automate("add_text", {{"text", "Hello"}, {"x", 10}, {"y", 10}, {"font_size", 24}, {"color", "#0000ff"}});
+        QVERIFY2(answer.contains("result"), qPrintable(answer["error"].toString()));
+        layers = std::as_const(answer)["result"]["layers"].toArray();
+        QCOMPARE(layers.last()["kind"].toString(), QString("text"));
+        QCOMPARE(layers.last()["text_style"]["content"].toString(), QString("Hello"));
+        QCOMPARE(layers.last()["transform"]["x"].toDouble(), 10.0);
+        const QString text = layers.last()["id"].toString();
+        QVERIFY(automate("add_text", {{"text", "x"}, {"x", 0}, {"y", 0}, {"font_size", 24}, {"color", "blue"}})["error"].toString().contains("color"));
+        answer = automate("edit_layer", {{"layer_id", text}, {"opacity", 0.5}, {"blend_mode", "Multiply"}, {"transform", QJsonObject{{"x", 40}}}});
+        QVERIFY2(answer.contains("result"), qPrintable(answer["error"].toString()));
+        QCOMPARE(session().history().undoLabel(), QString("Edit Layer"));
+        QCOMPARE(session().document()->layer(QUuid::fromString(text))->opacity, 0.5);
+        QCOMPARE(session().document()->layer(QUuid::fromString(text))->transform.origin.x(), 40.0);
+        QVERIFY(automate("add_layer", {{"name", "Paint"}}).contains("result"));
+        QCOMPARE(session().activeLayer()->name, QString("Paint"));
+        answer = automate("brush_stroke", {{"points", QJsonArray{QJsonObject{{"x", 150}, {"y", 100}}, QJsonObject{{"x", 250}, {"y", 100}}}},
+                                           {"diameter", 10}, {"hardness", 1}, {"opacity", 1}, {"color", "#00ff00"}});
+        QVERIFY2(answer.contains("result"), qPrintable(answer["error"].toString()));
+        QCOMPARE(QColor(flattenDocument(*session().document()).pixel(200, 100)), QColor(0, 255, 0));
+        QCOMPARE(session().brushSettings().color, QColor(Qt::black)); // The Brush's own settings are kept.
+        // An adjustment layer, changed by its settings.
+        answer = automate("add_adjustment", {{"kind", "Exposure"}});
+        QVERIFY2(answer.contains("result"), qPrintable(answer["error"].toString()));
+        const QJsonObject exposure = std::as_const(answer)["result"]["layers"].toArray().last().toObject();
+        QCOMPARE(exposure["kind"].toString(), QString("adjustment"));
+        QCOMPARE(exposure["adjustment"]["exposureSettings"]["gamma"].toDouble(), 1.0);
+        answer = automate("set_adjustment", {{"layer_id", exposure["id"]}, {"settings", QJsonObject{{"exposureSettings", QJsonObject{{"exposure", 1.5}}}}}});
+        QVERIFY2(answer.contains("result"), qPrintable(answer["error"].toString()));
+        QCOMPARE(std::as_const(answer)["result"]["layers"].toArray().last()["adjustment"]["exposureSettings"]["exposure"].toDouble(), 1.5);
+        QCOMPARE(session().history().undoLabel(), QString("Edit Exposure"));
+        QVERIFY(automate("set_adjustment", {{"layer_id", exposure["id"]}, {"settings", QJsonObject{{"exposureSettings", QJsonObject{{"gamma", -3}}}}}})
+                    ["error"].toString().contains("Invalid"));
+        // Selection, undo, commands and a preview.
+        QVERIFY(automate("set_selection", {{"mode", "rectangle"}, {"x", 10}, {"y", 10}, {"width", 50}, {"height", 40}}).contains("result"));
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(10, 10, 50, 40));
+        QVERIFY(automate("undo").contains("result"));
+        QVERIFY(!session().selection());
+        const QJsonArray commands = QJsonValue(automate("list_commands"))["result"]["commands"].toArray();
+        QVERIFY(std::any_of(commands.begin(), commands.end(), [](const QJsonValue& c) { return c["id"].toString() == "Select › All"; }));
+        QVERIFY(std::none_of(commands.begin(), commands.end(), [](const QJsonValue& c) { return c["id"].toString().startsWith("File"); }));
+        answer = automate("run_command", {{"command_id", "Select › All"}});
+        QVERIFY2(answer.contains("result"), qPrintable(answer["error"].toString()));
+        QCOMPARE(std::as_const(answer)["result"]["waiting_for_person"].toBool(), false);
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(0, 0, 300, 200));
+        const QImage preview = QImage::fromData(QByteArray::fromBase64(QJsonValue(automate("preview"))["result"]["png"].toString().toLatin1()), "PNG");
+        QCOMPARE(preview.size(), QSize(300, 200));
+        // Files go only where nothing is.
+        QTemporaryDir folder;
+        QVERIFY(automate("export_png", {{"path", folder.filePath("out.png")}}).contains("result"));
+        QCOMPARE(QImage(folder.filePath("out.png")).size(), QSize(300, 200));
+        QVERIFY(automate("export_png", {{"path", folder.filePath("out.png")}})["error"].toString().contains("already exists"));
+        QVERIFY(automate("save_project_copy", {{"path", folder.filePath("Copy.comp")}}).contains("result"));
+        QVERIFY(session().filePath().isEmpty());
+        QVERIFY(automate("save_project")["error"].toString().contains("save_project_copy"));
+        QVERIFY(automate("open_project", {{"path", folder.filePath("Copy.comp")}}, false).contains("result"));
+        QCOMPARE(window_->projectCount(), 3);
+        QCOMPARE(QFileInfo(session().filePath()).fileName(), QString("Copy.comp"));
+        // Switching back takes select_project.
+        QVERIFY(automate("select_project", {{"project_id", project}}, false).contains("result"));
+        QCOMPARE(session().filePath(), QString());
+        // Not while a panel waits for the person.
+        session().beginColorRange();
+        QVERIFY(automate("add_layer")["error"].toString().contains("Finish the current editor operation"));
+        session().cancelColorRange();
+
+#ifndef Q_OS_WIN
+        // The companion, end to end: an AI app's tools/call reaches this window.
+        QVERIFY(window_->automation()->listen());
+        QProcess companion;
+        companion.start(PE_MCP_PATH, {});
+        QVERIFY(companion.waitForStarted());
+        companion.write(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"Test"}}})" "\n");
+        companion.write(R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_projects","arguments":{}}})" "\n");
+        QByteArray output;
+        QTRY_VERIFY_WITH_TIMEOUT((output += companion.readAllStandardOutput()).count('\n') >= 2, 10000);
+        const QJsonObject reply = QJsonDocument::fromJson(output.split('\n')[1]).object();
+        QCOMPARE(std::as_const(reply)["result"]["structuredContent"]["projects"].toArray().size(), 3);
+        companion.closeWriteChannel();
+        QVERIFY(companion.waitForFinished());
+#endif
+    }
+
+    void settingsConnectAiApps() {
+        QTemporaryDir home;
+        QDir(home.path()).mkpath("codex");
+        QDir(home.path()).mkpath("Claude");
+        qputenv("CODEX_HOME", home.filePath("codex").toUtf8());
+        qputenv("XDG_CONFIG_HOME", home.path().toUtf8());
+        qputenv("APPDATA", home.path().toUtf8());
+        const auto write = [](const QString& path, const QByteArray& data) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(data);
+        };
+        const auto read = [](const QString& path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        const QString toml = home.filePath("codex/config.toml");
+        write(toml, "model = \"o3\"\n\n[mcp_servers.other]\ncommand = \"x\"\n");
+        const QString claude = home.filePath("Claude/claude_desktop_config.json");
+        write(claude, R"({"mcpServers":{"other":{"command":"y"}},"theme":"dark"})");
+        Automation::setAccess(Automation::Access::Denied);
+
+        window_->findChild<QAction*>("edit.settings")->trigger();
+        SettingsDialog* dialog = window_->settingsDialog();
+        QVERIFY(dialog && dialog->isVisible());
+        dialog->showPage(0);
+        auto* chatGpt = dialog->findChild<QPushButton*>("SettingsConnectChatGPT");
+        auto* claudeButton = dialog->findChild<QPushButton*>("SettingsConnectClaude");
+        QVERIFY(chatGpt && claudeButton);
+        QVERIFY(!chatGpt->isEnabled()); // MCP control is off.
+        dialog->findChild<QCheckBox*>("SettingsAllowMcp")->click();
+        QCOMPARE(Automation::access(), Automation::Access::Allowed);
+        QVERIFY(chatGpt->isEnabled());
+        QCOMPARE(chatGpt->text(), QString("Connect"));
+
+        chatGpt->click();
+        QString text = read(toml);
+        QVERIFY2(text.contains("[mcp_servers.compositor]\ncommand = \"" + McpConnect::helperPath().replace("\\", "\\\\") + "\""), qPrintable(text));
+        QVERIFY(text.startsWith("model = \"o3\"\n\n[mcp_servers.other]\ncommand = \"x\"\n"));
+        QVERIFY(QFile::exists(toml + ".before-compositor"));
+        QCOMPARE(chatGpt->text(), QString("Disconnect"));
+        chatGpt->click();
+        QCOMPARE(read(toml), QString("model = \"o3\"\n\n[mcp_servers.other]\ncommand = \"x\"\n"));
+
+        claudeButton->click();
+        QJsonObject config = QJsonDocument::fromJson(read(claude).toUtf8()).object();
+        QCOMPARE(config["theme"].toString(), QString("dark"));
+        QVERIFY(config["mcpServers"].toObject().contains("other"));
+        QCOMPARE(std::as_const(config)["mcpServers"]["compositor"]["command"].toString(), McpConnect::helperPath());
+        QCOMPARE(claudeButton->text(), QString("Disconnect"));
+        QTest::qWait(30);
+        shoot(dialog, "settings-general");
+        claudeButton->click();
+        config = QJsonDocument::fromJson(read(claude).toUtf8()).object();
+        QVERIFY(!config["mcpServers"].toObject().contains("compositor"));
+        QVERIFY(config["mcpServers"].toObject().contains("other"));
+        QVERIFY(McpConnect::claudeCodeSetup().startsWith("claude mcp add --scope user compositor -- "));
+        // A nested section of its own goes too.
+        QCOMPARE(McpConnect::tomlRemoving("a = 1\n[mcp_servers.compositor]\ncommand = \"z\"\n[mcp_servers.compositor.env]\nX = \"1\"\n[b]\nc = 2\n"),
+                 QString("a = 1\n[b]\nc = 2"));
+
+        // The other pages.
+        dialog->showPage(1);
+        QVERIFY(dialog->findChild<ShortcutsDialog*>()->isVisible());
+        dialog->showPage(2);
+        QVERIFY(dialog->findChild<QLabel*>("SettingsLastChecked")->isVisible());
+        dialog->close();
+        qunsetenv("CODEX_HOME");
+        qunsetenv("XDG_CONFIG_HOME");
     }
 
     void exportAsPreviewsAndWrites() {

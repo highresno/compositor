@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QDateTime>
+
 #include <QByteArray>
 #include <QObject>
 #include <QPointer>
@@ -47,6 +49,8 @@ public:
 
     QUrl feed() const { return feed_; }
     void setFeed(const QUrl& feed) { feed_ = feed; }
+    // When the feed was last read; null before the first check.
+    static QDateTime lastChecked();
     bool checksAutomatically() const;
     void setChecksAutomatically(bool on);
     bool downloadsAutomatically() const;

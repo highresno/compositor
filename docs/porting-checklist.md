@@ -105,7 +105,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Export As (Ctrl+Alt+Shift+S or Ctrl+Alt+Shift+W): JPEG (quality, background), PNG, TIFF (deflated, straight alpha), a one-page PDF at the print size and Channel Pack, scaled by size fields or 25–200%, with a live preview (Fit, zoom steps, drag, double-click for 100%) and the file size; it starts on the format last used. Animated GIF, layers as PNGs, RGB Split and a layered PSD (folders, masks, clipping, blend modes, 16 bits when a layer is; what changes is listed) are in. RGB or CMYK for JPEG, TIFF and PDF, through View › CMYK › Profile's profile (Load Profile… here too), embedded in the file. Still to do: EXR (it needs HDR layers)
 - [x] Export PNG (Shift+Ctrl+E) and Export As (Shift+Alt+Ctrl+S, or Shift+Alt+Ctrl+W) for PNG, JPEG, a one-page PDF at the print size or, with a GIF layer, an animated GIF, scaled if you like, with a live preview, JPEG quality and file size; Channel Pack in Export As packs layers into a PNG's red, green, blue and alpha for game textures, and RGB Split's Split to Layers turns a layer back into those four; right-click layers in the Layers panel to export each as its own PNG, trimmed to its pixels; Copy Merged
 - [x] Keep working while a project saves
-- [x] Photoshop-style keyboard shortcuts throughout, remappable in Edit > Keyboard Shortcuts (search, record, clear, conflict check, Restore Defaults; canvas keys stay fixed)
+- [x] Photoshop-style keyboard shortcuts throughout, remappable in Edit > Keyboard Shortcuts or Settings › Shortcuts (search, record, clear, conflict check, Restore Defaults; canvas keys stay fixed)
 - [x] Drag a number's label to scrub its value, as in Photoshop
 - [x] Automatic updates, signed and notarized: a Sparkle-style appcast (Help › Check for Updates…, daily check), SHA-256 and Authenticode checks, Inno Setup installer from CI, code signing when the certificate secrets are set (docs/releasing.md)
 
@@ -113,4 +113,6 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 ### Works with AI agents
 
 - [x] AI agents and scripts can build and edit projects directly: a `.comp` is a folder of PNG layers and a manifest, and an open project updates live as it's written. See [Writing Compositor projects](docs/writing-comp-files.md)
+- [x] AI apps that speak MCP (ChatGPT, Claude, Claude Code) work in the open editor through `photoeditor-mcp`: projects, layers, text, shapes, painting, adjustments, masks, selections, GIF frames, menu commands, preview, export and save, in each project's normal undo history (docs/mcp.md)
+- [x] Edit › Settings… (Ctrl+K, as Photoshop's Preferences): General (appearance, Allow MCP control, Connect for ChatGPT and Claude, Copy Setup for Claude Code), Shortcuts and Updates
 

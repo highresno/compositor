@@ -70,6 +70,7 @@ add_library(pe_core STATIC
     src/document/Movie.cpp
     src/document/MovieActions.cpp
     src/document/ColorRangeActions.cpp
+    src/document/AutomationActions.cpp
     src/document/InkFiles.cpp
     src/document/ProjectWatcher.cpp
     src/document/Adjustments.cpp
@@ -185,6 +186,17 @@ endif()
 # Generic internal name: nothing in the code depends on the product name.
 set(APP_TARGET PhotoEditor)
 
+# What AI apps can ask over MCP, shared by the editor and its companion (docs/mcp.md).
+add_library(pe_automation STATIC src/automation/AutomationProtocol.cpp)
+target_include_directories(pe_automation PUBLIC src)
+target_link_libraries(pe_automation PUBLIC Qt6::Core Qt6::Network)
+
+# The MCP server AI apps start, installed next to the editor: it hands their tool calls to the running editor.
+string(TOLOWER "${APP_TARGET}-mcp" MCP_TARGET)
+qt_add_executable(${MCP_TARGET} tools/mcp/main.cpp tools/mcp/mcp.qrc)
+target_link_libraries(${MCP_TARGET} PRIVATE pe_automation)
+target_compile_definitions(${MCP_TARGET} PRIVATE PE_APP_NAME="${APP_TARGET}")
+
 # Everything but main(): the window and its widgets, in a library the interface tests link too.
 set(UI_SOURCES
     src/app/Brand.cpp
@@ -213,6 +225,9 @@ set(UI_SOURCES
     src/ui/AdjustmentControls.cpp
     src/ui/AdjustmentPanel.cpp
     src/ui/ColorRangePanel.cpp
+    src/ui/EditorAutomation.cpp
+    src/ui/McpConnect.cpp
+    src/ui/SettingsDialog.cpp
     src/ui/CameraRawPanel.cpp
     src/ui/EffectsPanel.cpp
     src/ui/ModelDownloads.cpp
@@ -224,7 +239,8 @@ set(UI_SOURCES
 
 add_library(pe_ui STATIC ${UI_SOURCES})
 target_include_directories(pe_ui PUBLIC src)
-target_link_libraries(pe_ui PUBLIC pe_core Qt6::Widgets Qt6::Svg Qt6::Network)
+target_link_libraries(pe_ui PUBLIC pe_core pe_automation Qt6::Widgets Qt6::Svg Qt6::Network)
+target_compile_definitions(pe_ui PUBLIC PE_MCP_NAME="${MCP_TARGET}")
 target_compile_definitions(pe_ui PUBLIC PE_VERSION="${PROJECT_VERSION}")
 if(WIN32)
     target_link_libraries(pe_ui PRIVATE wintrust crypt32)
@@ -266,7 +282,7 @@ if(WIN32)
     target_compile_definitions(pe_ui PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 endif()
 
-foreach(target IN ITEMS pe_core pe_ui ${APP_TARGET})
+foreach(target IN ITEMS pe_core pe_ui pe_automation ${MCP_TARGET} ${APP_TARGET})
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
     else()
@@ -296,7 +312,8 @@ add_test(NAME ModelTests COMMAND ModelTests)
 # The interface, driven with simulated mouse and keys on the offscreen platform.
 qt_add_executable(InterfaceTests tests/InterfaceTests.cpp resources/resources.qrc)
 target_link_libraries(InterfaceTests PRIVATE pe_ui Qt6::Test)
-target_compile_definitions(InterfaceTests PRIVATE PE_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+target_compile_definitions(InterfaceTests PRIVATE PE_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data" PE_MCP_PATH="$<TARGET_FILE:${MCP_TARGET}>")
+add_dependencies(InterfaceTests ${MCP_TARGET})
 if(MSVC)
     target_compile_options(InterfaceTests PRIVATE /utf-8)
 endif()

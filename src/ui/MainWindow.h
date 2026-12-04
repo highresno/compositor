@@ -7,6 +7,8 @@
 #include "document/ImageExport.h"
 #include "ui/AdjustmentPanel.h"
 #include "ui/ColorRangePanel.h"
+#include "ui/CommandPalette.h"
+#include "ui/SettingsDialog.h"
 #include "ui/Shortcuts.h"
 #include "ui/Tools.h"
 
@@ -58,6 +60,15 @@ public:
     // Files dropped at a point in the window: on a tab into that project, elsewhere on the tab strip each in a new one,
     // anywhere else into the project showing.
     void dropPaths(const QStringList& paths, QPoint at);
+    // One project folder, or one file to import into the project showing: why it couldn't be done, or empty.
+    QString openProjectAt(const QString& path);
+    QString importFile(const QString& path);
+    // Every menu command and tool, as Search Commands lists them.
+    QList<CommandEntry> commandEntries();
+    class EditorAutomation* automation() const { return automation_; }
+    // Edit › Settings… (Ctrl+K, as Photoshop's Preferences): General, Shortcuts and Updates.
+    void showSettings();
+    class SettingsDialog* settingsDialog() const { return settingsDialog_; }
     // Project tabs (ProjectWorkspace.swift): each its own session and panels; the menus act on the one showing.
     int projectCount() const { return int(projects_.size()); }
     ProjectTabStrip* projectTabs() const { return tabs_; }
@@ -122,6 +133,9 @@ public:
     void editLayerAdjustment(const QUuid& id);
     QMenu* adjustmentMenu() const { return adjustmentMenu_; }
 private:
+    friend class EditorAutomation;
+    class EditorAutomation* automation_ = nullptr;
+    QPointer<class SettingsDialog> settingsDialog_;
     class ExportDialog* exportDialog_ = nullptr;
     QPointer<AdjustmentPanel> adjustmentPanel_;
     QPointer<ColorRangePanel> colorRangePanel_;

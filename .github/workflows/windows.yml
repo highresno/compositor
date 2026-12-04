@@ -51,7 +51,11 @@ jobs:
             & $_.FullName -o "$($_.BaseName).log,txt" 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) {
               "== $($_.Name) exited with $LASTEXITCODE"
-              if (Test-Path "$($_.BaseName).log") { Get-Content "$($_.BaseName).log" | Select-String -Pattern 'FAIL|Loc:|Actual|Expected|QFATAL|QWARN' | Select-Object -First 40 }
+              if (Test-Path "$($_.BaseName).log") {
+                Get-Content "$($_.BaseName).log" | Select-String -Pattern 'FAIL!|Loc:|Actual|Expected|QFATAL|Totals' | Select-Object -First 40
+                "-- last lines:"
+                Get-Content "$($_.BaseName).log" -Tail 12
+              }
             }
           }
 
@@ -59,7 +63,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item build/release/PhotoEditor.exe dist/
+          Copy-Item build/release/PhotoEditor.exe, build/release/photoeditor-mcp.exe dist/
           Copy-Item onnxruntime/runtimes/win-x64/native/onnxruntime.dll dist/
           windeployqt --release --no-translations --no-opengl-sw dist/PhotoEditor.exe
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist/
@@ -74,7 +78,7 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           [IO.File]::WriteAllBytes("$PWD/cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          signtool sign /f cert.pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 dist/PhotoEditor.exe
+          signtool sign /f cert.pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 dist/PhotoEditor.exe dist/photoeditor-mcp.exe
           Remove-Item cert.pfx
 
       - name: Installer

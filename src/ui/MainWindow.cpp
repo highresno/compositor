@@ -18,6 +18,8 @@
 #include "ui/ProjectTabs.h"
 #include "ui/AdjustmentPanel.h"
 #include "ui/ColorRangePanel.h"
+#include "ui/EditorAutomation.h"
+#include "ui/SettingsDialog.h"
 #include "ui/EffectsPanel.h"
 #include "ui/ModelDownloads.h"
 #include "ui/ExportDialog.h"
@@ -140,6 +142,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     showPage(createPage(untitledName()));
     buildToolbar();
     updater_ = new Updater(this, this);
+    automation_ = new EditorAutomation(this);
     buildMenus();
     // Once a day at most, quietly, and not before the window is up.
     QTimer::singleShot(3000, updater_, [this] { updater_->checkIfDue(); });
@@ -757,58 +760,68 @@ void MainWindow::importImages() {
     openPaths(paths);
 }
 
+// A project folder in a tab of its own; one already open is just shown. Why it couldn't be opened, or empty.
+QString MainWindow::openProjectAt(const QString& path) {
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    const auto open = std::find_if(projects_.begin(), projects_.end(), [&](const Page* page) {
+        return !page->session->filePath().isEmpty() && QFileInfo(page->session->filePath()).canonicalFilePath() == canonical;
+    });
+    if (open != projects_.end()) {
+        noteRecent(path);
+        selectProject((*open)->id);
+        return {};
+    }
+    Page* previous = current_;
+    Page* page = addProject(true);
+    const QString error = session_->open(path);
+    if (error.isEmpty()) {
+        noteRecent(path);
+        return {};
+    }
+    // A failed open leaves no broken tab behind.
+    if (page != previous && !session_->document()) {
+        projects_.removeAll(page);
+        disconnect(page->session, nullptr, this, nullptr);
+        pages_->removeWidget(page->root);
+        page->root->deleteLater();
+        page->session->deleteLater();
+        delete page;
+        current_ = nullptr;
+        showPage(previous);
+    }
+    return error;
+}
+
 void MainWindow::openPaths(const QStringList& paths) {
     QStringList failures;
     for (const QString& path : paths) {
         rememberFolder(path);
         if (isProjectFolder(path)) {
-            // In a tab of its own; one already open is just shown.
-            const QString canonical = QFileInfo(path).canonicalFilePath();
-            const auto open = std::find_if(projects_.begin(), projects_.end(), [&](const Page* page) {
-                return !page->session->filePath().isEmpty() && QFileInfo(page->session->filePath()).canonicalFilePath() == canonical;
-            });
-            if (open != projects_.end()) {
-                noteRecent(path);
-                selectProject((*open)->id);
-                continue;
-            }
             if (!canSwitch()) return;
-            Page* previous = current_;
-            Page* page = addProject(true);
-            const QString error = session_->open(path);
-            if (error.isEmpty()) noteRecent(path);
-            if (!error.isEmpty()) {
+            if (const QString error = openProjectAt(path); !error.isEmpty())
                 failures << QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error);
-                // A failed open leaves no broken tab behind.
-                if (page != previous && !session_->document()) {
-                    projects_.removeAll(page);
-                    disconnect(page->session, nullptr, this, nullptr);
-                    pages_->removeWidget(page->root);
-                    page->root->deleteLater();
-                    page->session->deleteLater();
-                    delete page;
-                    current_ = nullptr;
-                    showPage(previous);
-                }
-            }
-        } else if (PsdImport::matches(path)) {
-            if (const QString error = importPhotoshop(path); !error.isEmpty()) failures << error;
-        } else if (Movie::matches(path)) {
-            if (const QString error = importMovie(path); !error.isEmpty()) failures << error;
-        } else {
-            const bool begins = !session_->document() && session_->filePath().isEmpty();
-            const QString error = session_->importImage(path);
-            if (!error.isEmpty()) failures << error;
-            // A camera RAW goes on to its develop step: Camera Raw on the new 16-bit layer.
-            else if (session_->lastImportWasRaw()) QTimer::singleShot(0, this, [this] { beginAdjustment(AdjustmentKind::CameraRaw); });
-            // A document begun from an image is named after it until it's saved, as an opened project is.
-            else if (begins && session_->document()) {
-                current_->defaultName = QFileInfo(path).completeBaseName();
-                refreshTabs();
-            }
+        } else if (const QString error = importFile(path); !error.isEmpty()) {
+            failures << error;
         }
     }
     if (!failures.isEmpty()) showError(tr("Import couldn’t finish"), failures.join(QStringLiteral("\n\n")));
+}
+
+// An image, Photoshop file or movie into the project showing; the reason when it couldn't be.
+QString MainWindow::importFile(const QString& path) {
+    if (PsdImport::matches(path)) return importPhotoshop(path);
+    if (Movie::matches(path)) return importMovie(path);
+    const bool begins = !session_->document() && session_->filePath().isEmpty();
+    const QString error = session_->importImage(path);
+    if (!error.isEmpty()) return error;
+    // A camera RAW goes on to its develop step: Camera Raw on the new 16-bit layer.
+    if (session_->lastImportWasRaw()) QTimer::singleShot(0, this, [this] { beginAdjustment(AdjustmentKind::CameraRaw); });
+    // A document begun from an image is named after it until it's saved, as an opened project is.
+    else if (begins && session_->document()) {
+        current_->defaultName = QFileInfo(path).completeBaseName();
+        refreshTabs();
+    }
+    return {};
 }
 
 // A movie: its first frame as a layer, linked to the file so the timeline under the canvas can pick another.
@@ -1146,6 +1159,8 @@ void MainWindow::buildMenus() {
     }
     edit->addSeparator();
     add(edit, tr("&Keyboard Shortcuts…"), {}, &MainWindow::editShortcuts, false)->setObjectName(QStringLiteral("edit.keyboardShortcuts"));
+    add(edit, tr("Se&ttings…"), {QKeySequence(Qt::CTRL | Qt::Key_K)}, &MainWindow::showSettings, false)
+        ->setObjectName(QStringLiteral("edit.settings"));
     QMenu* image = menuBar()->addMenu(tr("&Image"));
     {
         const struct {
@@ -1535,6 +1550,18 @@ void MainWindow::editShortcuts() {
     else dialog.exec();
 }
 
+void MainWindow::showSettings() {
+    if (settingsDialog_) {
+        settingsDialog_->raise();
+        settingsDialog_->activateWindow();
+        return;
+    }
+    auto* dialog = new SettingsDialog(&shortcuts_, updater_, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    settingsDialog_ = dialog;
+    dialog->show();
+}
+
 // Search Commands (Ctrl+F): every menu command and tool, by name.
 void MainWindow::searchCommands() {
     if (!palette_) palette_ = new CommandPalette(this);
@@ -1542,7 +1569,12 @@ void MainWindow::searchCommands() {
         palette_->hide();
         return;
     }
-    refresh(); // Menu titles and states as they are now.
+    palette_->open(commandEntries());
+}
+
+// Every menu command and tool, with menu titles and states as they are now.
+QList<CommandEntry> MainWindow::commandEntries() {
+    refresh();
     QList<CommandEntry> entries =
         CommandSearch::menuEntries(menuBar(), {tr("Search Commands…"), tr("Window"), tr("Help"), tr("Appearance")});
     const bool open = session_->document().has_value();
@@ -1589,7 +1621,7 @@ void MainWindow::searchCommands() {
         };
         entries.append(entry);
     }
-    palette_->open(entries);
+    return entries;
 }
 
 // Copied pixels go on the system clipboard as an image for other apps, marked so Paste here knows they're its own and

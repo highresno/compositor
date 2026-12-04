@@ -638,6 +638,15 @@ public:
     WandMode wandMode() const { return wandMode_; }
     void setWandMode(WandMode mode); // Tab, or the options bar.
     WandSettings wandSettings;
+    // MARK: Automation (EditorAutomation.swift): what AI apps do over MCP, each one undo step named as the tools'.
+    // New text with its box's top left at `origin` ("New Text Layer"); false when it couldn't be made.
+    bool addTextLayerAt(QPointF origin, const TextStyle& style);
+    // A rectangle or ellipse filling `rect` ("Rectangle 1"…); false when it couldn't be made.
+    bool addShapeLayerIn(ShapeKind kind, const QRectF& rect, const QColor& color);
+    // A Brush stroke through `points` with `settings`, leaving the Brush's own settings as they were. Why it was
+    // refused, or empty.
+    QString paintStrokeThrough(const QList<QPointF>& points, const BrushSettings& settings);
+
     // Select › Color Range (ColorRangeSelection.swift): every pixel near the colors clicked on the canvas, anywhere in the
     // image. The panel shows the selection live; OK keeps it as one undo step, Cancel puts back the one there was.
     struct ColorRangeEdit {

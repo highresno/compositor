@@ -145,6 +145,7 @@ bool Updater::matches(const QString& file, const UpdateItem& item) {
     return hash.result().toHex() == item.sha256;
 }
 
+QDateTime Updater::lastChecked() { return QSettings().value(lastCheckKey).toDateTime(); }
 bool Updater::checksAutomatically() const { return QSettings().value(automaticKey, true).toBool(); }
 void Updater::setChecksAutomatically(bool on) { QSettings().setValue(automaticKey, on); }
 bool Updater::downloadsAutomatically() const { return QSettings().value(downloadKey, false).toBool(); }

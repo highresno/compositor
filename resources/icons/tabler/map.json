@@ -70,6 +70,9 @@
     "proof.print": "printer.svg",
     "proof.warning": "alert-triangle.svg",
     "media.sound": "volume.svg",
-    "media.muted": "volume-off.svg"
+    "media.muted": "volume-off.svg",
+    "settings.general": "settings.svg",
+    "settings.shortcuts": "keyboard.svg",
+    "settings.updates": "circle-arrow-down.svg"
   }
 }
