@@ -74,13 +74,16 @@ public:
     // finished Smudge or Liquify does. Set before the first append.
     void setSample(QImage sample, bool replaces = false);
     // Samples for setSample: the stroke's own pixels as they show `documentOffset` away; an image of the canvas
-    // (document pixels) the same way; the stroke's own pixels softened by `radius` document pixels.
+    // (document pixels) the same way; the stroke's own pixels softened by `radius` document pixels, or, given
+    // `canvasImage`, that image of the canvas softened in their place.
     QImage shiftedSample(QPointF documentOffset) const;
     QImage canvasSample(const QImage& canvasImage, QPointF documentOffset) const;
-    QImage blurredSample(double radius) const;
+    QImage blurredSample(double radius, const QImage& canvasImage = {}) const;
     // Spot Healing: while painting the area shows as a dark wash; heal() then rebuilds it from what's around it
-    // (HealPixels.h; mode 0 Content-Aware, 1 Create Texture, 2 Proximity Match). Not on a mask.
-    void setHealing(int mode);
+    // (HealPixels.h; mode 0 Content-Aware, 1 Create Texture, 2 Proximity Match). Not on a mask. With `source` (on the
+    // stroke's grid, as canvasSample makes it) the spot is rebuilt from those pixels, and what healing changed
+    // there is laid into the layer: on a blank layer, just the repair.
+    void setHealing(int mode, QImage source = {});
     bool isHealing() const { return healMode_ >= 0; }
     void heal(quint32 seed = 0);
 
@@ -157,6 +160,7 @@ private:
     QImage sample_;
     bool replaces_ = false;
     int healMode_ = -1;
+    QImage healSource_;
 };
 
 } // namespace pe

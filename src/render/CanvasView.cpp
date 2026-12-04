@@ -2488,8 +2488,14 @@ void CanvasView::sampleColor(QPointF point) {
     const QPointF at = documentPoint(point);
     const QPoint pixel(int(std::floor(at.x())), int(std::floor(at.y())));
     if (!flattened_.rect().contains(pixel)) return;
-    const QColor color = QColor::fromRgba(qUnpremultiply(flattened_.pixel(pixel)));
-    if (color.alpha() == 0) return;
+    QColor color;
+    // All Layers reads what the canvas shows; the others read the layers themselves.
+    if (session_->eyedropperSample() == SampleLayers::All) {
+        color = QColor::fromRgba(qUnpremultiply(flattened_.pixel(pixel)));
+    } else if (const auto sampled = session_->sampledColor(pixel, session_->eyedropperSample())) {
+        color = *sampled;
+    }
+    if (!color.isValid() || color.alpha() == 0) return;
     session_->sampleForeground(QColor(color.red(), color.green(), color.blue()));
     sampleRingAt_ = point;
     overlay_->update();

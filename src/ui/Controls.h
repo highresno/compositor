@@ -7,6 +7,7 @@
 
 class QPushButton;
 class QSlider;
+class QComboBox;
 
 namespace pe {
 
@@ -103,6 +104,21 @@ signals:
 private:
     QList<QPushButton*> buttons_;
     int current_ = 0;
+};
+
+// A titled pop-up menu in the tool header: "Sample  [All Layers ▾]".
+class ChoiceControl : public QWidget {
+    Q_OBJECT
+public:
+    ChoiceControl(const QString& title, const QStringList& items, QWidget* parent = nullptr);
+    void setCurrent(int index); // Without picked.
+    int current() const;
+    QComboBox* comboBox() const { return combo_; }
+signals:
+    void picked(int index);
+
+private:
+    QComboBox* combo_ = nullptr;
 };
 
 } // namespace pe

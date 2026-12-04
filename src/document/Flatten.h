@@ -7,6 +7,17 @@
 
 namespace pe {
 
+// Which layers a tool reads its pixels from (Spot Healing, Clone Stamp, Blur, Smudge, the Magic tool, the Eyedropper):
+// the active layer's own pixels, it and every visible layer below it as the canvas shows them, or the whole canvas.
+enum class SampleLayers { Current, CurrentAndBelow, All };
+QString sampleLayersName(SampleLayers sample); // "Current Layer", "Current & Below", "All Layers".
+SampleLayers nextSampleLayers(SampleLayers sample);
+inline constexpr SampleLayers allSampleLayers[] = {SampleLayers::Current, SampleLayers::CurrentAndBelow, SampleLayers::All};
+
+// The document with every layer above `layerID` hidden: what Current & Below reads once flattened. The layer's own
+// folders, and its contents when it is a folder, stay as they are.
+Document documentThrough(const Document& document, const QUuid& layerID);
+
 // Where a layer's pixels land on the document: the image rectangle scaled to the transform's size, flipped, and
 // rotated clockwise about its center (LayerTransform.swift).
 QTransform layerToDocument(const LayerTransform& transform, QSize pixelSize);

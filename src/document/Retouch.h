@@ -1,6 +1,7 @@
 #pragma once
 
 #include "document/BrushStroke.h"
+#include "document/Flatten.h"
 
 #include <QImage>
 #include <QList>
@@ -28,8 +29,8 @@ struct CloneSettings {
     // The source moves with the brush and keeps its offset between strokes; off, every stroke starts again at the
     // source point.
     bool aligned = true;
-    // Copy from every visible layer as shown rather than the active layer alone.
-    bool sampleAllLayers = false;
+    // Copy from the active layer alone, it and the layers below, or every visible layer as shown.
+    SampleLayers sample = SampleLayers::Current;
     friend bool operator==(const CloneSettings&, const CloneSettings&) = default;
 };
 
@@ -40,6 +41,9 @@ class WarpStroke {
 public:
     WarpStroke(const Layer& layer, QSize canvas, BlurToolMode mode, const BrushSettings& settings);
     bool isValid() const { return !image_.isNull(); }
+    // Smudge from other pixels than the layer's own: an image of the canvas (document size), set before the first
+    // append. The finished stroke lays what it moved of them into the layer.
+    void setSource(const QImage& canvasImage);
     QUuid layerID() const { return layerID_; }
     BlurToolMode mode() const { return mode_; }
     double diameter() const { return diameter_; }

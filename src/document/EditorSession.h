@@ -289,6 +289,12 @@ public:
     // MARK: Spot Healing, Clone Stamp and the Blur tool (BrushControls.swift, CloneStamp.swift, BlurTool.swift)
     SpotHealingMode spotHealingMode() const { return spotHealingMode_; }
     void setSpotHealingMode(SpotHealingMode mode);
+    // Which layers Spot Healing rebuilds from; the healed pixels go into the active layer.
+    SampleLayers spotHealingSample() const { return spotHealingSample_; }
+    void setSpotHealingSample(SampleLayers sample);
+    // Which layers Blur softens and Smudge drags; Liquify always moves the active layer's own pixels.
+    SampleLayers blurSample() const { return blurSample_; }
+    void setBlurSample(SampleLayers sample);
     BlurToolMode blurMode() const { return blurMode_; }
     void setBlurMode(BlurToolMode mode);
     void setBlurRadius(double radius); // 0.5–50.
@@ -823,9 +829,12 @@ public:
     void magicWand(QPointF point, SelectionMode mode);
     void selectObject(QPointF point, SelectionMode mode);
     bool isSelectingObject() const { return selectingObject_ != nullptr; }
-    // What those read, at the document's size: every visible layer as the canvas shows them, or the active layer's
-    // own pixels (without its mask); a folder or blank layer reads as transparent.
-    QImage selectionSample(bool allLayers) const;
+    // What the sampling tools read, at the document's size (or just `region` of it, in document pixels): the active
+    // layer's own pixels (without its mask; a folder or blank layer reads as transparent), it and the visible layers
+    // below it as the canvas shows them, or every visible layer. Premultiplied.
+    QImage sampledPixels(SampleLayers sample, const QRect& region = {}) const;
+    // The color under a document pixel read that way; none off the canvas or where it is clear.
+    std::optional<QColor> sampledColor(QPoint pixel, SampleLayers sample) const;
     // Image › Rotate Canvas and Flip Canvas: every layer, the selection and the guides turn with it, nothing resampled.
     void rotateCanvas(bool clockwise);
     void flipCanvas(bool horizontally);
@@ -979,6 +988,9 @@ public:
     // The Eyedropper's Sample Ring: the new color over the old one around the pointer while sampling.
     bool showsSampleRing() const { return showsSampleRing_; }
     void setShowsSampleRing(bool shows);
+    // Which layers the Eyedropper (and Alt-sampling on the canvas) reads.
+    SampleLayers eyedropperSample() const { return eyedropperSample_; }
+    void setEyedropperSample(SampleLayers sample);
 
     // Where a new layer goes: just above the active layer, or at the top of an active folder.
     static int newLayerIndex(const Document& document);
@@ -1145,6 +1157,9 @@ private:
     QUuid maskAloneID_;
     QString brushLabel_; // The undo name of the stroke under way, when not the Brush's own.
     SpotHealingMode spotHealingMode_ = SpotHealingMode::ContentAware;
+    SampleLayers spotHealingSample_ = SampleLayers::Current;
+    SampleLayers blurSample_ = SampleLayers::Current;
+    SampleLayers eyedropperSample_ = SampleLayers::All;
     BlurToolMode blurMode_ = BlurToolMode::Liquify;
     CloneSettings cloneSettings_;
     std::optional<QPointF> cloneSource_, cloneOffset_;
