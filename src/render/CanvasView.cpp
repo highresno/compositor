@@ -2,6 +2,7 @@
 #include "render/Navigator.h"
 #include "render/CanvasTextEditor.h"
 
+#include "document/Artboard.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
 #include "icons/IconProvider.h"
@@ -67,6 +68,7 @@ protected:
         paintFilterHandles(painter);
         paintGradientLine(painter);
         paintShapeDraft(painter);
+        paintArtboards(painter);
         paintVectorOverlay(painter);
         if (const auto box = canvas_->typeBox()) {
             QPen pen(Theme::color(QStringLiteral("color.accent")), 1, Qt::DashLine);
@@ -350,6 +352,46 @@ private:
 
     // The Pen's path as it's drawn, with the segment to the pointer; the Node tool's path with its points and the
     // selected points' handles (Affinity's look: hollow squares, filled when selected, round handle ends).
+    // Each artboard's name above its frame and a faint line around it; the selected one's frame and handles with the
+    // Artboard tool; the frame being dragged out.
+    void paintArtboards(QPainter& painter) {
+        const Document document = session->artboardDragging() ? session->displayDocument() : *session->document();
+        const QList<const Layer*> boards = artboards(document);
+        const QColor accent = Theme::color(QStringLiteral("color.accent"));
+        const bool tool = canvas_->tool() == Tool::Artboard;
+        const Layer* active = artboardOf(document, document.activeLayerID);
+        painter.save();
+        QFont font = Theme::font(FontRole::Small);
+        painter.setFont(font);
+        for (const Layer* layer : boards) {
+            if (!layer->visible) continue;
+            const QRectF rect = artboard(*layer)->rect;
+            const QRectF view(canvas_->viewPoint(rect.topLeft()), canvas_->viewPoint(rect.bottomRight()));
+            const bool picked = layer == active;
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(picked && tool ? accent : Theme::color(QStringLiteral("color.artboard.frame")), 1));
+            painter.drawRect(view);
+            painter.setPen(picked ? accent : Theme::color(QStringLiteral("color.artboard.label")));
+            const QString name = painter.fontMetrics().elidedText(layer->name, Qt::ElideRight, int(std::max(40.0, view.width())));
+            painter.drawText(QPointF(view.left(), view.top() - token("size.artboard.labelGap")), name);
+            if (picked && tool) {
+                const double side = token("size.vector.node");
+                painter.setPen(QPen(accent, 1));
+                painter.setBrush(Theme::color(QStringLiteral("color.overlay.handleFill")));
+                for (const QPointF& unit : TransformMath::handles()) {
+                    const QPointF p(view.left() + view.width() * unit.x(), view.top() + view.height() * unit.y());
+                    painter.drawRect(QRectF(p.x() - side / 2, p.y() - side / 2, side, side));
+                }
+            }
+        }
+        if (const auto draft = canvas_->artboardDraft()) {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(accent, 1, Qt::DashLine));
+            painter.drawRect(QRectF(canvas_->viewPoint(draft->topLeft()), canvas_->viewPoint(draft->bottomRight())));
+        }
+        painter.restore();
+    }
+
     void paintVectorOverlay(QPainter& painter) {
         const QColor accent = Theme::color(QStringLiteral("color.accent"));
         const QColor halo = Theme::color(QStringLiteral("color.overlay.haloSoft"));
@@ -673,6 +715,8 @@ void CanvasView::setTool(Tool tool) {
     if (session_ && tool != Tool::Node) session_->endNodeDrag();
     pencilPoints_.clear();
     knifeLine_.reset();
+    artboardDraft_.reset();
+    if (session_) session_->endArtboardDrag();
     tool_ = tool;
     if (session_ && tool_ == Tool::Crop) session_->startCrop();
     updateCursor();
@@ -1124,6 +1168,13 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         overlay_->update();
         return;
     }
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Artboard && session_ && session_->canEditLayers()) {
+        const QPointF point = documentPoint(event->position());
+        if (const auto [id, edges] = artboardHit(event->position()); !id.isNull()) session_->startArtboardDrag(id, point, edges);
+        else artboardDraft_ = std::pair(point, point);
+        overlay_->update();
+        return;
+    }
     if (event->button() == Qt::LeftButton && tool_ == Tool::Knife && session_) {
         const QPointF point = documentPoint(event->position());
         knifeLine_ = std::pair(point, point);
@@ -1274,6 +1325,21 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         pencilPoints_.append(documentPoint(event->position()));
         overlay_->update();
         return;
+    }
+    if (tool_ == Tool::Artboard && session_) {
+        if (session_->artboardDragging() && (event->buttons() & Qt::LeftButton)) session_->dragArtboard(documentPoint(event->position()));
+        else if (artboardDraft_ && (event->buttons() & Qt::LeftButton)) {
+            QPointF point = documentPoint(event->position());
+            if (event->modifiers() & Qt::ShiftModifier) {
+                // Square.
+                const QPointF d = point - artboardDraft_->first;
+                const double side = std::max(std::abs(d.x()), std::abs(d.y()));
+                point = artboardDraft_->first + QPointF(d.x() < 0 ? -side : side, d.y() < 0 ? -side : side);
+            }
+            artboardDraft_->second = point;
+        } else updateCursor();
+        overlay_->update();
+        if (event->buttons() & Qt::LeftButton) return;
     }
     if (knifeLine_ && (event->buttons() & Qt::LeftButton)) {
         QPointF point = documentPoint(event->position());
@@ -1473,6 +1539,15 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
         overlay_->update();
         return;
     }
+    if (tool_ == Tool::Artboard && event->button() == Qt::LeftButton && session_) {
+        if (session_->artboardDragging()) session_->endArtboardDrag();
+        if (const auto draft = artboardDraft()) {
+            artboardDraft_.reset();
+            if (draft->width() * viewport().zoom() > 4 && draft->height() * viewport().zoom() > 4) session_->addArtboard(*draft);
+        }
+        overlay_->update();
+        return;
+    }
     if (knifeLine_ && event->button() == Qt::LeftButton) {
         const auto line = *std::exchange(knifeLine_, std::nullopt);
         if (session_ && QLineF(line.first, line.second).length() * viewport().zoom() > 3 && !session_->knifeCut(line.first, line.second))
@@ -1585,9 +1660,10 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         updateCursor();
         return;
     }
-    if (event->key() == Qt::Key_Escape && (!pencilPoints_.isEmpty() || knifeLine_)) {
+    if (event->key() == Qt::Key_Escape && (!pencilPoints_.isEmpty() || knifeLine_ || artboardDraft_)) {
         pencilPoints_.clear();
         knifeLine_.reset();
+        artboardDraft_.reset();
         overlay_->update();
         event->accept();
         return;
@@ -2029,6 +2105,37 @@ bool CanvasView::cameraRawToolArmed() const {
     return v.samplesWhiteBalance || v.samplesDefringe || v.samplesPointColor || v.targetsCurve || v.targetsMixer || v.drawingGuide;
 }
 
+std::optional<QRectF> CanvasView::artboardDraft() const {
+    if (!artboardDraft_) return std::nullopt;
+    return QRectF(artboardDraft_->first, artboardDraft_->second).normalized();
+}
+
+std::pair<QUuid, Qt::Edges> CanvasView::artboardHit(QPointF viewPoint) const {
+    if (!session_ || !session_->document()) return {};
+    const Document& document = *session_->document();
+    const double reach = token("size.artboard.edgeHit");
+    const QList<const Layer*> boards = artboards(document);
+    // The selected artboard's edges first, then any artboard's edges or inside, top to bottom.
+    QList<const Layer*> order(boards.rbegin(), boards.rend());
+    if (const Layer* active = artboardOf(document, document.activeLayerID)) {
+        order.removeAll(active);
+        order.prepend(active);
+    }
+    for (const Layer* layer : order) {
+        if (!layer->visible) continue;
+        const QRectF rect = artboard(*layer)->rect;
+        const QRectF view(this->viewPoint(rect.topLeft()), this->viewPoint(rect.bottomRight()));
+        if (!view.adjusted(-reach, -reach, reach, reach).contains(viewPoint)) continue;
+        Qt::Edges edges;
+        if (std::abs(viewPoint.x() - view.left()) <= reach) edges |= Qt::LeftEdge;
+        else if (std::abs(viewPoint.x() - view.right()) <= reach) edges |= Qt::RightEdge;
+        if (std::abs(viewPoint.y() - view.top()) <= reach) edges |= Qt::TopEdge;
+        else if (std::abs(viewPoint.y() - view.bottom()) <= reach) edges |= Qt::BottomEdge;
+        if (edges || view.contains(viewPoint)) return {layer->id, edges};
+    }
+    return {};
+}
+
 void CanvasView::updateCursor() {
     if (panning_) setCursor(Qt::ClosedHandCursor);
     else if (spaceHeld_ || tool_ == Tool::Hand) setCursor(Qt::OpenHandCursor);
@@ -2038,6 +2145,17 @@ void CanvasView::updateCursor() {
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
     else if (isBrushTool() || tool_ == Tool::Gradient || tool_ == Tool::Shape || tool_ == Tool::Pen || tool_ == Tool::Pencil || tool_ == Tool::Knife)
         setCursor(Qt::CrossCursor);
+    else if (tool_ == Tool::Artboard) {
+        if (session_ && session_->artboardDragging()) return; // Held for the whole drag.
+        const auto [id, edges] = artboardHit(hoverPoint_);
+        const bool horizontal = edges & (Qt::LeftEdge | Qt::RightEdge), vertical = edges & (Qt::TopEdge | Qt::BottomEdge);
+        if (id.isNull()) setCursor(Qt::CrossCursor);
+        else if (horizontal && vertical)
+            setCursor(bool(edges & Qt::LeftEdge) == bool(edges & Qt::TopEdge) ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+        else if (horizontal) setCursor(Qt::SizeHorCursor);
+        else if (vertical) setCursor(Qt::SizeVerCursor);
+        else setCursor(Qt::SizeAllCursor);
+    }
     else if (tool_ == Tool::Type) {
         const auto handle = textResize_ ? std::optional<int>(textResize_->handle) : textBoxHandleAt(hoverPoint_);
         if (handle) {

@@ -111,6 +111,10 @@ public:
     std::function<QString(ExportFormat)> exportPathChooser_;
     // The layer list's Export Layer(s) as PNG…; for tests, exportLayerPath_ is the folder used instead of asking.
     void exportLayers();
+    // File › Export Artboards…: each artboard a file of its own named after it, in a folder chosen after its format.
+    void exportArtboards();
+    // The files written (empty when there's no artboard); errors are shown.
+    QStringList exportArtboardsTo(const QString& folder, ExportFormat format);
     // Photoshop files: the conversion report, then the layers. For tests, psdReportAnswer_ answers the report.
     QString importPhotoshop(const QString& path);
     std::optional<bool> psdReportAnswer_;

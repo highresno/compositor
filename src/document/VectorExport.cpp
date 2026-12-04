@@ -1,4 +1,5 @@
 #include "document/VectorExport.h"
+#include "document/Artboard.h"
 
 #include "document/Flatten.h"
 #include "document/LayerEffects.h"
@@ -50,8 +51,15 @@ Document showingOnly(const Document& document, const QList<QUuid>& ids) {
             ancestors.insert(layer->parentID);
     Document result = document;
     result.selection.reset();
-    for (Layer& layer : result.layers)
+    for (Layer& layer : result.layers) {
         if (!shown.contains(layer.id) && !ancestors.contains(layer.id)) layer.visible = false;
+        // An artboard around the run clips it, but its background is drawn as a path of its own.
+        if (ancestors.contains(layer.id))
+            if (auto board = artboard(layer); board && board->background) {
+                board->background.reset();
+                setArtboard(layer, board);
+            }
+    }
     return result;
 }
 
@@ -78,7 +86,14 @@ void flushRaster(const Document& document, QList<QUuid>& run, QList<SceneItem>& 
     items.append(item);
 }
 
-void collect(const Document& document, const QUuid& parent, QList<SceneItem>& items) {
+// Both clips at once (a vector mask inside an artboard's frame).
+std::optional<VectorPath> bothClips(const std::optional<VectorPath>& a, const std::optional<VectorPath>& b) {
+    if (!a) return b;
+    if (!b) return a;
+    return VectorPath::fromPainterPath(a->painterPath().intersected(b->painterPath()));
+}
+
+void collect(const Document& document, const QUuid& parent, QList<SceneItem>& items, const std::optional<VectorPath>& clip = std::nullopt) {
     QList<QUuid> run;
     for (int index : document.childIndexes(parent)) {
         const Layer& layer = document.layers[index];
@@ -91,12 +106,29 @@ void collect(const Document& document, const QUuid& parent, QList<SceneItem>& it
             item.object = *liveVector(layer);
             item.toDocument = frameToDocument(item.object, layer.transform);
             item.opacity = layer.opacity;
-            if (vectorMaskEnabled(layer)) item.clip = vectorMask(layer);
+            item.clip = bothClips(vectorMaskEnabled(layer) ? vectorMask(layer) : std::nullopt, clip);
             items.append(item);
         } else if (passesThrough(document, layer) && holdsPaths(document, layer)) {
             flushRaster(document, run, items);
             items.append(SceneItem{SceneItem::BeginGroup, layer.name});
-            collect(document, layer.id, items);
+            std::optional<VectorPath> inner = clip;
+            if (const auto board = artboard(layer)) {
+                QPainterPath frame;
+                frame.addRect(board->rect);
+                const VectorPath framePath = VectorPath::fromPainterPath(frame);
+                if (board->background && board->background->alpha() > 0) {
+                    SceneItem background;
+                    background.kind = SceneItem::Path;
+                    background.name = layer.name + QStringLiteral(" Background");
+                    background.object.path = framePath;
+                    background.object.style = VectorStyle::filled(*board->background);
+                    background.object.frame = board->rect.size();
+                    background.clip = clip;
+                    items.append(background);
+                }
+                inner = bothClips(clip, framePath);
+            }
+            collect(document, layer.id, items, inner);
             items.append(SceneItem{SceneItem::EndGroup, layer.name});
         } else {
             run.append(layer.id);
@@ -242,19 +274,23 @@ private:
         const QRectF box = path.painterPath().boundingRect();
         const QTransform& m = item.toDocument;
         // The vector mask, in document space, around the layer.
-        xml_.writeStartElement(QStringLiteral("g"));
-        xml_.writeAttribute(QStringLiteral("id"), uniqueId(item.name));
-        if (item.opacity < 1) xml_.writeAttribute(QStringLiteral("opacity"), number(item.opacity));
+        // The clip goes before the group: an element's attributes can't follow its children.
+        QString clip;
         if (item.clip) {
-            const QString clip = nextId(QStringLiteral("mask"));
+            clip = nextId(QStringLiteral("mask"));
+            xml_.writeStartElement(QStringLiteral("defs"));
             xml_.writeStartElement(QStringLiteral("clipPath"));
             xml_.writeAttribute(QStringLiteral("id"), clip);
             xml_.writeStartElement(QStringLiteral("path"));
             xml_.writeAttribute(QStringLiteral("d"), pathData(*item.clip));
             xml_.writeEndElement();
             xml_.writeEndElement();
-            xml_.writeAttribute(QStringLiteral("clip-path"), QStringLiteral("url(#%1)").arg(clip));
+            xml_.writeEndElement();
         }
+        xml_.writeStartElement(QStringLiteral("g"));
+        xml_.writeAttribute(QStringLiteral("id"), uniqueId(item.name));
+        if (item.opacity < 1) xml_.writeAttribute(QStringLiteral("opacity"), number(item.opacity));
+        if (!clip.isEmpty()) xml_.writeAttribute(QStringLiteral("clip-path"), QStringLiteral("url(#%1)").arg(clip));
         xml_.writeStartElement(QStringLiteral("g"));
         xml_.writeAttribute(QStringLiteral("transform"), QStringLiteral("matrix(%1 %2 %3 %4 %5 %6)")
                                                              .arg(number(m.m11()), number(m.m12()), number(m.m21()), number(m.m22()),
@@ -304,6 +340,7 @@ private:
             if (align != StrokeAlign::Center) {
                 // Inside: clipped to the shape; outside: the shape masked away.
                 const QString id = nextId(align == StrokeAlign::Inside ? QStringLiteral("inside") : QStringLiteral("outside"));
+                xml_.writeStartElement(QStringLiteral("defs"));
                 if (align == StrokeAlign::Inside) {
                     xml_.writeStartElement(QStringLiteral("clipPath"));
                     xml_.writeAttribute(QStringLiteral("id"), id);
@@ -335,6 +372,7 @@ private:
                     xml_.writeEndElement();
                     xml_.writeEndElement();
                 }
+                xml_.writeEndElement();
                 xml_.writeStartElement(QStringLiteral("g"));
                 xml_.writeAttribute(align == StrokeAlign::Inside ? QStringLiteral("clip-path") : QStringLiteral("mask"),
                                     QStringLiteral("url(#%1)").arg(id));

@@ -1,6 +1,7 @@
 // The window driven as a person would, on the offscreen platform: the Layers panel's rows and buttons, and the Move
 // tool's drags on the canvas. Screenshots of each state go to the folder in PE_TEST_SHOTS, when it's set.
 
+#include "document/Artboard.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
 #include "icons/SvgIconProvider.h"
@@ -1763,6 +1764,58 @@ private slots:
         shoot(window_.get(), "outline-view");
         outline->trigger();
         QVERIFY(!canvas->outlineView());
+    }
+
+    void artboardsDrawMoveAndExport() {
+        window_->setWorkspace(Workspace::Vector);
+        window_->canvas()->fit(true);
+        CanvasView* canvas = window_->canvas();
+        const auto at = [&](QPointF p) { return canvas->viewPoint(p).toPoint(); };
+        session().addVectorLayer(VectorPath::fromPainterPath([] { QPainterPath p; p.addEllipse(QPointF(90, 80), 40, 40); return p; }()),
+                                 VectorStyle::filled(QColor(30, 120, 220)), "Dot");
+        // The Artboard tool: a drag makes one, the dot inside it moving in.
+        window_->selectTool(Tool::Artboard);
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(QPointF(20, 20)));
+        QTest::mouseMove(canvas, at(QPointF(100, 100)));
+        QTest::mouseMove(canvas, at(QPointF(180, 150)));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(QPointF(180, 150)));
+        QList<const Layer*> boards = artboards(*session().document());
+        QCOMPARE(boards.size(), 1);
+        const QUuid board = boards.first()->id;
+        const QRectF first = artboard(*boards.first())->rect;
+        QVERIFY(std::abs(first.left() - 20) <= 1 && std::abs(first.width() - 160) <= 2);
+        const Layer* dot = nullptr;
+        for (const Layer& layer : session().document()->layers)
+            if (layer.name == "Dot") dot = &layer;
+        QVERIFY(dot);
+        QCOMPARE(dot->parentID, board);
+        // Dragging inside it moves it with the dot.
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(QPointF(100, 100)));
+        QTest::mouseMove(canvas, at(QPointF(120, 110)));
+        QTest::mouseMove(canvas, at(QPointF(140, 120)));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(QPointF(140, 120)));
+        const QRectF moved = artboard(*session().document()->layer(board))->rect;
+        QVERIFY2(std::abs(moved.left() - first.left() - 40) <= 1 && std::abs(moved.top() - first.top() - 20) <= 1, qPrintable(QString::number(moved.left())));
+        // A second one beside it from the menu; the canvas grows to hold it.
+        auto* add = window_->findChild<QAction*>(QStringLiteral("artboard.new"));
+        QVERIFY(add && add->isEnabled());
+        session().setActiveLayer(session().document()->layers.first().id);
+        add->trigger();
+        QCOMPARE(artboards(*session().document()).size(), 2);
+        QVERIFY(session().document()->width > 400);
+        session().setActiveLayer(board);
+        window_->canvas()->fit(true);
+        QTest::qWait(20);
+        shoot(window_.get(), "artboards");
+        // Each exports as a file of its own.
+        QTemporaryDir folder;
+        const QStringList written = window_->exportArtboardsTo(folder.path(), ExportFormat::PNG);
+        QCOMPARE(written.size(), 2);
+        const QImage page(written.first());
+        QCOMPARE(page.size(), moved.size().toSize());
+        QCOMPARE(page.pixelColor(page.width() / 2 - 10, page.height() / 2 - 15).rgb(), QColor(30, 120, 220).rgb());
+        QCOMPARE(page.pixelColor(2, 2).rgb(), QColor(Qt::white).rgb());
+        QCOMPARE(window_->exportArtboardsTo(folder.path(), ExportFormat::SVG).size(), 2);
     }
 
     void pencilKnifeAndPathOperations() {

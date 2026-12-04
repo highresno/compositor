@@ -1,4 +1,5 @@
 #include "ui/LayerList.h"
+#include "document/Artboard.h"
 
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
@@ -324,7 +325,7 @@ void LayerRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     QPainterPath thumbPath;
     thumbPath.addRoundedRect(QRectF(g.thumbnail), radius, radius);
     if (layer->isGroup || layer->hasAdjustment() || layer->hasText()) {
-        const Icon icon = layer->isGroup ? Icon::Folder : layer->hasAdjustment() ? Icon::LayerAdjustment : Icon::ToolType;
+        const Icon icon = layer->isGroup ? (artboard(*layer) ? Icon::ToolArtboard : Icon::Folder) : layer->hasAdjustment() ? Icon::LayerAdjustment : Icon::ToolType;
         drawIcon(icon, g.thumbnail, token("size.layerRow.thumbnail") - 14);
     } else {
         painter->save();
@@ -393,7 +394,7 @@ void LayerRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     painter->drawText(g.name, Qt::AlignLeft | Qt::AlignVCenter, painter->fontMetrics().elidedText(name, Qt::ElideRight, g.name.width()));
     QString details = layer->hasText()         ? QStringLiteral("Text · Double-click to edit")
                       : layer->hasAdjustment() ? QStringLiteral("Adjustment · Double-click to edit")
-                      : layer->isGroup         ? QStringLiteral("Folder")
+                      : layer->isGroup         ? (artboard(*layer) ? QStringLiteral("Artboard") : QStringLiteral("Folder"))
                                                : sizeLabel(*layer);
     if (!layer->maskSourceID.isNull()) {
         const Layer* base = document->layer(layer->maskSourceID);

@@ -45,6 +45,8 @@ private:
     QWidget* makeShapeControls();
     void syncShape();
     QWidget* makeVectorControls();
+    QWidget* makeArtboardControls();
+    void syncArtboard();
     void syncVector();
     QWidget* makeTypeControls();
     void syncType();
@@ -127,6 +129,9 @@ private:
     QCheckBox* shapeSmoothing_ = nullptr;
     // The Pen and Node bar.
     QWidget* vector_ = nullptr;
+    QWidget* artboard_ = nullptr;
+    class QLabel* artboardSize_ = nullptr;
+    class QCheckBox* artboardTransparent_ = nullptr;
     QCheckBox* vectorFillOn_ = nullptr;
     QToolButton* vectorFill_ = nullptr;
     QCheckBox* vectorStrokeOn_ = nullptr;

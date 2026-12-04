@@ -1,5 +1,7 @@
 #include "ui/MainWindow.h"
 #include "ui/RawDevelopDialog.h"
+#include "document/Artboard.h"
+#include "document/Flatten.h"
 #include "document/ImageExport.h"
 #include "document/ImageImport.h"
 #include "document/PsdImport.h"
@@ -57,6 +59,7 @@
 #include <QMimeData>
 #include <QPushButton>
 #include <QSettings>
+#include <QInputDialog>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTimer>
@@ -1063,6 +1066,61 @@ void MainWindow::exportLayers() {
                                                              : tr("These layers have no pixels to export: %1.").arg(empty.join(QStringLiteral(", "))));
 }
 
+void MainWindow::exportArtboards() {
+    if (!session_->document()) return;
+    if (artboards(*session_->document()).isEmpty()) {
+        showError(tr("No artboards"), tr("Make an artboard with the Artboard tool (O) or Layer › Artboard › New Artboard first."));
+        return;
+    }
+    const QList<ExportFormat> formats{ExportFormat::PNG, ExportFormat::JPEG, ExportFormat::TIFF, ExportFormat::PDF,
+                                      ExportFormat::SVG, ExportFormat::AI, ExportFormat::EPS};
+    QStringList names;
+    for (ExportFormat format : formats) names << exportFormatName(format);
+    const QString remembered = QSettings().value(QStringLiteral("export/artboardFormat"), exportFormatName(ExportFormat::PNG)).toString();
+    bool ok = false;
+    const QString name = QInputDialog::getItem(this, tr("Export Artboards"), tr("Format:"), names,
+                                               std::max(0, int(names.indexOf(remembered))), false, &ok);
+    if (!ok) return;
+    const ExportFormat format = formats[names.indexOf(name)];
+    QSettings().setValue(QStringLiteral("export/artboardFormat"), name);
+    const QString folder = QFileDialog::getExistingDirectory(this, tr("Export Artboards"), lastFolder());
+    if (folder.isEmpty()) return;
+    QSettings().setValue(QStringLiteral("files/lastFolder"), folder);
+    exportArtboardsTo(folder, format);
+}
+
+QStringList MainWindow::exportArtboardsTo(const QString& folder, ExportFormat format) {
+    QStringList written, failed;
+    if (!session_->document()) return written;
+    if (session_->transformEdit()) session_->commitTransform();
+    const Document document = *session_->document();
+    QSet<QString> used;
+    for (const Layer* layer : artboards(document)) {
+        if (!layer->visible) continue;
+        const auto board = artboardDocument(document, layer->id);
+        if (!board) continue;
+        QString base = layer->name;
+        base.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")), QStringLiteral("-"));
+        base = base.trimmed();
+        if (base.isEmpty()) base = QStringLiteral("Artboard");
+        QString fileName = base;
+        for (int number = 2; used.contains(fileName.toLower()); ++number) fileName = QStringLiteral("%1 %2").arg(base).arg(number);
+        used.insert(fileName.toLower());
+        ExportSettings settings;
+        settings.format = format;
+        settings.width = board->width;
+        settings.height = board->height;
+        const ExportResult result = ImageExport::encode(*board, flattenDocument(*board), settings);
+        const QString path = QDir(folder).filePath(fileName + u'.' + exportFormatExtension(format));
+        QSaveFile file(path);
+        if (!result.error.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(result.data) != result.data.size() || !file.commit())
+            failed << QFileInfo(path).fileName();
+        else written << path;
+    }
+    if (!failed.isEmpty()) showError(tr("Export couldn’t finish"), tr("Couldn’t write %1.").arg(failed.join(QStringLiteral(", "))));
+    return written;
+}
+
 // File › Close Project: the tab showing; the last one leaves a blank tab behind.
 // File › Export As…: the dialog previews and encodes; the file is written where the person chooses.
 void MainWindow::exportAs() {
@@ -1199,6 +1257,7 @@ void MainWindow::buildMenus() {
     add(file, tr("Export &As…"),
         {QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_S), QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_W)},
         [this] { exportAs(); }, true);
+    add(file, tr("Export Ar&tboards…"), {}, &MainWindow::exportArtboards, true)->setObjectName(QStringLiteral("file.exportArtboards"));
     file->addSeparator();
     closeAction_ = add(file, tr("&Close Project"), {QKeySequence(Qt::CTRL | Qt::Key_W)}, &MainWindow::closeProject, false);
     file->addSeparator();
@@ -1403,6 +1462,35 @@ void MainWindow::buildMenus() {
         QAction* expand = add(geometry, tr("Expand &Stroke"), {}, [this] { session_->expandActiveStroke(); }, false);
         expand->setObjectName(QStringLiteral("path.expandStroke"));
         layerActions_.append({expand, [this] { return session_->canExpandStroke(); }});
+    }
+    {
+        // Artboards, as Affinity's: pages of one design side by side.
+        QMenu* boards = layer->addMenu(tr("Art&board"));
+        boards->setObjectName(QStringLiteral("layer.artboard"));
+        QAction* newBoard = add(boards, tr("&New Artboard"), {}, [this] { session_->addArtboard(); }, false);
+        newBoard->setObjectName(QStringLiteral("artboard.new"));
+        layerActions_.append({newBoard, [this] { return session_->canEditLayers(); }});
+        QAction* removeBoard = add(boards, tr("&Remove Artboard"), {}, [this] { session_->removeArtboard(); }, false);
+        removeBoard->setObjectName(QStringLiteral("artboard.remove"));
+        layerActions_.append({removeBoard, [this] { return session_->canRemoveArtboard(); }});
+        QAction* transparent = add(boards, tr("&Transparent Background"), {}, [this](bool on) {
+            if (const Layer* board = session_->document() ? artboardOf(*session_->document(), session_->document()->activeLayerID) : nullptr)
+                session_->setArtboardBackground(board->id, on ? std::nullopt : std::optional<QColor>(Qt::white));
+        }, false);
+        transparent->setCheckable(true);
+        transparent->setObjectName(QStringLiteral("artboard.transparent"));
+        layerActions_.append({transparent, [this] {
+            return session_->document() && artboardOf(*session_->document(), session_->document()->activeLayerID) && session_->canEditLayers();
+        }});
+        connect(boards, &QMenu::aboutToShow, this, [this, transparent] {
+            const Layer* board = session_ && session_->document() ? artboardOf(*session_->document(), session_->document()->activeLayerID) : nullptr;
+            const auto frame = board ? artboard(*board) : std::nullopt;
+            transparent->setChecked(frame && !frame->background);
+        });
+        boards->addSeparator();
+        QAction* fit = add(boards, tr("&Fit Canvas to Artboards"), {}, [this] { session_->fitCanvasToArtboards(); }, false);
+        fit->setObjectName(QStringLiteral("artboard.fitCanvas"));
+        layerActions_.append({fit, [this] { return session_->document() && !artboards(*session_->document()).isEmpty(); }});
     }
     {
         QMenu* alignMenu = layer->addMenu(tr("&Align"));

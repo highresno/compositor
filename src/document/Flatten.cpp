@@ -1,4 +1,5 @@
 #include "document/Flatten.h"
+#include "document/Artboard.h"
 #include "document/Vector.h"
 
 #include "document/AdjustmentJson.h"
@@ -227,6 +228,17 @@ private:
         p.drawImage(0, 0, coverage);
     }
 
+    // A path's coverage over the region, drawn sharp at its resolution.
+    Surface pathCoverage(const QPainterPath& path) const {
+        Surface coverage(region_.size(), QImage::Format_ARGB32_Premultiplied);
+        coverage.fill(Qt::transparent);
+        QPainter c(&coverage);
+        c.setRenderHint(QPainter::Antialiasing);
+        c.translate(-region_.x(), -region_.y());
+        c.fillPath(path, Qt::black);
+        return coverage;
+    }
+
     // What a clipping base contributes as alpha: its own coverage, itself clipped to its base in turn.
     Surface clipCoverage(const Layer& base, int depth) {
         Surface coverage = placedLayer(base, true);
@@ -277,6 +289,23 @@ private:
             if (layer.isGroup) {
                 QList<Surface> inner = masks;
                 if (layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull()) inner.append(folderMask(layer));
+                if (vectorMaskEnabled(layer))
+                    if (const auto path = vectorMask(layer)) inner.append(pathCoverage(path->painterPath()));
+                if (const auto board = artboard(layer)) {
+                    // An artboard shows its content only within its frame, over its background.
+                    QPainterPath frame;
+                    frame.addRect(board->rect);
+                    inner.append(pathCoverage(frame));
+                    if (board->background && board->background->alpha() > 0) {
+                        Surface fill = blank();
+                        fill.fill(*board->background);
+                        QPainter p(&fill);
+                        p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+                        for (const Surface& mask : inner) p.drawImage(0, 0, mask);
+                        p.end();
+                        composite(fill, canvas, BlendMode::Normal, opacity * layer.opacity);
+                    }
+                }
                 drawChildren(layer.id, canvas, opacity * layer.opacity, inner);
                 continue;
             }

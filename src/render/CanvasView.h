@@ -34,6 +34,10 @@ public:
     Tool tool() const { return tool_; }
     const QList<QPointF>& pencilPoints() const { return pencilPoints_; }
     const std::optional<std::pair<QPointF, QPointF>>& knifeLine() const { return knifeLine_; }
+    // The Artboard tool's new frame being dragged, in document pixels.
+    std::optional<QRectF> artboardDraft() const;
+    // The artboard and which of its edges are under a view point (no edges: inside it).
+    std::pair<QUuid, Qt::Edges> artboardHit(QPointF viewPoint) const;
     const Viewport& viewport() const { return viewport_; }
 
     void fit(bool enlarging);
@@ -207,6 +211,7 @@ private:
     bool shapeDragging_ = false;
     QList<QPointF> pencilPoints_; // The Pencil's line so far, in document pixels.
     std::optional<std::pair<QPointF, QPointF>> knifeLine_; // The Knife's cut so far.
+    std::optional<std::pair<QPointF, QPointF>> artboardDraft_;
     bool penDragging_ = false;  // Pulling out the handles of the Pen's new point.
     bool nodeDragging_ = false; // Dragging points, a handle or the whole path with the Node tool.
     // The Type tool: a press, and the box a drag from it draws; the editor while text is typed.

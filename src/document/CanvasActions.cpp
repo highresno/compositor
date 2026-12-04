@@ -1,5 +1,6 @@
 // Image › Canvas Size, Image Size and Trim (CanvasResizer.swift, ImageResizer.swift, ImageTrim.swift).
 
+#include "document/Artboard.h"
 #include "document/EditorSession.h"
 #include "document/CropMath.h"
 #include "document/Flatten.h"
@@ -44,10 +45,7 @@ bool EditorSession::resizeCanvas(int width, int height, int anchor, std::optiona
     edit(label, [&](Document& doc) {
         doc.width = width;
         doc.height = height;
-        for (Layer& layer : doc.layers) {
-            layer.transform.origin += shift;
-            if (layer.mask && layer.mask->placement) layer.mask->placement->origin += shift;
-        }
+        for (Layer& layer : doc.layers) translateLayer(layer, shift);
         for (Guide& guide : doc.guides) guide.position += guide.axis == Qt::Vertical ? shift.x() : shift.y();
         if (doc.selection) doc.selection->path.translate(shift);
         if (extension) doc.layers.prepend(*extension);
