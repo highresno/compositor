@@ -1,5 +1,6 @@
 #include "app/Brand.h"
 
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -32,6 +33,13 @@ const Brand& Brand::current() {
         return b;
     }();
     return brand;
+}
+
+QIcon Brand::appIcon() {
+    QIcon icon;
+    const QDir dir(QStringLiteral(":/brand/icon/png"));
+    for (const QString& name : dir.entryList({QStringLiteral("*.png")}, QDir::Files)) icon.addFile(dir.filePath(name));
+    return icon;
 }
 
 } // namespace pe
