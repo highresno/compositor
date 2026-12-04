@@ -2,6 +2,13 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 106)</title>
+      <sparkle:version>0.1.0.106</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 106)</sparkle:shortVersionString>
+      <changes>Pencil, Knife, path operations and Expand Stroke</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.106/Compositor-0.1.0.106-setup.exe" length="54270173" sparkle:os="windows" sparkle:sha256="03dd8a46d504536aa56f7a6bc882b0468f934d74a6cc0278447ef253ec2bc6b6" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 104)</title>
       <sparkle:version>0.1.0.104</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 104)</sparkle:shortVersionString>
