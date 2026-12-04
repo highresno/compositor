@@ -146,6 +146,9 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 
 ### Phase 4: more vector files and tools
 - [x] PDF and Illustrator (.ai with its PDF part) open as paths: each page an artboard side by side; fills, strokes (caps, joins, dashes), opacity, RGB/gray/CMYK/Lab/ICC/spot colors, axial and radial shadings and shading patterns as gradients, clipping paths as vector masks, Illustrator layers (optional content) as folders (hidden ones hidden), images (JPEG, Flate, inline, soft masks) as pixel layers. Paths painted alike and apart are kept in one layer. Text isn't read as paths yet: each page with text keeps a hidden pixel copy under its paths, as the note after opening says. Old PostScript-only .ai files are refused with a reason
+- [x] Text layers stay vector: scaled, they're drawn again at their new size (sharp, still editable, an edit keeps the scale); in SVG, PDF, Illustrator and EPS exports they're their letters' outlines, not pixels
+- [x] Layer › Convert Text to Curves (Ctrl+Shift+O): the letters as a path layer, or a folder of them by color
+- [x] Layer › Text on Path: a text layer and a path layer selected; the letters stand along the path's first line, placed by the text's alignment, as a new path layer (the text is hidden, to edit and set again)
 
 - [ ] Vectors drawn at screen resolution when zoomed in (now drawn at document resolution, like other layers)
 - [x] Pen and Node bar: fill and stroke on or off and their colors, stroke width, inside/center/outside, caps, joins, dashes; selected points' kind

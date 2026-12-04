@@ -1475,6 +1475,11 @@ void MainWindow::buildMenus() {
         });
         addLayerAction(tr("New &Path from Selection"), {}, [this] { session_->pathFromSelection(); },
                        [this] { return session_->canEditLayers() && session_->selection(); });
+        // Illustrator's Create Outlines (Ctrl+Shift+O there too).
+        addLayerAction(tr("Convert Text to C&urves"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O)}, [this] { session_->convertTextToCurves(); },
+                       [this] { return session_->canConvertTextToCurves(); })->setObjectName(QStringLiteral("text.toCurves"));
+        addLayerAction(tr("&Text on Path"), {}, [this] { session_->putTextOnPath(); },
+                       [this] { return session_->canPutTextOnPath(); })->setObjectName(QStringLiteral("text.onPath"));
         // Path operations on the selected path layers, as Affinity's Geometry menu: the result keeps the lowest's look.
         QMenu* geometry = layer->addMenu(tr("Path &Operations"));
         geometry->setObjectName(QStringLiteral("layer.pathOperations"));

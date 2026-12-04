@@ -462,6 +462,14 @@ public:
     void expandActiveStroke();
     // The Knife: a straight cut through the active path layer splits it into two layers. False when it misses.
     bool knifeCut(QPointF from, QPointF to);
+    // Layer › Convert Text to Curves: the active text layer's letters as a path layer (a folder of them when the
+    // letters have several colors), keeping its name, opacity, blend mode, mask and effects.
+    bool canConvertTextToCurves() const;
+    bool convertTextToCurves();
+    // Layer › Text on Path: with a text layer and a path layer selected, the text's letters set along the path's first
+    // line as a new path layer (a folder of them by color), the text layer hidden so it can be edited and set again.
+    bool canPutTextOnPath() const;
+    bool putTextOnPath();
 
     // MARK: Artboards (Artboard.h)
     // A new artboard over `rect` (document pixels), the canvas growing to hold it. Layers at the top level lying
