@@ -290,7 +290,10 @@ set(PE_APP_VERSION "${PROJECT_VERSION}")
 if(PE_BUILD_NUMBER)
     set(PE_APP_VERSION "${PROJECT_VERSION}.${PE_BUILD_NUMBER}")
 endif()
-target_compile_definitions(pe_ui PUBLIC PE_VERSION="${PE_APP_VERSION}" PE_UPDATE_CHANNEL="${PE_UPDATE_CHANNEL}")
+# Only on the files that read them: the build number changes with every Experimental build, and as a definition on
+# the whole library it would make every file compile again (and miss the compiler cache) each time.
+set_property(SOURCE src/app/Updater.cpp src/main.cpp tests/InterfaceTests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+             PE_VERSION="${PE_APP_VERSION}" PE_UPDATE_CHANNEL="${PE_UPDATE_CHANNEL}")
 if(WIN32)
     target_link_libraries(pe_ui PRIVATE wintrust crypt32)
 endif()
