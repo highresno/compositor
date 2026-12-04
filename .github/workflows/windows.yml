@@ -30,6 +30,17 @@ jobs:
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
+      # A compiler cache: files that didn't change since the last build come from it instead of being compiled again.
+      # Only pushes save it (pull requests read the one their branch's builds saved), so pull requests don't fill the
+      # repository's cache space.
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          variant: sccache
+          key: windows-release
+          max-size: 2G
+          save: ${{ github.event_name == 'push' }}
+
       - name: Get ONNX Runtime
         shell: pwsh
         run: |
@@ -55,8 +66,16 @@ jobs:
           "shown=$shown" >> $env:GITHUB_OUTPUT
           "PE_APP_VERSION=$version" >> $env:GITHUB_ENV
 
+      - name: Check the local build script
+        shell: pwsh
+        run: |
+          # bygg.bat runs tools/build-local.ps1 on a PC; a syntax error there would only show up when someone runs it.
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/tools/build-local.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors; throw 'tools/build-local.ps1 has syntax errors' }
+
       - name: Configure
-        run: cmake --preset windows-release -DPE_ONNXRUNTIME_DIR="${{ github.workspace }}/onnxruntime" -DPE_UPDATE_CHANNEL=${{ steps.channel.outputs.channel }} -DPE_BUILD_NUMBER=${{ steps.channel.outputs.build }}
+        run: cmake --preset windows-release -DPE_ONNXRUNTIME_DIR="${{ github.workspace }}/onnxruntime" -DPE_UPDATE_CHANNEL=${{ steps.channel.outputs.channel }} -DPE_BUILD_NUMBER=${{ steps.channel.outputs.build }} -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       - name: Build
         run: cmake --build --preset windows-release

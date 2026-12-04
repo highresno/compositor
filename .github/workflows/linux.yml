@@ -17,6 +17,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers libxkbcommon-dev pkg-config libheif-dev libraw-dev liblcms2-dev libtinyexr-dev
 
+      # A compiler cache, as in the Windows build.
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-release
+          max-size: 1G
+          save: ${{ github.event_name == 'push' }}
+
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
@@ -33,7 +41,7 @@ jobs:
           unzip -q onnxruntime.zip 'runtimes/linux-x64/*' 'build/native/include/*' -d onnxruntime
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPE_ONNXRUNTIME_DIR="$PWD/onnxruntime"
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPE_ONNXRUNTIME_DIR="$PWD/onnxruntime" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build
         run: cmake --build build
