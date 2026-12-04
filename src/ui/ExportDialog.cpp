@@ -188,6 +188,9 @@ ExportDialog::ExportDialog(const Document& document, ExportFormat format, QWidge
     : QDialog(parent), document_(document), flattened_(flattenDocument(document)) {
     setObjectName(QStringLiteral("ExportAsDialog"));
     setWindowTitle(tr("Export As"));
+    // A format this document can't take (no GIF layer, or nothing brighter than white) falls back to PNG.
+    if ((format == ExportFormat::GIF && !canExportGif(document)) || (format == ExportFormat::EXR && !canExportExr(document)))
+        format = ExportFormat::PNG;
     settings_.format = format;
     settings_.width = flattened_.width();
     settings_.height = flattened_.height();
@@ -260,11 +263,13 @@ ExportDialog::ExportDialog(const Document& document, ExportFormat format, QWidge
     formatLayout->addWidget(everyday_);
     more_ = new QPushButton(tr("More"), formatRow);
     more_->setObjectName(QStringLiteral("ExportMoreFormats"));
-    more_->setToolTip(tr("Other formats: TIFF, PDF and GIF, Channel Pack for game textures, and PSD to keep the layers for Photoshop"));
+    more_->setToolTip(canExportExr(document_) ? tr("Other formats: TIFF, PDF and GIF, EXR to keep light brighter than white, Channel Pack for game textures, and PSD to keep the layers for Photoshop")
+                                              : tr("Other formats: TIFF, PDF and GIF, Channel Pack for game textures, and PSD to keep the layers for Photoshop"));
     auto* moreMenu = new QMenu(more_);
     for (ExportFormat other : exportFormats()) {
         if (other == ExportFormat::JPEG || other == ExportFormat::PNG) continue;
         if (other == ExportFormat::GIF && !canExportGif(document_)) continue;
+        if (other == ExportFormat::EXR && !canExportExr(document_)) continue;
         QAction* action = moreMenu->addAction(exportFormatName(other));
         action->setCheckable(true);
         action->setData(int(other));
@@ -580,6 +585,7 @@ void ExportDialog::sync() {
     summary_->setText(format == ExportFormat::PSD           ? tr("Layers, folders and masks kept · sRGB")
                       : format == ExportFormat::ChannelPack ? tr("Each channel from a layer, read as grayscale · PNG")
                       : format == ExportFormat::GIF         ? tr("Up to 256 colors · sRGB")
+                      : format == ExportFormat::EXR         ? tr("Brighter than white kept · Transparency kept")
                       : inks ? tr("CMYK – %1").arg(profile_ ? profile_->name : tr("No profile"))
                       : format == ExportFormat::PNG || format == ExportFormat::TIFF ? tr("Transparency kept · sRGB")
                                                                                      : tr("sRGB"));

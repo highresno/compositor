@@ -22,6 +22,12 @@ double toSrgb(double linear) {
     return 1.055 * std::pow(linear, 1 / 2.4) - 0.055;
 }
 
+double toLinear(double srgb) {
+    if (srgb <= 0) return 0;
+    if (srgb <= 0.04045) return srgb / 12.92;
+    return std::pow((srgb + 0.055) / 1.055, 2.4);
+}
+
 // Premultiplied extended sRGB to what the layer shows: clipped to white.
 QImage display(const std::vector<float>& rgba, int width, int height) {
     QImage image(width, height, QImage::Format_RGBA64_Premultiplied);
@@ -132,6 +138,43 @@ bool decodeExr(const QByteArray& data, std::vector<float>& rgba, int& width, int
     if (error) *error = QStringLiteral("This build can't read OpenEXR files.");
     return false;
 #endif
+}
+
+QImage floatImage(const QByteArray& exr) {
+    std::vector<float> rgba;
+    int width = 0, height = 0;
+    if (!decodeExr(exr, rgba, width, height)) return {};
+    QImage image(width, height, QImage::Format_RGBA32FPx4_Premultiplied);
+    if (image.isNull()) return {};
+    for (int y = 0; y < height; ++y) {
+        auto* out = reinterpret_cast<float*>(image.scanLine(y));
+        const float* in = rgba.data() + size_t(y) * width * 4;
+        for (int x = 0; x < width * 4; x += 4) {
+            const float alpha = std::clamp(in[x + 3], 0.0f, 1.0f);
+            for (int c = 0; c < 3; ++c) out[x + c] = std::max(0.0f, in[x + c]);
+            out[x + 3] = alpha;
+        }
+    }
+    return image;
+}
+
+QByteArray exportExr(const QImage& image, QString* error) {
+    if (image.isNull()) {
+        if (error) *error = QStringLiteral("There's no image to write.");
+        return {};
+    }
+    const QImage source = image.convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied);
+    std::vector<float> rgba(size_t(source.width()) * source.height() * 4);
+    for (int y = 0; y < source.height(); ++y) {
+        const auto* in = reinterpret_cast<const float*>(source.constScanLine(y));
+        float* out = rgba.data() + size_t(y) * source.width() * 4;
+        for (int x = 0; x < source.width() * 4; x += 4) {
+            const double alpha = std::clamp(double(in[x + 3]), 0.0, 1.0);
+            for (int c = 0; c < 3; ++c) out[x + c] = alpha > 0 ? float(toLinear(in[x + c] / alpha) * alpha) : 0.0f;
+            out[x + 3] = float(alpha);
+        }
+    }
+    return encodeExr(rgba.data(), source.width(), source.height(), error);
 }
 
 Decoded fromProjectExr(const QByteArray& data) {

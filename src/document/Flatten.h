@@ -24,6 +24,11 @@ QImage flattenDocument(const Document& document);
 QImage flattenDocument(const Document& document, const QRect& region);
 // The same at 16 bits a channel (Format_RGBA64_Premultiplied), for merges of 16-bit layers.
 QImage flattenDocumentDeep(const Document& document);
+// In floats (Format_RGBA32FPx4_Premultiplied, extended sRGB), HDR layers' light kept brighter than white: Export As ›
+// OpenEXR.
+QImage flattenDocumentHdr(const Document& document);
+// Some visible layer is HDR.
+bool hasHdrLayers(const Document& document);
 // Whether any layer keeps 16 bits a channel.
 bool hasDeepLayers(const Document& document);
 

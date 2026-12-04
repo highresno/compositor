@@ -29,6 +29,11 @@ Decoded fromProjectExr(const QByteArray& data);
 Decoded importExr(const QByteArray& data);
 Decoded importRadiance(const QByteArray& data);
 
+// A project layer's OpenEXR as premultiplied extended sRGB floats (Format_RGBA32FPx4_Premultiplied), for HDR merges.
+QImage floatImage(const QByteArray& exr);
+// Export As › OpenEXR: a merge in extended sRGB written in linear light, as OpenEXR files are.
+QByteArray exportExr(const QImage& image, QString* error = nullptr);
+
 bool isExr(const QByteArray& data);
 bool isRadiance(const QByteArray& data);
 

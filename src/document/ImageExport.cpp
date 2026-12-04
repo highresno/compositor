@@ -4,6 +4,7 @@
 
 #include "document/Flatten.h"
 #include "document/Gif.h"
+#include "document/Hdr.h"
 
 #include <QBuffer>
 #include <QImageWriter>
@@ -25,6 +26,7 @@ QString exportFormatName(ExportFormat format) {
     case ExportFormat::PDF: return QStringLiteral("PDF");
     case ExportFormat::ChannelPack: return QStringLiteral("Channel Pack");
     case ExportFormat::GIF: return QStringLiteral("GIF");
+    case ExportFormat::EXR: return QStringLiteral("EXR");
     case ExportFormat::PSD: return QStringLiteral("PSD");
     }
     return {};
@@ -38,18 +40,22 @@ QString exportFormatExtension(ExportFormat format) {
     case ExportFormat::TIFF: return QStringLiteral("tiff");
     case ExportFormat::PDF: return QStringLiteral("pdf");
     case ExportFormat::GIF: return QStringLiteral("gif");
+    case ExportFormat::EXR: return QStringLiteral("exr");
     case ExportFormat::PSD: return QStringLiteral("psd");
     }
     return {};
 }
 
 QList<ExportFormat> exportFormats() {
-    return {ExportFormat::JPEG, ExportFormat::PNG, ExportFormat::TIFF, ExportFormat::PDF, ExportFormat::ChannelPack, ExportFormat::GIF, ExportFormat::PSD};
+    return {ExportFormat::JPEG, ExportFormat::PNG, ExportFormat::TIFF, ExportFormat::PDF, ExportFormat::GIF, ExportFormat::EXR, ExportFormat::ChannelPack,
+            ExportFormat::PSD};
 }
 
 bool takesCmyk(ExportFormat format) {
     return format == ExportFormat::JPEG || format == ExportFormat::TIFF || format == ExportFormat::PDF;
 }
+
+bool canExportExr(const Document& document) { return Hdr::available() && hasHdrLayers(document); }
 
 bool canExportGif(const Document& document) {
     return std::any_of(document.layers.cbegin(), document.layers.cend(), [](const Layer& layer) { return Gif::isAnimated(layer); });
@@ -297,7 +303,9 @@ ExportResult ImageExport::encode(const Document& document, const QImage& flatten
         return result;
     }
     const double resolution = document.resolution > 0 ? document.resolution : 72;
-    QImage sized = settings.format == ExportFormat::ChannelPack || settings.format == ExportFormat::PSD ? QImage() : resized(flattened, width, height);
+    QImage sized = settings.format == ExportFormat::ChannelPack || settings.format == ExportFormat::PSD || settings.format == ExportFormat::EXR
+                       ? QImage()
+                       : resized(flattened, width, height);
     if (settings.cmyk && takesCmyk(settings.format)) {
         // Through the profile into its inks, over the background (ink has no transparency; paper shows).
         const Cmyk::InkImage ink = Cmyk::convert(sized, *settings.cmyk, settings.background);
@@ -318,6 +326,16 @@ ExportResult ImageExport::encode(const Document& document, const QImage& flatten
         result.data = written.data;
         result.preview = written.preview;
         result.error = written.error;
+        break;
+    }
+    case ExportFormat::EXR: {
+        // Merged in floats, light past white kept; the preview as the screen shows it.
+        const QImage light = flattenDocumentHdr(document);
+        const QImage scaled = light.size() == QSize(width, height) ? light
+                                                                 : light.scaled(width, height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        result.data = Hdr::exportExr(scaled, &result.error);
+        result.preview = scaled.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+        if (result.data.isEmpty() && result.error.isEmpty()) result.error = QObject::tr("The image could not be encoded.");
         break;
     }
     case ExportFormat::GIF: {

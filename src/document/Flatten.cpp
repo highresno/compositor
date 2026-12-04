@@ -3,6 +3,7 @@
 #include "document/AdjustmentJson.h"
 #include "document/Adjustments.h"
 #include "document/BlendMath.h"
+#include "document/Hdr.h"
 #include "document/LayerEffects.h"
 
 #include <QHash>
@@ -34,11 +35,6 @@ using Surface = QImage; // Document-sized: Format_ARGB32_Premultiplied, or Forma
 
 QImage::Format surfaceFormat(bool deep) { return deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied; }
 
-Surface blankSurface(QSize size, bool deep = false) {
-    Surface s(size, surfaceFormat(deep));
-    s.fill(Qt::transparent);
-    return s;
-}
 
 // One pixel layout's channels as 0...1 floats, so the blending loops run on 8- and 16-bit surfaces alike.
 template <typename P> struct Channels;
@@ -115,9 +111,28 @@ void drawPlaced(QPainter& painter, const QImage& image, const QTransform& toDocu
     painter.restore();
 }
 
+// An HDR layer's light as floats, decoded once from its OpenEXR.
+QImage hdrPixels(const Layer& layer) {
+    static QCache<qint64, QImage> cache(256 * 1024 * 1024);
+    static QMutex guard;
+    const qint64 key = qint64(quintptr(layer.hdr.get()));
+    {
+        QMutexLocker lock(&guard);
+        if (const QImage* found = cache.object(key)) return *found;
+    }
+    QImage image = Hdr::floatImage(*layer.hdr);
+    if (image.size() != layer.image.size()) return {};
+    QMutexLocker lock(&guard);
+    cache.insert(key, new QImage(image), int(std::min<qint64>(qint64(image.sizeInBytes()), INT_MAX)));
+    return image;
+}
+
 class Flattener {
 public:
-    Flattener(const Document& doc, QRect region, bool deep) : doc_(doc), region_(region), deep_(deep) {
+    // `hdr`: in floats, keeping HDR layers' light brighter than white (16-bit merges otherwise).
+    Flattener(const Document& doc, QRect region, bool deep, bool hdr = false)
+        : doc_(doc), region_(region), deep_(deep || hdr), hdr_(hdr),
+          format_(hdr ? QImage::Format_RGBA32FPx4_Premultiplied : surfaceFormat(deep)) {
         for (const Layer& layer : doc.layers) byID_.insert(layer.id, &layer);
     }
 
@@ -128,7 +143,11 @@ public:
     }
 
 private:
-    Surface blank() const { return blankSurface(region_.size(), deep_); }
+    Surface blank() const {
+        Surface s(region_.size(), format_);
+        s.fill(Qt::transparent);
+        return s;
+    }
 
     // A layer's own pixels with its raster mask applied, placed on the document, with its effects unless `bare` (a
     // clipping base clips by its pixels alone). Null when it draws nothing.
@@ -158,7 +177,10 @@ private:
             placed_.insert(layer.id, surface);
             return surface;
         }
-        QImage pixels = (crop == layer.image.rect() ? layer.image : layer.image.copy(crop)).convertToFormat(surfaceFormat(deep_));
+        QImage own = layer.image;
+        if (hdr_ && layer.isHdr())
+            if (QImage light = hdrPixels(layer); !light.isNull()) own = light;
+        QImage pixels = (crop == own.rect() ? own : own.copy(crop)).convertToFormat(format_);
         if (layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull()) {
             QPainter p(&pixels);
             p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
@@ -249,6 +271,18 @@ private:
     void drawAdjustment(const Layer& layer, Surface& canvas, double opacity, const QList<Surface>& masks) {
         const auto settings = AdjustmentJson::decode(layer.extra.value(QStringLiteral("adjustment")).toObject());
         if (!settings || settings->isIdentity() || !(opacity > 0)) return;
+        if (hdr_) {
+            // Adjustments work at 16 bits: what's under one comes back to white.
+            Surface deep = canvas.convertToFormat(QImage::Format_RGBA64_Premultiplied);
+            const QImage::Format format = format_;
+            hdr_ = false;
+            format_ = QImage::Format_RGBA64_Premultiplied;
+            drawAdjustment(layer, deep, opacity, masks);
+            hdr_ = true;
+            format_ = format;
+            canvas = deep.convertToFormat(format_);
+            return;
+        }
         // A filter runs on the canvas as drawn so far: carried on past the document's edges, Vignette framing the document.
         FilterJob job;
         const QRect document(QPoint(0, 0), doc_.size());
@@ -259,7 +293,7 @@ private:
         job.frame = QRectF(document.translated(-region_.topLeft()));
         job.toPixels = QTransform::fromTranslate(-region_.left(), -region_.top());
         job.side = std::max(document.width(), document.height());
-        QImage changed = Adjustments::apply(canvas, *settings, QPointF(region_.topLeft()), 1, job).convertToFormat(surfaceFormat(deep_));
+        QImage changed = Adjustments::apply(canvas, *settings, QPointF(region_.topLeft()), 1, job).convertToFormat(format_);
         if (layer.blendMode != BlendMode::Normal) {
             if (deep_) blendChanged<QRgba64>(canvas, changed, layer.blendMode);
             else blendChanged<QRgb>(canvas, changed, layer.blendMode);
@@ -326,7 +360,8 @@ private:
     }
 
     void composite(const Surface& source, Surface& canvas, BlendMode mode, double opacity) const {
-        if (deep_) compositeAs<QRgba64>(source, canvas, mode, opacity);
+        if (hdr_) compositeFloat(source, canvas, mode, opacity);
+        else if (deep_) compositeAs<QRgba64>(source, canvas, mode, opacity);
         else compositeAs<QRgb>(source, canvas, mode, opacity);
     }
 
@@ -349,9 +384,28 @@ private:
         }
     }
 
+    // In floats: light past white stays (never below black, and coverage within 0...1).
+    static void compositeFloat(const Surface& source, Surface& canvas, BlendMode mode, double opacity) {
+        const float alpha = float(opacity);
+        for (int y = 0; y < canvas.height(); ++y) {
+            const auto* src = reinterpret_cast<const float*>(source.constScanLine(y));
+            auto* dst = reinterpret_cast<float*>(canvas.scanLine(y));
+            for (int x = 0; x < canvas.width() * 4; x += 4) {
+                if (src[x + 3] <= 0) continue;
+                const float sp[4] = {src[x] * alpha, src[x + 1] * alpha, src[x + 2] * alpha, src[x + 3] * alpha};
+                float dp[4] = {dst[x], dst[x + 1], dst[x + 2], dst[x + 3]};
+                blendPixel(mode, sp, dp);
+                for (int c = 0; c < 3; ++c) dst[x + c] = std::isfinite(dp[c]) ? std::max(0.0f, dp[c]) : 0.0f;
+                dst[x + 3] = std::clamp(dp[3], 0.0f, 1.0f);
+            }
+        }
+    }
+
     const Document& doc_;
     QRect region_;
     bool deep_;
+    bool hdr_;
+    QImage::Format format_;
     QHash<QUuid, const Layer*> byID_;
     QHash<QUuid, Surface> placed_;
     QHash<QUuid, Surface> styled_; // With their effects.
@@ -373,6 +427,15 @@ QImage flattenDocument(const Document& document, const QRect& region) {
 QImage flattenDocumentDeep(const Document& document) {
     if (document.width <= 0 || document.height <= 0) return {};
     return Flattener(document, QRect(QPoint(0, 0), document.size()), true).run();
+}
+
+QImage flattenDocumentHdr(const Document& document) {
+    if (document.width <= 0 || document.height <= 0) return {};
+    return Flattener(document, QRect(QPoint(0, 0), document.size()), true, true).run();
+}
+
+bool hasHdrLayers(const Document& document) {
+    return std::any_of(document.layers.cbegin(), document.layers.cend(), [](const Layer& layer) { return layer.visible && layer.isHdr(); });
 }
 
 bool hasDeepLayers(const Document& document) {

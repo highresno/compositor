@@ -14,7 +14,7 @@ namespace pe {
 
 // File › Export As (ExportAsSheet.swift, ImageExporter.swift): the flattened canvas written as an image file, at any
 // size, previewed as it's written.
-enum class ExportFormat { PNG, JPEG, TIFF, PDF, ChannelPack, GIF, PSD };
+enum class ExportFormat { PNG, JPEG, TIFF, PDF, ChannelPack, GIF, PSD, EXR };
 
 QString exportFormatName(ExportFormat format);    // "PNG", "Channel Pack", …
 QString exportFormatExtension(ExportFormat format); // "png", "jpg", …
@@ -25,6 +25,8 @@ QList<ExportFormat> exportFormats();
 bool takesCmyk(ExportFormat format);
 // The animated GIF needs a GIF layer: the top one plays.
 bool canExportGif(const Document& document);
+// OpenEXR keeps HDR layers' light brighter than white: offered when there are some.
+bool canExportExr(const Document& document);
 
 // Channel Pack (ChannelPack.swift): a game texture's red, green, blue and alpha, each from a layer read as grayscale,
 // or solid black or white.

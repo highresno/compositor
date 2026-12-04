@@ -1,6 +1,8 @@
 #include "document/EditorSession.h"
 #include "document/ProjectStore.h"
 #include "document/Hdr.h"
+#include "document/Flatten.h"
+#include "document/ImageExport.h"
 
 #include <QDir>
 #include <QFile>
@@ -210,6 +212,33 @@ private slots:
         Layer painted = opened;
         painted.image.setPixelColor(0, 0, Qt::red);
         QVERIFY(!painted.isHdr());
+
+        // Export As › OpenEXR: merged in floats with a half-black veil over the right half, the light past white kept,
+        // and written in linear light.
+        QVERIFY(canExportExr(document));
+        Layer veil;
+        veil.id = QUuid::createUuid();
+        veil.image = QImage(2, 2, QImage::Format_ARGB32_Premultiplied);
+        veil.image.fill(QColor(0, 0, 0, 128));
+        veil.transform.origin = QPointF(2, 0);
+        veil.transform.size = QSizeF(2, 2);
+        document.layers.append(veil);
+        ExportSettings settings;
+        settings.format = ExportFormat::EXR;
+        const ExportResult exported = ImageExport::encode(document, flattenDocument(document), settings);
+        QVERIFY2(exported.error.isEmpty(), qPrintable(exported.error));
+        std::vector<float> light;
+        int lightWidth = 0, lightHeight = 0;
+        QVERIFY(Hdr::decodeExr(exported.data, light, lightWidth, lightHeight));
+        QCOMPARE(QSize(lightWidth, lightHeight), QSize(4, 2));
+        const auto linear = [](double srgb) { return std::pow((srgb + 0.055) / 1.055, 2.4); };
+        QVERIFY2(std::abs(light[0] - linear(2.0)) < 0.02 * linear(2.0), qPrintable(QString::number(light[0])));
+        const double veiled = linear(0.5 * (1 - 128 / 255.0));
+        QVERIFY2(std::abs(light[12] - veiled) < 0.01, qPrintable(QString::number(light[12])));
+        QCOMPARE(light[3], 1.0f);
+        QCOMPARE(exported.preview.size(), QSize(4, 2));
+        document.layers.removeFirst();
+        QVERIFY(!canExportExr(document));
 
         // Radiance HDR: a flat 2 × 1 RGBE file, linear 2.0 and 0.5, in extended sRGB.
         QByteArray radiance("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n");
