@@ -2,6 +2,14 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 141)</title>
+      <sparkle:version>0.1.0.141</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 141)</sparkle:shortVersionString>
+      <changes>New: Show a short What's new before updating</changes>
+      <sparkle:releaseNotesLink>https://github.com/highresno/compositor/releases/tag/experimental-0.1.0.141</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.141/Compositor-0.1.0.141-setup.exe" length="54807191" sparkle:os="windows" sparkle:sha256="9f0a45b84148a1e57d18a5b3db0c0eed78a1ed05329938477869017015e8b264" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 143)</title>
       <sparkle:version>0.1.0.143</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 143)</sparkle:shortVersionString>
