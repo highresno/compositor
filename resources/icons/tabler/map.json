@@ -64,6 +64,8 @@
     "flip.vertical": "flip-vertical.svg",
     "adjust.targeted": "hand-finger.svg",
     "adjust.reset": "rotate.svg",
-    "adjust.guideLine": "line.svg"
+    "adjust.guideLine": "line.svg",
+    "media.play": "player-play.svg",
+    "media.pause": "player-pause.svg"
   }
 }

@@ -23,6 +23,7 @@
 #include "ui/StatusBar.h"
 #include "ui/ToolHeaderBar.h"
 #include "ui/ToolRail.h"
+#include "ui/GifTimeline.h"
 
 #include <QActionGroup>
 #include <QApplication>
@@ -161,6 +162,9 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
     stack->addWidget(leftRuler, 1, 0);
     stack->addWidget(page->canvas, 1, 1);
     stack->addWidget(page->welcome, 0, 0, 2, 2, Qt::AlignCenter);
+    // A GIF layer's frames, under the canvas while it's the active layer.
+    page->timeline = new GifTimeline(session, canvasArea);
+    stack->addWidget(page->timeline, 2, 0, 1, 2);
     stack->setRowStretch(1, 1);
     stack->setColumnStretch(1, 1);
 

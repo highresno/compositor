@@ -14,6 +14,8 @@
 #include "ui/LayersPanel.h"
 #include "ui/MainWindow.h"
 #include "ui/ToolRail.h"
+#include "ui/GifTimeline.h"
+#include "document/Gif.h"
 #include "ui/ExportDialog.h"
 #include "ui/AdjustmentControls.h"
 #include "ui/AdjustmentPanel.h"
@@ -707,6 +709,42 @@ private slots:
         QCOMPARE(session().layoutGrid().spacing(), 32);
         QCOMPARE(session().gridAppearance().style, GridAppearance::Style::DashedLines);
         QCOMPARE(QSettings().value("view/gridSpacing").toInt(), 32);
+    }
+
+    void gifTimelineShowsAndPlaysFrames() {
+        QList<QImage> frames;
+        for (QColor color : {QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue), QColor(Qt::yellow)}) {
+            QImage frame(400, 300, QImage::Format_RGBA8888);
+            frame.fill(color);
+            frames.append(frame);
+        }
+        QTemporaryDir folder;
+        const QString path = folder.filePath("Loop.gif");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(Gif::encode(frames, {0.05, 0.05, 0.05, 0.05}));
+        file.close();
+        GifTimeline* timeline = nullptr;
+        for (GifTimeline* candidate : window_->findChildren<GifTimeline*>())
+            if (candidate->parentWidget()->isVisible()) timeline = candidate;
+        QVERIFY(timeline);
+        QVERIFY(!timeline->isVisible());
+        QCOMPARE(session().importImage(path), QString());
+        QApplication::processEvents();
+        QVERIFY(timeline->isVisible());
+        auto* counter = timeline->findChild<QLabel*>(QStringLiteral("GifFrameCounter"));
+        QCOMPARE(counter->text(), QString("01 / 04"));
+        QTest::mouseClick(timeline->strip(), Qt::LeftButton, {}, timeline->thumbnailRect(2).center());
+        QCOMPARE(counter->text(), QString("03 / 04"));
+        QCOMPARE(session().activeLayer()->image.pixelColor(5, 5), QColor(Qt::blue));
+        shoot(window_.get(), "gif-timeline");
+        timeline->setPlaying(true);
+        QTRY_COMPARE_WITH_TIMEOUT(counter->text(), QString("01 / 04"), 2000);
+        timeline->setPlaying(false);
+        // Another layer active: the strip goes away.
+        session().addBlankLayer();
+        QApplication::processEvents();
+        QVERIFY(!timeline->isVisible());
     }
 
     void toolRailFoldsIntoTwoColumns() {

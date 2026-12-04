@@ -67,6 +67,8 @@ QString iconName(Icon icon) {
     case Icon::TargetedAdjustment: return QStringLiteral("adjust.targeted");
     case Icon::Reset: return QStringLiteral("adjust.reset");
     case Icon::GuideLine: return QStringLiteral("adjust.guideLine");
+    case Icon::Play: return QStringLiteral("media.play");
+    case Icon::Pause: return QStringLiteral("media.pause");
     }
     return {};
 }

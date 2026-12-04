@@ -261,6 +261,7 @@ ExportDialog::ExportDialog(const Document& document, ExportFormat format, QWidge
     auto* moreMenu = new QMenu(more_);
     for (ExportFormat other : exportFormats()) {
         if (other == ExportFormat::JPEG || other == ExportFormat::PNG) continue;
+        if (other == ExportFormat::GIF && !canExportGif(document_)) continue;
         QAction* action = moreMenu->addAction(exportFormatName(other));
         action->setCheckable(true);
         action->setData(int(other));

@@ -13,13 +13,15 @@ namespace pe {
 
 // File › Export As (ExportAsSheet.swift, ImageExporter.swift): the flattened canvas written as an image file, at any
 // size, previewed as it's written.
-enum class ExportFormat { PNG, JPEG, TIFF, PDF, ChannelPack };
+enum class ExportFormat { PNG, JPEG, TIFF, PDF, ChannelPack, GIF };
 
 QString exportFormatName(ExportFormat format);    // "PNG", "Channel Pack", …
 QString exportFormatExtension(ExportFormat format); // "png", "jpg", …
 std::optional<ExportFormat> exportFormatNamed(const QString& name);
 // The formats Export As offers, in its order: JPEG and PNG side by side, the rest in a menu.
 QList<ExportFormat> exportFormats();
+// The animated GIF needs a GIF layer: the top one plays.
+bool canExportGif(const Document& document);
 
 // Channel Pack (ChannelPack.swift): a game texture's red, green, blue and alpha, each from a layer read as grayscale,
 // or solid black or white.

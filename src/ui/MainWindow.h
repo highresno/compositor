@@ -119,6 +119,7 @@ private:
         QWidget* root = nullptr;
         ToolHeaderBar* header = nullptr;
         ToolRail* rail = nullptr;
+        class GifTimeline* timeline = nullptr;
         CanvasView* canvas = nullptr;
         NewCanvasPanel* welcome = nullptr;
         LayersPanel* layers = nullptr;

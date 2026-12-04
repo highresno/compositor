@@ -1,6 +1,7 @@
 #include "document/ImageExport.h"
 
 #include "document/Flatten.h"
+#include "document/Gif.h"
 
 #include <QBuffer>
 #include <QImageWriter>
@@ -21,6 +22,7 @@ QString exportFormatName(ExportFormat format) {
     case ExportFormat::TIFF: return QStringLiteral("TIFF");
     case ExportFormat::PDF: return QStringLiteral("PDF");
     case ExportFormat::ChannelPack: return QStringLiteral("Channel Pack");
+    case ExportFormat::GIF: return QStringLiteral("GIF");
     }
     return {};
 }
@@ -32,12 +34,17 @@ QString exportFormatExtension(ExportFormat format) {
     case ExportFormat::JPEG: return QStringLiteral("jpg");
     case ExportFormat::TIFF: return QStringLiteral("tiff");
     case ExportFormat::PDF: return QStringLiteral("pdf");
+    case ExportFormat::GIF: return QStringLiteral("gif");
     }
     return {};
 }
 
 QList<ExportFormat> exportFormats() {
-    return {ExportFormat::JPEG, ExportFormat::PNG, ExportFormat::TIFF, ExportFormat::PDF, ExportFormat::ChannelPack};
+    return {ExportFormat::JPEG, ExportFormat::PNG, ExportFormat::TIFF, ExportFormat::PDF, ExportFormat::ChannelPack, ExportFormat::GIF};
+}
+
+bool canExportGif(const Document& document) {
+    return std::any_of(document.layers.cbegin(), document.layers.cend(), [](const Layer& layer) { return Gif::isAnimated(layer); });
 }
 
 std::optional<ExportFormat> exportFormatNamed(const QString& name) {
@@ -284,6 +291,27 @@ ExportResult ImageExport::encode(const Document& document, const QImage& flatten
     const double resolution = document.resolution > 0 ? document.resolution : 72;
     QImage sized = settings.format == ExportFormat::ChannelPack ? QImage() : resized(flattened, width, height);
     switch (settings.format) {
+    case ExportFormat::GIF: {
+        // Every frame of the top GIF layer, the rest of the document as it is around it.
+        const auto top = std::find_if(document.layers.crbegin(), document.layers.crend(), [](const Layer& l) { return Gif::isAnimated(l); });
+        if (top == document.layers.crend()) {
+            result.error = QObject::tr("An animated GIF needs a GIF layer.");
+            break;
+        }
+        QList<QImage> frames;
+        QList<double> delays;
+        for (const Gif::Frame& frame : Gif::frames(*top)) {
+            Document copy = document;
+            Layer* layer = copy.layer(top->id);
+            Gif::select(*layer, frame.index);
+            frames.append(resized(flattenDocument(copy), width, height).convertToFormat(QImage::Format_RGBA8888));
+            delays.append(frame.delay);
+        }
+        result.data = Gif::encode(frames, delays);
+        result.preview = frames.value(0);
+        if (result.data.isEmpty()) result.error = QObject::tr("The image could not be encoded.");
+        break;
+    }
     case ExportFormat::PNG: {
         QImage image = sized.convertToFormat(QImage::Format_RGBA8888);
         setResolution(image, resolution);

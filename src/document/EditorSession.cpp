@@ -3,9 +3,11 @@
 #include <QPainter>
 
 #include "document/Flatten.h"
+#include "document/Gif.h"
 #include "document/ImageImport.h"
 #include "document/ProjectStore.h"
 
+#include <QFile>
 #include <QFileInfo>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QImageReader>
@@ -68,12 +70,20 @@ QString EditorSession::save(const QString& packagePath) {
     if (!document_) return QStringLiteral("There is nothing to save.");
     const QString path = packagePath.isEmpty() ? filePath_ : packagePath;
     if (path.isEmpty()) return QStringLiteral("Choose where to save the project.");
-    const QString error = ProjectStore::save(*document_, path);
+    const QString error = ProjectStore::save(savable(), path);
     if (!error.isEmpty()) return error;
     filePath_ = path;
     savedPosition_ = history_.position();
     emit fileChanged();
     return {};
+}
+
+// The document as it's written: a GIF layer's painted frame kept with its frames.
+Document EditorSession::savable() const {
+    Document doc = *document_;
+    for (Layer& layer : doc.layers)
+        if (Gif::isAnimated(layer)) Gif::storeSelected(layer);
+    return doc;
 }
 
 QString EditorSession::saveInBackground(const QString& packagePath) {
@@ -86,7 +96,7 @@ QString EditorSession::saveInBackground(const QString& packagePath) {
     const QString path = packagePath.isEmpty() ? filePath_ : packagePath;
     if (path.isEmpty()) return QStringLiteral("Choose where to save the project.");
     // Layers' images are shared, not copied: the copy is cheap and editing goes on with its own.
-    const Document snapshot = *document_;
+    const Document snapshot = savable();
     const int position = history_.position();
     saveWatcher_ = new QFutureWatcher<QString>(this);
     const auto finish = [this, path, position] {
@@ -135,6 +145,34 @@ void EditorSession::close() {
 }
 
 QString EditorSession::importImage(const QString& path, std::optional<QPointF> center) {
+    if (QFileInfo(path).suffix().compare(QLatin1String("gif"), Qt::CaseInsensitive) == 0) {
+        QFile file(path);
+        if (file.size() <= DocumentLimits::maxAssetBytes && file.open(QIODevice::ReadOnly)) {
+            QString error;
+            if (std::optional<Layer> animated = Gif::makeLayer(file.readAll(), QFileInfo(path).completeBaseName(), &error)) {
+                lastImportWasRaw_ = false;
+                if (!document_) {
+                    Document doc;
+                    doc.width = animated->image.width();
+                    doc.height = animated->image.height();
+                    doc.layers.append(*animated);
+                    doc.activeLayerID = animated->id;
+                    importDocument(doc, animated->name);
+                    return {};
+                }
+                edit(QStringLiteral("Import"), [&](Document& doc) {
+                    const QPointF middle = center.value_or(QPointF(doc.width / 2.0, doc.height / 2.0));
+                    animated->transform.origin = QPointF(std::floor(middle.x() - animated->image.width() / 2.0),
+                                                         std::floor(middle.y() - animated->image.height() / 2.0));
+                    if (const Layer* active = doc.layer(doc.activeLayerID)) animated->parentID = active->isGroup ? active->id : active->parentID;
+                    doc.layers.append(*animated);
+                    doc.activeLayerID = animated->id;
+                });
+                return {};
+            }
+            if (!error.isEmpty()) return QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error);
+        }
+    }
     qint64 used = 0;
     if (document_)
         for (const Layer& layer : document_->layers) used += qint64(layer.image.width()) * layer.image.height();

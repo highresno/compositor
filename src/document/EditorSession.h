@@ -62,6 +62,12 @@ public:
     // A Photoshop file read into a document (PsdImport): it becomes the document when there is none, otherwise its
     // layers come in as a folder named `name`, centered (or centered on `center`).
     void importDocument(const Document& source, const QString& name, std::optional<QPointF> center = std::nullopt);
+    // Animated GIF layers (GifActions.cpp): the active layer when it is one, the frame it shows, and its frames' edits.
+    const Layer* gifLayer() const;
+    bool selectGifFrame(int index);
+    void duplicateGifFrame(int index);
+    void deleteGifFrame(int index);
+    void setGifTiming(bool uniform, double seconds);
     // Whether the last import was a camera RAW, whose develop step (Camera Raw) follows.
     bool lastImportWasRaw() const { return lastImportWasRaw_; }
     // The flattened document as PNG, with the document's resolution. Doesn't change the saved state.
@@ -746,6 +752,7 @@ signals:
     void documentChanged();
     void fileChanged();
     void saveFinished(const QString& error);
+    void gifChanged(); // A GIF layer's frames, or the one it shows.
     void activeLayerChanged();
     void layerListChanged(); // Folders opened or closed: only the panel's list changes.
     void canvasPreviewChanged(); // What the canvas shows changed without the document changing (previews).
@@ -773,6 +780,7 @@ private:
     std::optional<Document> document_;
     QFutureWatcher<QString>* saveWatcher_ = nullptr;
     std::function<void()> finishSave_;
+    Document savable() const;
     bool lastImportWasRaw_ = false;
     History history_;
     QString filePath_;

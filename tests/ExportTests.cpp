@@ -1,11 +1,14 @@
 #include "document/Document.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
+#include "document/Gif.h"
 #include "document/ImageExport.h"
 
 #include <QBuffer>
 #include <QImageReader>
 #include <QtEndian>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QtTest>
 
 using namespace pe;
@@ -194,6 +197,103 @@ private slots:
         QCOMPARE(image.pixelColor(3, 3), QColor(Qt::red));
         session.addBlankLayer();
         QVERIFY(ImageExport::layerPng(*session.document(), session.activeLayer()->id).isEmpty());
+    }
+    void gifEncodesAndDecodes() {
+        QList<QImage> frames;
+        for (QColor color : {QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue)}) {
+            QImage frame(40, 30, QImage::Format_RGBA8888);
+            frame.fill(color);
+            for (int x = 0; x < 10; ++x) frame.setPixelColor(x, 0, Qt::transparent);
+            // A gradient, so the palette has to reduce.
+            for (int x = 0; x < 40; ++x)
+                for (int y = 20; y < 30; ++y) frame.setPixelColor(x, y, QColor(x * 6, y * 8, 255 - x * 6));
+            frames.append(frame);
+        }
+        const QByteArray gif = Gif::encode(frames, {0.05, 0.1, 0.2});
+        QBuffer buffer;
+        buffer.setData(gif);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer, "gif");
+        QCOMPARE(reader.imageCount(), 3);
+        const QImage first = reader.read();
+        QCOMPARE(first.size(), QSize(40, 30));
+        QCOMPARE(reader.nextImageDelay(), 50);
+        QCOMPARE(first.pixelColor(20, 10), QColor(Qt::red));
+        QCOMPARE(first.pixelColor(2, 0).alpha(), 0);
+        const QColor shaded = first.pixelColor(30, 25), wanted(180, 200, 75);
+        QVERIFY2(std::abs(shaded.red() - wanted.red()) < 24 && std::abs(shaded.green() - wanted.green()) < 24, qPrintable(shaded.name()));
+        QCOMPARE(reader.read().pixelColor(20, 10), QColor(Qt::green));
+    }
+
+    void gifLayersKeepTheirFrames() {
+        QList<QImage> frames;
+        for (QColor color : {QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue)}) {
+            QImage frame(20, 10, QImage::Format_RGBA8888);
+            frame.fill(color);
+            frames.append(frame);
+        }
+        QTemporaryDir folder;
+        const QString path = folder.filePath("Anim.gif");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(Gif::encode(frames, {0.1, 0.1, 0.3}));
+        file.close();
+        EditorSession session;
+        QCOMPARE(session.importImage(path), QString());
+        const Layer* layer = session.gifLayer();
+        QVERIFY(layer);
+        QCOMPARE(Gif::frames(*layer).size(), qsizetype(3));
+        QCOMPARE(Gif::uniformDelay(*layer), 0.1);
+        QCOMPARE(layer->image.pixelColor(5, 5), QColor(Qt::red));
+        // Painting the first frame, then showing another: each keeps its own pixels.
+        session.edit("Paint", [&](Document& doc) { doc.layer(layer->id)->image.fill(Qt::white); });
+        QVERIFY(session.selectGifFrame(2));
+        QCOMPARE(session.activeLayer()->image.pixelColor(5, 5), QColor(Qt::blue));
+        QVERIFY(session.selectGifFrame(0));
+        QCOMPARE(session.activeLayer()->image.pixelColor(5, 5), QColor(Qt::white));
+        // Duplicate, delete, retime.
+        session.duplicateGifFrame(0);
+        QCOMPARE(session.history().undoLabel(), QString("Duplicate GIF Frame"));
+        QList<Gif::Frame> order = Gif::frames(*session.activeLayer());
+        QCOMPARE(order.size(), qsizetype(4));
+        QCOMPARE(order[1].index, 3);
+        QCOMPARE(Gif::selectedFrame(*session.activeLayer()), 3);
+        QCOMPARE(session.activeLayer()->image.pixelColor(5, 5), QColor(Qt::white));
+        session.deleteGifFrame(1);
+        QCOMPARE(session.history().undoLabel(), QString("Delete GIF Frame"));
+        order = Gif::frames(*session.activeLayer());
+        QCOMPARE(order.size(), qsizetype(3));
+        QCOMPARE(order[1].index, 3);
+        session.setGifTiming(true, 0.25);
+        QCOMPARE(Gif::frames(*session.activeLayer()).first().delay, 0.25);
+        session.undo();
+        QCOMPARE(Gif::frames(*session.activeLayer()).last().delay, 0.3);
+        // Saved and opened: the frames, their paint and their order come back.
+        session.selectGifFrame(3);
+        QCOMPARE(Gif::selectedFrame(*session.activeLayer()), 3);
+        session.edit("Paint", [&](Document& doc) { doc.layer(doc.activeLayerID)->image.fill(Qt::black); });
+        const QString project = folder.filePath("Anim.comp");
+        QCOMPARE(session.save(project), QString());
+        EditorSession reopened;
+        QCOMPARE(reopened.open(project), QString());
+        const Layer* back = reopened.document()->layer(session.activeLayer()->id);
+        QVERIFY(back && Gif::isAnimated(*back));
+        QCOMPARE(Gif::frames(*back).size(), qsizetype(3));
+        QCOMPARE(Gif::frameImage(*back, 0).pixelColor(5, 5), QColor(Qt::white));
+        QCOMPARE(Gif::frameImage(*back, 3).pixelColor(5, 5), QColor(Qt::black));
+        // Exported as an animated GIF, a frame each.
+        QVERIFY(canExportGif(*reopened.document()));
+        ExportSettings settings;
+        settings.format = ExportFormat::GIF;
+        settings.width = 20, settings.height = 10;
+        const ExportResult result = ImageExport::encode(*reopened.document(), flattenDocument(*reopened.document()), settings);
+        QCOMPARE(result.error, QString());
+        QBuffer buffer;
+        buffer.setData(result.data);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer, "gif");
+        QCOMPARE(reader.imageCount(), 3);
+        QCOMPARE(reader.read().pixelColor(5, 5), QColor(Qt::white));
     }
 };
 

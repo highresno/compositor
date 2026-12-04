@@ -61,6 +61,8 @@ add_library(pe_core STATIC
     src/document/ImageExport.cpp
     src/document/ImageImport.cpp
     src/document/PsdImport.cpp
+    src/document/Gif.cpp
+    src/document/GifActions.cpp
     src/document/Adjustments.cpp
     src/document/Filters.cpp
     src/document/LensEffects.cpp
@@ -155,6 +157,7 @@ set(UI_SOURCES
     src/icons/SvgIconProvider.cpp
     src/ui/MainWindow.cpp
     src/ui/ToolRail.cpp
+    src/ui/GifTimeline.cpp
     src/ui/ToolHeaderBar.cpp
     src/ui/Controls.cpp
     src/ui/ColorPalette.cpp
