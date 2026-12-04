@@ -2,6 +2,13 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 134)</title>
+      <sparkle:version>0.1.0.134</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 134)</sparkle:shortVersionString>
+      <changes>Variable stroke width: width profiles and Pencil pen pressure</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.134/Compositor-0.1.0.134-setup.exe" length="54433295" sparkle:os="windows" sparkle:sha256="fd33002486987fda7d84d539793ed6c18e77b314a9629507a2f4334bb02478ff" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 131)</title>
       <sparkle:version>0.1.0.131</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 131)</sparkle:shortVersionString>
