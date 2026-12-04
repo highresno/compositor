@@ -1,4 +1,5 @@
 #include "document/EditorSession.h"
+#include "document/LightEffects.h"
 #include "document/AdjustmentJson.h"
 #include "document/Flatten.h"
 
@@ -186,6 +187,35 @@ void EditorSession::findSubject() {
         if (depth) found.depth = SubjectFinder::depth(image);
         return found;
     }));
+}
+
+bool EditorSession::canExtractDepth() const {
+    return adjustment_ && adjustment_->settings.kind == AdjustmentKind::VolumetricLight && !adjustment_->layerEdit &&
+           !adjustment_->finding && !adjustment_->depth.isNull() && canEditLayers();
+}
+
+bool EditorSession::extractDepth() {
+    if (!canExtractDepth()) return false;
+    const QImage map = LightEffects::depthMap(adjustment_->depth, adjustment_->subject, adjustment_->settings.filter.volumetric);
+    const QUuid sourceID = adjustment_->layerID;
+    const LayerTransform placement = adjustment_->transform.value_or(adjustment_->layerTransform);
+    cancelAdjustment();
+    const Layer* source = document_ ? document_->layer(sourceID) : nullptr;
+    if (map.isNull() || !source || !placement.isValid()) return false;
+    Layer layer;
+    layer.id = QUuid::createUuid();
+    layer.name = QStringLiteral("Depth");
+    layer.parentID = source->parentID;
+    layer.image = map.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    layer.transform = placement;
+    edit(QStringLiteral("Extract Depth"), [&](Document& doc) {
+        const int index = doc.indexOf(sourceID);
+        if (index < 0) return;
+        doc.layers.insert(index + 1, layer);
+        doc.activeLayerID = layer.id;
+    });
+    selectLayers({layer.id}, layer.id);
+    return true;
 }
 
 void EditorSession::takeFound(const Found& found) {

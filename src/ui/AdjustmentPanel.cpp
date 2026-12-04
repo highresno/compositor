@@ -18,6 +18,7 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -1308,6 +1309,19 @@ void AdjustmentPanel::addFooter() {
         });
     }
     buttons->addStretch(1);
+    // Beside Volumetric Light's OK: the depth the haze goes by, as a layer of its own.
+    if (kind_ == AdjustmentKind::VolumetricLight && edit && !edit->layerEdit) {
+        auto* extract = new QPushButton(tr("Extract Depth"), this);
+        extract->setObjectName(QStringLiteral("ExtractDepth"));
+        extract->setToolTip(tr("Close the filter and add the depth the haze goes by as a new layer: white is near, black is far"));
+        buttons->addWidget(extract);
+        syncs_.append([this, extract](const AdjustmentSettings&) { extract->setEnabled(session_->canExtractDepth()); });
+        connect(extract, &QPushButton::clicked, this, [this] {
+            QPointer<AdjustmentPanel> self(this);
+            if (!session_->extractDepth()) return;
+            if (self) self->reject();
+        });
+    }
     buttons->addWidget(ok_);
     body_->addLayout(buttons);
     connect(cancel, &QPushButton::clicked, this, &AdjustmentPanel::reject);

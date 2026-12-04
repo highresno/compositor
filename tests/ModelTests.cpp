@@ -95,7 +95,19 @@ private slots:
         // OK straight away waits for the model's answer.
         QVERIFY(session.beginAdjustment(AdjustmentKind::VolumetricLight));
         session.commitAdjustment();
-        QCOMPARE(session.history().undoLabel(), QStringLiteral("Volumetric Light"));
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Volumetric Light"));        // Extract Depth: once the depth is in, the filter closes and the depth comes in as a layer above, near white.
+        QVERIFY(session.beginAdjustment(AdjustmentKind::VolumetricLight));
+        QVERIFY(!session.canExtractDepth());
+        QTRY_VERIFY(session.canExtractDepth());
+        QVERIFY(session.extractDepth());
+        QVERIFY(!session.adjustmentEdit());
+        QCOMPARE(session.history().undoLabel(), QStringLiteral("Extract Depth"));
+        const Layer* depth = session.activeLayer();
+        QCOMPARE(depth->name, QStringLiteral("Depth"));
+        QCOMPARE(session.document()->indexOf(depth->id), session.document()->indexOf(id) + 1);
+        QCOMPARE(depth->image.size(), QSize(120, 80));
+        QVERIFY(qGray(depth->image.pixel(110, 40)) > qGray(depth->image.pixel(10, 40)));
+        QCOMPARE(qAlpha(depth->image.pixel(10, 40)), 255);
     }
 
     void removeBackgroundFindsTheSubjectOfAPhoto() {

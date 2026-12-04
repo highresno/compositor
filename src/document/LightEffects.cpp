@@ -454,6 +454,24 @@ Plane beams(const Buffer& picture, const Plane& subject, double peak, QPointF li
     return out;
 }
 
+// The depth the haze goes by: spread out by Depth Contrast, softened, and the subject held near when it's kept clear.
+Plane shapedDepth(const QImage& depthMap, const Plane& subject, int w, int h, double side, const VolumetricLightSettings& settings) {
+    Plane d = planeOf(depthMap, w, h);
+    if (settings.depthContrast > 0 && d.values.size() > 1) {
+        std::vector<size_t> order(d.values.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return d.values[a] < d.values[b]; });
+        const float last = float(order.size() - 1), amount = float(settings.depthContrast / 100);
+        std::vector<float> spread = d.values;
+        for (size_t rank = 0; rank < order.size(); ++rank) spread[order[rank]] += (rank / last - d.values[order[rank]]) * amount;
+        d.values = std::move(spread);
+    }
+    blurPlane(d, side * 0.0015);
+    if (settings.keepsSubjectClear && subject.values.size() == d.values.size())
+        for (size_t i = 0; i < d.values.size(); ++i) d.values[i] += (std::max(d.values[i], 0.9f) - d.values[i]) * subject.values[i];
+    return d;
+}
+
 } // namespace
 
 QImage LightEffects::volumetricLight(const QImage& image, const QImage& subjectMask, const QImage& depthMap,
@@ -498,20 +516,7 @@ QImage LightEffects::volumetricLight(const QImage& image, const QImage& subjectM
     std::optional<Plane> depth;
     std::vector<float> distances;
     if (!depthMap.isNull()) {
-        Plane d = planeOf(depthMap, w, h);
-        if (settings.depthContrast > 0 && d.values.size() > 1) {
-            std::vector<size_t> order(d.values.size());
-            for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-            std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return d.values[a] < d.values[b]; });
-            const float last = float(order.size() - 1), amount = float(settings.depthContrast / 100);
-            std::vector<float> spread = d.values;
-            for (size_t rank = 0; rank < order.size(); ++rank) spread[order[rank]] += (rank / last - d.values[order[rank]]) * amount;
-            d.values = std::move(spread);
-        }
-        blurPlane(d, side * 0.0015);
-        // The subject held near, clear of the haze.
-        if (settings.keepsSubjectClear)
-            for (size_t i = 0; i < d.values.size(); ++i) d.values[i] += (std::max(d.values[i], 0.9f) - d.values[i]) * subject.values[i];
+        Plane d = shapedDepth(depthMap, subject, w, h, side, settings);
         distances.reserve(d.values.size());
         for (float v : d.values) distances.push_back(1 - v);
         std::sort(distances.begin(), distances.end());
@@ -564,6 +569,23 @@ QImage LightEffects::volumetricLight(const QImage& image, const QImage& subjectM
         }
     });
     return fromLinearPremultiplied(std::move(result), image.format());
+}
+
+QImage LightEffects::depthMap(const QImage& depth, const QImage& subjectMask, const VolumetricLightSettings& raw) {
+    if (depth.isNull()) return {};
+    const VolumetricLightSettings settings = raw.normalized();
+    const int w = depth.width(), h = depth.height();
+    const Plane subject = subjectMask.isNull() ? Plane(w, h) : planeOf(subjectMask, w, h);
+    const Plane d = shapedDepth(depth, subject, w, h, std::max(w, h), settings);
+    QImage map(w, h, QImage::Format_RGB32);
+    for (int y = 0; y < h; ++y) {
+        auto* row = reinterpret_cast<QRgb*>(map.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const int v = int(std::lround(std::clamp(d.values[size_t(y) * w + x], 0.0f, 1.0f) * 255));
+            row[x] = qRgb(v, v, v);
+        }
+    }
+    return map;
 }
 
 QPointF LightEffects::brightestPoint(const QImage& image) {

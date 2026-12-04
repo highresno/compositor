@@ -85,6 +85,9 @@ QImage rimLight(const QImage& image, const QImage& subject, const RimLightSettin
 // The beams and haze over `image`, the light at `light` in its pixels; `subject` and `depth` may be null.
 QImage volumetricLight(const QImage& image, const QImage& subject, const QImage& depth, const VolumetricLightSettings& settings,
                        QPointF light);
+// Extract Depth: the depth the haze goes by, as Depth Contrast and Keep Subject Clear shape it, opaque gray (white
+// near, black far), the size of `depth`.
+QImage depthMap(const QImage& depth, const QImage& subject, const VolumetricLightSettings& settings);
 // Where a light starts: in the biggest bright area of `image`, at its brightest, in its pixels.
 QPointF brightestPoint(const QImage& image);
 QString noSubjectMessage();

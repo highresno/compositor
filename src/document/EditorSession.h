@@ -539,6 +539,10 @@ public:
     // OK: the adjustment at full size into the layer, "Levels", "Curves" and so on. Settings that change nothing record nothing.
     void commitAdjustment();
     void cancelAdjustment();
+    // Volumetric Light's Extract Depth: closes the filter and adds the depth the haze goes by as a "Depth" layer above,
+    // white near and black far. Once the depth model has answered.
+    bool canExtractDepth() const;
+    bool extractDepth();
     // Levels' Auto buttons and eyedroppers (on the layer's own pixel under a document point).
     void autoLevelsAdjustment(LevelsAuto mode);
     bool sampleLevelsAdjustment(QPointF documentPoint, LevelsSample mode);
