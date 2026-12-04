@@ -218,8 +218,11 @@ jobs:
         run: |
           # The feeds live on the `updates` branch, which builds nothing, so publishing never starts another run.
           feed="appcast-$CHANNEL.xml"
-          sha=$(gh api "repos/$REPO/contents/$feed?ref=updates" --jq .sha 2>/dev/null || true)
-          if [ -n "$sha" ]; then gh api "repos/$REPO/contents/$feed?ref=updates" --jq .content | base64 -d > "$feed"; fi
+          sha=""
+          if gh api "repos/$REPO/contents/$feed?ref=updates" > current.json 2>/dev/null; then
+            sha=$(jq -r .sha current.json)
+            jq -r .content current.json | base64 -d > "$feed"
+          fi
           python3 packaging/appcast.py "$feed" --version "$VERSION" --shown "$SHOWN" --url "$url" \
             --length "$(stat -c %s "$file")" --sha256 "$(sha256sum "$file" | cut -d' ' -f1)" --changes changes.txt
           gh api -X PUT "repos/$REPO/contents/$feed" -f branch=updates -f message="$SHOWN" -f content="$(base64 -w0 "$feed")" \
