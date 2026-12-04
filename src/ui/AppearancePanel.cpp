@@ -257,6 +257,10 @@ AppearancePanel::AppearancePanel(EditorSession* session, QWidget* parent) : QWid
         ends->addWidget(cap_);
         ends->addWidget(join_);
         box->addLayout(ends);
+        QStringList profiles;
+        for (const auto& [name, points] : widthProfiles()) profiles << tr(name.toUtf8().constData());
+        profile_ = combo(strokeBox_, QStringLiteral("AppearanceProfile"), profiles, tr("How the stroke's width changes along the path"));
+        box->addWidget(profile_);
     }
     form->addWidget(strokeBox_);
     layout->addWidget(editor_);
@@ -355,6 +359,10 @@ AppearancePanel::AppearancePanel(EditorSession* session, QWidget* parent) : QWid
     strokeCombo(dash_, [](VectorStroke& stroke, int index) {
         stroke.dashes = index == 1 ? QList<double>{3, 2} : index == 2 ? QList<double>{0.01, 2} : QList<double>{};
         if (index == 2) stroke.cap = Qt::RoundCap;
+    });
+    strokeCombo(profile_, [](VectorStroke& stroke, int index) {
+        const auto profiles = widthProfiles();
+        if (index < profiles.size()) stroke.profile = profiles[index].second;
     });
     for (NumberControl* control : {angle_, opacity_, width_}) {
         connect(control, &NumberControl::dragStarted, this, [this] { session_->beginVectorStyleEdit(); });
@@ -484,6 +492,17 @@ void AppearancePanel::syncEditor() {
         cap_->setCurrentIndex(stroke.cap == Qt::RoundCap ? 1 : stroke.cap == Qt::SquareCap ? 2 : 0);
         join_->setCurrentIndex(stroke.join == Qt::RoundJoin ? 1 : stroke.join == Qt::BevelJoin ? 2 : 0);
         dash_->setCurrentIndex(stroke.dashes.isEmpty() ? 0 : stroke.dashes.first() < 0.1 ? 2 : 1);
+        // A profile from the list, or "Custom" for one drawn with pen pressure.
+        const auto profiles = widthProfiles();
+        int match = -1;
+        for (int i = 0; i < profiles.size(); ++i)
+            if (profiles[i].second == stroke.profile || (i == 0 && stroke.profile.isEmpty())) match = i;
+        while (profile_->count() > profiles.size()) profile_->removeItem(profile_->count() - 1);
+        if (match < 0) {
+            profile_->addItem(tr("Custom"));
+            match = profile_->count() - 1;
+        }
+        profile_->setCurrentIndex(match);
     }
 }
 

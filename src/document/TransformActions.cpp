@@ -128,6 +128,7 @@ void EditorSession::commitTransform() {
                         moveLayer(*layer, moved);
                         redrawScaledShape(*layer);
                         redrawVector(*layer);
+                        redrawText(*layer);
                     }
                 }
             });
@@ -142,6 +143,7 @@ void EditorSession::commitTransform() {
                     moveLayer(*layer, edit.draft);
                     redrawScaledShape(*layer);
                     redrawVector(*layer);
+                    redrawText(*layer);
                 }
             });
         }

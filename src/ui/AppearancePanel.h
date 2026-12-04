@@ -47,7 +47,7 @@ private:
     NumberControl* opacity_ = nullptr;
     QWidget* strokeBox_ = nullptr;
     NumberControl* width_ = nullptr;
-    QComboBox *align_ = nullptr, *cap_ = nullptr, *join_ = nullptr, *dash_ = nullptr;
+    QComboBox *align_ = nullptr, *cap_ = nullptr, *join_ = nullptr, *dash_ = nullptr, *profile_ = nullptr;
     bool fill_ = true;
     int index_ = 0;
     QString shownSignature_;

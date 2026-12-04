@@ -45,6 +45,7 @@ add_library(pe_core STATIC
     src/document/GradientActions.cpp
     src/document/Shape.cpp
     src/document/Artboard.cpp
+    src/document/SharpRender.cpp
     src/document/PdfImport.cpp
     src/document/ArtboardActions.cpp
     src/document/Vector.cpp
@@ -94,6 +95,7 @@ add_library(pe_core STATIC
     src/document/AdjustmentJson.cpp
     src/document/AdjustmentActions.cpp
     src/document/Viewport.cpp
+    src/document/Navigation.cpp
     src/ml/Models.cpp
 )
 target_include_directories(pe_core PUBLIC src)
@@ -298,6 +300,12 @@ endif()
 
 qt_add_executable(${APP_TARGET} WIN32 src/main.cpp resources/resources.qrc)
 target_include_directories(${APP_TARGET} PRIVATE src)
+# The .exe's icon, as Explorer, the Start menu and the installer show it (resources/brand/icon, see tools/icon).
+if(WIN32)
+    set(PE_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/brand/icon/app.ico")
+    configure_file(packaging/windows/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
+    target_sources(${APP_TARGET} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+endif()
 
 # The GPU canvas needs Qt 6.7+ (QRhiWidget) and Qt Shader Tools. Without them the canvas is painted by Qt,
 # which is enough for building and testing on older systems.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QIcon>
 #include <QList>
 #include <QString>
 
@@ -15,7 +16,7 @@ struct UpdateChannel {
 };
 
 // The product's name and the strings tied to it. Read from resources/brand/brand.json, so renaming the app
-// means editing that file (and the icon) and nothing else. Code never spells the product name.
+// means editing that file (and the icon in resources/brand/icon) and nothing else. Code never spells the product name.
 struct Brand {
     QString displayName;
     QString organization;
@@ -25,6 +26,9 @@ struct Brand {
     QList<UpdateChannel> updateChannels;
 
     static const Brand& current();
+    // The app icon at every size in resources/brand/icon/png, for the window and taskbar. The .exe's own icon
+    // (Explorer, installer) is app.ico from the same folder, built into the program by CMake.
+    static QIcon appIcon();
 };
 
 } // namespace pe
