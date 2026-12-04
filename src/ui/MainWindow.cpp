@@ -1520,6 +1520,12 @@ void MainWindow::buildMenus() {
         QSettings().setValue(QStringLiteral("view/pixelGrid"), on);
         canvas_->setShowsPixelGrid(on);
     });
+    // Outline: paths as thin lines, unfilled and unstroked, to see and pick their points (Affinity's Outline view).
+    QAction* outline = add(view, tr("&Outline"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Y)}, [this](bool on) {
+        for (Page* page : projects_) page->canvas->setOutlineView(on);
+    }, false);
+    outline->setObjectName(QStringLiteral("view.outline"));
+    outline->setCheckable(true);
     view->addSeparator();
     {
         using Option = EditorSession::ViewOption;

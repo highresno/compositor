@@ -135,6 +135,8 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Photo | Vector workspaces (toolbar switch, View › Workspace, Ctrl+Alt+1/2): each shows its own tools; a tool's key from the other workspace switches to it
 - [x] Appearance panel (Vector workspace): the path's fills and strokes as a stack, shown or hidden, added, reordered and removed; each a color, a linear or radial gradient (two colors, angle) with opacity; strokes with width, alignment, caps, joins and dashes
 - [x] Layer › Path Operations: Unite, Subtract, Intersect, Exclude on the selected path layers (results fitted back into curves; corners stay corners), and Expand Stroke
+- [x] Smart snapping for the Pen and Node tools: onto other points (any path, or the same path's), then each axis onto guides, the grid, the canvas and layers; a marker shows the snap (View › Snap turns it off)
+- [x] View › Outline (Ctrl+Alt+Y): paths as thin lines over the rest
 
 - [ ] Vectors drawn at screen resolution when zoomed in (now drawn at document resolution, like other layers)
 - [x] Pen and Node bar: fill and stroke on or off and their colors, stroke width, inside/center/outside, caps, joins, dashes; selected points' kind

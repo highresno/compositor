@@ -273,11 +273,26 @@ bool EditorSession::beginNodeDrag(QPointF point, double tolerance, bool add) {
     return true;
 }
 
-void EditorSession::dragNodes(QPointF point, bool breakHandles) {
+void EditorSession::dragNodes(QPointF point, bool breakHandles, double snapTolerance) {
     if (!nodeDrag_) return;
     NodeDrag& drag = *nodeDrag_;
     drag.path = drag.start;
-    const QPointF delta = point - drag.from;
+    QPointF delta = point - drag.from;
+    // The selected point nearest where the drag began leads, and snaps; the others follow it.
+    vectorSnap_.reset();
+    if (snapTolerance > 0 && !drag.handle && !drag.whole && !selectedNodes_.isEmpty()) {
+        std::optional<QPointF> lead;
+        double nearest = std::numeric_limits<double>::infinity();
+        for (const NodeRef& ref : selectedNodes_)
+            if (ref.contour < drag.start.contours.size() && ref.node < drag.start.contours[ref.contour].nodes.size()) {
+                const QPointF p = drag.start.contours[ref.contour].nodes[ref.node].point;
+                if (const double d = QLineF(p, drag.from).length(); d < nearest) nearest = d, lead = p;
+            }
+        if (lead) {
+            const QPointF snapped = snappedVectorPoint(*lead + delta, snapTolerance, selectedNodes_);
+            delta = snapped - *lead;
+        }
+    }
     if (drag.handle) {
         const NodeRef h = *drag.handle;
         if (h.contour < drag.path.contours.size() && h.node < drag.path.contours[h.contour].nodes.size()) {
@@ -300,7 +315,59 @@ void EditorSession::dragNodes(QPointF point, bool breakHandles) {
     emit documentChanged();
 }
 
+QPointF EditorSession::snappedVectorPoint(QPointF point, double tolerance, const QList<NodeRef>& excluding) {
+    vectorSnap_.reset();
+    if (!snappingEnabled || !document_ || tolerance <= 0) return point;
+    // Points of the visible paths first: both axes at once.
+    const Layer* editing = nodeLayer();
+    std::optional<QPointF> best;
+    double bestDistance = tolerance;
+    for (const Layer& layer : document_->layers) {
+        if (!document_->isEffectivelyVisible(layer)) continue;
+        const bool own = editing && layer.id == editing->id;
+        const VectorPath path = liveVector(layer) ? documentPath(layer) : vectorMask(layer).value_or(VectorPath());
+        for (int c = 0; c < path.contours.size(); ++c)
+            for (int i = 0; i < path.contours[c].nodes.size(); ++i) {
+                if (own && excluding.contains(NodeRef{c, i, Part::Anchor})) continue;
+                const QPointF p = path.contours[c].nodes[i].point;
+                if (const double d = QLineF(p, point).length(); d <= bestDistance) bestDistance = d, best = p;
+            }
+    }
+    // The Pen's own points too, but not the one being placed.
+    if (penDraft_)
+        for (const VectorContour& contour : penDraft_->path.contours)
+            for (const VectorNode& node : contour.nodes)
+                if (const double d = QLineF(node.point, point).length(); d <= bestDistance && d > 0) bestDistance = d, best = node.point;
+    if (best) {
+        vectorSnap_ = *best;
+        emit overlayChanged();
+        return *best;
+    }
+    // Then each axis onto guides, the grid, the canvas and layers.
+    QList<double> xs, ys;
+    alignmentSnapTargets(editing ? QSet<QUuid>{editing->id} : QSet<QUuid>{}, true, xs, ys);
+    QPointF snapped = point;
+    bool any = false;
+    const auto snapAxis = [&](double value, const QList<double>& targets, double& out) {
+        double nearest = tolerance;
+        for (double target : targets)
+            if (std::abs(target - value) <= nearest) nearest = std::abs(target - value), out = target, any = true;
+    };
+    snapAxis(point.x(), xs, snapped.rx());
+    snapAxis(point.y(), ys, snapped.ry());
+    if (any) vectorSnap_ = snapped;
+    emit overlayChanged();
+    return snapped;
+}
+
+void EditorSession::clearVectorSnap() {
+    if (!vectorSnap_) return;
+    vectorSnap_.reset();
+    emit overlayChanged();
+}
+
 void EditorSession::endNodeDrag() {
+    vectorSnap_.reset();
     if (!nodeDrag_) return;
     const NodeDrag drag = *nodeDrag_;
     nodeDrag_.reset();

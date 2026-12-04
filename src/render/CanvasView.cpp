@@ -377,6 +377,22 @@ private:
             painter.setBrush(fillColor);
             painter.drawEllipse(e, side / 2 - 0.5, side / 2 - 0.5);
         };
+        if (canvas_->outlineView() && session->document()) {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.outline")), 1));
+            const Document& document = *session->document();
+            for (const Layer& layer : document.layers)
+                if (document.isEffectivelyVisible(layer) && liveVector(layer)) painter.drawPath(toView.map(documentPath(layer).painterPath()));
+        }
+        if (const auto& snap = session->vectorSnap(); snap && (canvas_->tool() == Tool::Pen || canvas_->tool() == Tool::Node)) {
+            // Where the point snapped: a small cross in a ring.
+            const QPointF v = toView.map(*snap);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.snap")), 1.25));
+            painter.drawEllipse(v, side, side);
+            painter.drawLine(v - QPointF(side * 1.6, 0), v + QPointF(side * 1.6, 0));
+            painter.drawLine(v - QPointF(0, side * 1.6), v + QPointF(0, side * 1.6));
+        }
         if (const auto& points = canvas_->pencilPoints(); points.size() > 1) {
             QPainterPath line;
             line.addPolygon(toView.map(QPolygonF(points)));
@@ -798,6 +814,10 @@ void CanvasView::documentChanged() {
     // A change to the selection alone leaves the picture as it was.
     Document shown = session_->displayDocument();
     shown.selection.reset();
+    // Outline view: the paths are drawn by the overlay as lines instead.
+    if (outlineView_)
+        for (Layer& layer : shown.layers)
+            if (liveVector(layer)) layer.visible = false;
     if (!flattenedFrom_ || flattened_.isNull() || !(*flattenedFrom_ == shown)) {
         flattened_ = flattenDocument(shown);
         flattenedFrom_ = std::move(shown);
@@ -853,6 +873,14 @@ void CanvasView::zoomByStep(int step) {
     viewport_.setZoom(target, viewport_.center(), documentSize());
     refreshView();
     emit viewportChanged();
+}
+
+void CanvasView::setOutlineView(bool on) {
+    if (outlineView_ == on) return;
+    outlineView_ = on;
+    flattenedFrom_.reset();
+    documentChanged();
+    overlay_->update();
 }
 
 void CanvasView::setShowsPixelGrid(bool on) {
@@ -1086,6 +1114,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         const auto& draft = session_->penDraft();
         if ((event->modifiers() & Qt::ShiftModifier) && draft && !draft->path.contours.last().nodes.isEmpty())
             point = constrainedTo45(draft->path.contours.last().nodes.last().point, point);
+        else point = session_->snappedVectorPoint(point, token("size.vector.snap") / viewport().zoom());
         session_->penPress(point, token("size.vector.hit") / viewport().zoom());
         penDragging_ = session_->penDraft().has_value();
         overlay_->update();
@@ -1235,6 +1264,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         } else {
             if ((event->modifiers() & Qt::ShiftModifier) && !draft->path.contours.last().nodes.isEmpty())
                 point = constrainedTo45(draft->path.contours.last().nodes.last().point, point);
+            else point = session_->snappedVectorPoint(point, token("size.vector.snap") / viewport().zoom());
             session_->penHover(point);
         }
         overlay_->update();
@@ -1253,7 +1283,8 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
     if (nodeDragging_ && session_ && (event->buttons() & Qt::LeftButton)) {
-        session_->dragNodes(documentPoint(event->position()), event->modifiers() & Qt::AltModifier);
+        session_->dragNodes(documentPoint(event->position()), event->modifiers() & Qt::AltModifier,
+                            token("size.vector.snap") / viewport().zoom());
         overlay_->update();
         return;
     }
@@ -1428,6 +1459,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
             session_->beginText(documentPoint(from));
         return;
     }
+    if (session_) session_->clearVectorSnap();
     if (penDragging_ && event->button() == Qt::LeftButton) {
         penDragging_ = false;
         if (session_) session_->penRelease();

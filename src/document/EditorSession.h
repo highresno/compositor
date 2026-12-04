@@ -411,7 +411,13 @@ public:
     // A press on an anchor or handle: selects it (Shift adds) and starts dragging; a press elsewhere on the layer's
     // path drags it whole; anywhere else clears the selection. Returns whether something is being dragged.
     bool beginNodeDrag(QPointF point, double tolerance, bool add);
-    void dragNodes(QPointF point, bool breakHandles);
+    // `snapTolerance`: the dragged point snaps to other points, guides, the grid, the canvas and layers (View › Snap).
+    void dragNodes(QPointF point, bool breakHandles, double snapTolerance = 0);
+    // A point the Pen or Node tool is placing, snapped: onto another path's point (or a point of the path not in
+    // `excluding`) within `tolerance`, else each axis onto the lines moves snap to. The snap shows on the canvas.
+    QPointF snappedVectorPoint(QPointF point, double tolerance, const QList<NodeRef>& excluding = {});
+    const std::optional<QPointF>& vectorSnap() const { return vectorSnap_; }
+    void clearVectorSnap();
     void endNodeDrag(); // "Edit Path", one undo step.
     // A point on a segment near `point`, splitting it where it is without changing its shape. "Add Point".
     bool insertNodeAt(QPointF point, double tolerance);
@@ -1029,6 +1035,7 @@ private:
         bool whole = false;
     };
     std::optional<NodeDrag> nodeDrag_;
+    std::optional<QPointF> vectorSnap_;
     void storeNodePath(const QUuid& layerID, const VectorPath& path, const QString& label);
     // The fill last picked in the bar, and the foreground it was picked under: the next shape's fill until that changes.
     std::optional<std::pair<QColor, QColor>> shapeFillChoice_;

@@ -1713,6 +1713,45 @@ private slots:
         QVERIFY(!appearance->isVisible());
     }
 
+    void vectorPointsSnapAndOutlineView() {
+        window_->canvas()->fit(true);
+        CanvasView* canvas = window_->canvas();
+        const auto at = [&](QPointF p) { return canvas->viewPoint(p).toPoint(); };
+        QPainterPath box;
+        box.addRect(100, 100, 100, 80);
+        const QUuid first = session().addVectorLayer(VectorPath::fromPainterPath(box), VectorStyle::filled(QColor(0, 160, 0)), "Box");
+        QVERIFY(!first.isNull());
+        // The Pen's first click lands on the box's corner when it's close.
+        window_->selectTool(Tool::Pen);
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(QPointF(201.5, 99)));
+        QVERIFY(session().penDraft());
+        QCOMPARE(session().penDraft()->path.contours.last().nodes.first().point, QPointF(200, 100));
+        // And onto the canvas's edge, one axis at a time.
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(QPointF(301, 1.5)));
+        QCOMPARE(session().penDraft()->path.contours.last().nodes.last().point.y(), 0.0);
+        QTest::keyClick(canvas, Qt::Key_Return);
+        // The Pen added the line to the selected path, as a second contour.
+        QCOMPARE(session().activeLayer()->id, first);
+        QCOMPARE(session().nodePath().contours.size(), 2);
+        // A dragged point snaps onto another point.
+        window_->selectTool(Tool::Node);
+        session().setSelectedNodes({});
+        const QPointF end = session().nodePath().contours[1].nodes[1].point;
+        QVERIFY(session().beginNodeDrag(end, 3, false));
+        session().dragNodes(QPointF(99, 181.5), false, 4);
+        QVERIFY(session().vectorSnap());
+        session().endNodeDrag();
+        QCOMPARE(session().nodePath().contours[1].nodes[1].point, QPointF(100, 180));
+        // Outline view hides the fills and draws the paths as lines.
+        auto* outline = window_->findChild<QAction*>(QStringLiteral("view.outline"));
+        QVERIFY(outline);
+        outline->trigger();
+        QVERIFY(canvas->outlineView());
+        shoot(window_.get(), "outline-view");
+        outline->trigger();
+        QVERIFY(!canvas->outlineView());
+    }
+
     void pencilKnifeAndPathOperations() {
         window_->canvas()->fit(true);
         CanvasView* canvas = window_->canvas();

@@ -46,6 +46,9 @@ public:
     // View > Pixel Grid: lines between document pixels from 800%.
     bool showsPixelGrid() const { return showsPixelGrid_; }
     void setShowsPixelGrid(bool on);
+    // View › Outline: path layers drawn as thin lines over the rest.
+    bool outlineView() const { return outlineView_; }
+    void setOutlineView(bool on);
     void zoomToActualPixels();
     void zoomByStep(int step);
     QString rendererDescription() const;
@@ -156,6 +159,7 @@ private:
     bool guideDragging_ = false;
     bool canvasOnly_ = false;
     bool showsPixelGrid_ = true;
+    bool outlineView_ = false;
     class NavigatorMinimap* navigator_ = nullptr;
     std::optional<CropMath::Snap> cropSnap_;
     static QCursor rotationCursor(double angle);
