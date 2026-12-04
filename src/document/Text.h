@@ -8,6 +8,7 @@
 #include <QString>
 #include <optional>
 
+class QFont;
 class QTextDocument;
 
 namespace pe {
@@ -16,6 +17,17 @@ struct Layer;
 
 // The Type tool's text (TypeTool.swift, from Compositor, MIT). Offsets are UTF-16 units, as QString's are.
 enum class TextAlignment { Left, Center, Right };
+
+// Font faces by name, as text stores them: a family ("Inter") for its regular face, or the family and a face joined
+// PostScript-style ("Inter-SemiBoldItalic"). The Type bar's font list (FontMenuFaces in TypeControls.swift).
+namespace FontFaces {
+// Every face installed, sorted.
+QStringList names();
+// The face for `name`, at Qt's default size.
+QFont font(const QString& name);
+// Every word of `query` is somewhere in `name`, ignoring case and accents.
+bool matches(const QString& name, const QString& query);
+} // namespace FontFaces
 
 struct TextColorRun {
     int location = 0, length = 0;

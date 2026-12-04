@@ -242,6 +242,7 @@ set(UI_SOURCES
     src/ui/Controls.cpp
     src/ui/ColorPalette.cpp
     src/ui/CommandPalette.cpp
+    src/ui/FontPicker.cpp
     src/ui/ImageDialogs.cpp
     src/ui/LayersPanel.cpp
     src/ui/LayerList.cpp

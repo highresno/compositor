@@ -1,13 +1,14 @@
 #pragma once
 
+#include "document/Text.h"
 #include "ui/Tools.h"
 
 #include <QPointer>
 #include <QWidget>
+#include <optional>
 
 class QCheckBox;
 class QComboBox;
-class QFontComboBox;
 class QPushButton;
 class QLabel;
 class QStackedWidget;
@@ -16,6 +17,7 @@ class QToolButton;
 namespace pe {
 
 class EditorSession;
+class FontPicker;
 class NumberControl;
 class SegmentedControl;
 
@@ -123,7 +125,8 @@ private:
     QCheckBox* shapeSmoothing_ = nullptr;
     // The Type bar.
     QWidget* type_ = nullptr;
-    ::QFontComboBox* typeFont_ = nullptr;
+    FontPicker* typeFont_ = nullptr;
+    std::optional<TextStyle> fontPreviewBase_; // The text as it was when the font list opened.
     NumberControl* typeSize_ = nullptr;
     QToolButton* typeColor_ = nullptr;
     SegmentedControl* typeAlignment_ = nullptr;

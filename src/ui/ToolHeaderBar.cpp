@@ -1,5 +1,7 @@
 #include "ui/ToolHeaderBar.h"
 
+#include "ui/FontPicker.h"
+
 #include "document/CropMath.h"
 #include "document/EditorSession.h"
 #include "icons/IconProvider.h"
@@ -11,7 +13,6 @@
 #include <QCheckBox>
 #include <QSettings>
 #include <QComboBox>
-#include <QFontComboBox>
 #include <QFrame>
 #include <QLineEdit>
 #include <QVBoxLayout>
@@ -1291,15 +1292,34 @@ QWidget* ToolHeaderBar::makeTypeControls() {
     auto* row = new QHBoxLayout(page);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(token("size.toolHeader.groupSpacing"));
-    typeFont_ = new QFontComboBox(page);
-    typeFont_->setObjectName(QStringLiteral("TypeFont"));
+    typeFont_ = new FontPicker(page);
     typeFont_->setFixedWidth(token("size.toolHeader.typeFont"));
     typeFont_->setToolTip(tr("Font face"));
     typeFont_->setFocusPolicy(Qt::ClickFocus);
-    connect(typeFont_, &QFontComboBox::currentFontChanged, this, [this](const QFont& font) {
-        if (!session_ || syncingType_) return;
-        const QString name = font.family();
-        session_->changeTextStyle([&](TextStyle& style, int start, int length) { style.setFont(name, start, length); });
+    // The open list tries each highlighted face on the text; closing without one puts the text back as it was.
+    connect(typeFont_, &FontPicker::previewed, this, [this](const QString& name) {
+        if (!session_) return;
+        if (!fontPreviewBase_) fontPreviewBase_ = session_->currentTextStyle();
+        const TextStyle base = *fontPreviewBase_;
+        session_->changeTextStyle([&](TextStyle& style, int start, int length) {
+            style = base;
+            style.setFont(name, start, length);
+        });
+    });
+    connect(typeFont_, &FontPicker::reverted, this, [this] {
+        if (session_ && fontPreviewBase_) {
+            const TextStyle base = *fontPreviewBase_;
+            session_->changeTextStyle([&](TextStyle& style, int, int) { style = base; });
+        }
+        fontPreviewBase_.reset();
+    });
+    connect(typeFont_, &FontPicker::chosen, this, [this](const QString& name) {
+        if (!session_) return;
+        const std::optional<TextStyle> base = std::exchange(fontPreviewBase_, std::nullopt);
+        session_->changeTextStyle([&](TextStyle& style, int start, int length) {
+            if (base) style = *base;
+            style.setFont(name, start, length);
+        });
     });
     row->addWidget(typeFont_, 0, Qt::AlignVCenter);
     typeSize_ = new NumberControl(tr("Size"), 1, 2000, false, QStringLiteral("px"), page);
@@ -1391,8 +1411,7 @@ void ToolHeaderBar::syncType() {
         if (draft->selectionLength > 0) face = draft->style.uniformFontName(draft->selectionStart, draft->selectionLength).value_or(QString());
         else if (!draft->style.content.isEmpty()) face = draft->style.fontNameAt(std::max(0, draft->selectionStart - 1));
     }
-    if (!face.isEmpty()) typeFont_->setCurrentFont(QFont(face));
-    else typeFont_->setEditText(QString());
+    typeFont_->setFontName(face);
     typeSize_->setValue(int(std::lround(style.fontSize)));
     showSwatch(typeColor_, session_->typeColor());
     typeAlignment_->setCurrent(style.alignment == TextAlignment::Center ? 1 : style.alignment == TextAlignment::Right ? 2 : 0);

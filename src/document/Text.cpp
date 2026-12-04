@@ -6,6 +6,7 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QFont>
+#include <QFontDatabase>
 #include <QJsonArray>
 #include <QPainter>
 #include <QRegularExpression>
@@ -222,15 +223,66 @@ std::optional<TextStyle> TextStyle::fromJson(const QJsonObject& json) {
 
 namespace {
 
-QFont faceFont(const QString& name, double pixelSize, double tracking) {
-    QFont font(name);
-    // A PostScript name with a style ("Helvetica-Bold") picks the family and the weight it names.
-    if (const int dash = int(name.indexOf(QLatin1Char('-'))); dash > 0) {
-        const QString family = name.left(dash), face = name.mid(dash + 1).toLower();
-        font = QFont(family);
-        if (face.contains(QLatin1String("bold")) || face.contains(QLatin1String("black")) || face.contains(QLatin1String("heavy"))) font.setBold(true);
-        if (face.contains(QLatin1String("italic")) || face.contains(QLatin1String("oblique"))) font.setItalic(true);
+const QStringList regularStyles{QStringLiteral("Regular"), QStringLiteral("Normal"), QStringLiteral("Roman"), QStringLiteral("Book")};
+
+QString compact(QString style) { return style.remove(QLatin1Char(' ')); }
+
+QString withoutAccents(const QString& text) {
+    QString plain;
+    for (QChar c : text.normalized(QString::NormalizationForm_D))
+        if (c.category() != QChar::Mark_NonSpacing) plain.append(c);
+    return plain;
+}
+
+} // namespace
+
+QStringList FontFaces::names() {
+    QStringList names;
+    for (const QString& family : QFontDatabase::families()) {
+        if (QFontDatabase::isPrivateFamily(family)) continue;
+        const QStringList styles = QFontDatabase::styles(family);
+        bool regular = styles.isEmpty();
+        for (const QString& style : styles) {
+            if (regularStyles.contains(style, Qt::CaseInsensitive)) regular = true;
+            else names.append(family + QLatin1Char('-') + compact(style));
+        }
+        if (regular) names.append(family);
     }
+    names.removeDuplicates();
+    std::sort(names.begin(), names.end(), [](const QString& a, const QString& b) { return a.compare(b, Qt::CaseInsensitive) < 0; });
+    return names;
+}
+
+QFont FontFaces::font(const QString& name) {
+    if (QFontDatabase::hasFamily(name)) return QFont(name);
+    // A face joined to its family ("Helvetica-Bold"): the family's face of that name, or the weight and slant it names.
+    const qsizetype dash = name.lastIndexOf(QLatin1Char('-'));
+    if (dash <= 0) return QFont(name);
+    const QString family = name.left(dash), face = name.mid(dash + 1);
+    if (QFontDatabase::hasFamily(family))
+        for (const QString& style : QFontDatabase::styles(family))
+            if (compact(style).compare(face, Qt::CaseInsensitive) == 0) {
+                QFont font = QFontDatabase::font(family, style, 12);
+                font.setStyleName(style);
+                return font;
+            }
+    QFont font(family);
+    const QString lower = face.toLower();
+    if (lower.contains(QLatin1String("bold")) || lower.contains(QLatin1String("black")) || lower.contains(QLatin1String("heavy"))) font.setBold(true);
+    if (lower.contains(QLatin1String("italic")) || lower.contains(QLatin1String("oblique"))) font.setItalic(true);
+    return font;
+}
+
+bool FontFaces::matches(const QString& name, const QString& query) {
+    const QString plain = withoutAccents(name);
+    const QStringList words = withoutAccents(query).split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    return std::all_of(words.begin(), words.end(), [&](const QString& word) { return plain.contains(word, Qt::CaseInsensitive); });
+}
+
+namespace {
+
+QFont faceFont(const QString& name, double pixelSize, double tracking) {
+    QFont font = FontFaces::font(name);
     font.setPixelSize(std::max(1, int(std::lround(pixelSize))));
     font.setLetterSpacing(QFont::AbsoluteSpacing, tracking);
     font.setKerning(true);

@@ -68,7 +68,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Clone Stamp, aligned or not, sampling one layer or all of them
 - [x] Blur tool, on pixels or masks (Liquify, Blur and Smudge)
 - [x] Gradient tool and Shape tool (rectangles, rounded rectangles, ellipses and lines), which stay editable rather than being rasterized
-- [x] Type tool (T): inline multiline editing in draggable, resizable paragraph boxes; font, size, color, alignment and spacing in the tool header; transform text and use it as a clipping mask
+- [x] Type tool (T): inline multiline editing in draggable, resizable paragraph boxes; font, size, color, alignment and spacing in the tool header; transform text and use it as a clipping mask. The font list has a search box and shows each face in its own style, trying the highlighted one on the text
 - [x] Eyedropper and a full color picker
 
 
