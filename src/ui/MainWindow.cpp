@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 #include "document/ImageExport.h"
 #include "document/ImageImport.h"
+#include "document/PsdImport.h"
 
 #include "app/Brand.h"
 #include "document/EditorSession.h"
@@ -674,6 +675,8 @@ void MainWindow::openPaths(const QStringList& paths) {
                     showPage(previous);
                 }
             }
+        } else if (PsdImport::matches(path)) {
+            if (const QString error = importPhotoshop(path); !error.isEmpty()) failures << error;
         } else {
             const bool begins = !session_->document() && session_->filePath().isEmpty();
             const QString error = session_->importImage(path);
@@ -688,6 +691,49 @@ void MainWindow::openPaths(const QStringList& paths) {
         }
     }
     if (!failures.isEmpty()) showError(tr("Import couldn’t finish"), failures.join(QStringLiteral("\n\n")));
+}
+
+// A Photoshop file: its conversion report first, then its layers, or each artboard in a tab of its own.
+QString MainWindow::importPhotoshop(const QString& path) {
+    const QString fileName = QFileInfo(path).fileName();
+    const PsdImport::Result read = PsdImport::read(path, DocumentLimits::maxSurfacePixels);
+    if (!read.error.isEmpty()) return QStringLiteral("%1: %2").arg(fileName, read.error);
+    if (!read.conversions.isEmpty()) {
+        QStringList lines;
+        for (const PsdImport::Conversion& conversion : read.conversions) lines << QStringLiteral("%1: %2").arg(conversion.layerName, conversion.message);
+        bool accepted = false;
+        if (psdReportAnswer_) {
+            lastPsdReport_ = lines;
+            accepted = *psdReportAnswer_;
+        } else {
+            QMessageBox box(QMessageBox::Information, tr("Open “%1”?").arg(fileName),
+                            tr("Some layers change on the way in:"), QMessageBox::Cancel, this);
+            box.setDetailedText(lines.join(u'\n'));
+            box.setInformativeText(lines.mid(0, 8).join(u'\n') + (lines.size() > 8 ? tr("\n…and %1 more").arg(lines.size() - 8) : QString()));
+            QPushButton* import = box.addButton(tr("Import"), QMessageBox::AcceptRole);
+            box.setDefaultButton(import);
+            box.exec();
+            accepted = box.clickedButton() == import;
+        }
+        if (!accepted) return {};
+    }
+    if (read.artboards) {
+        for (const PsdImport::Board& board : read.boards) {
+            if (!canSwitch()) break;
+            addProject(true);
+            session_->importDocument(board.document, board.name);
+            current_->defaultName = board.name;
+        }
+        refreshTabs();
+        return {};
+    }
+    const bool begins = !session_->document() && session_->filePath().isEmpty();
+    session_->importDocument(read.boards.first().document, QFileInfo(path).completeBaseName());
+    if (begins && session_->document()) {
+        current_->defaultName = QFileInfo(path).completeBaseName();
+        refreshTabs();
+    }
+    return {};
 }
 
 bool MainWindow::save(bool asNew, bool background) {

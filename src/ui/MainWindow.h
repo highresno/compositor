@@ -92,6 +92,10 @@ public:
     std::function<QString(ExportFormat)> exportPathChooser_;
     // The layer list's Export Layer(s) as PNG…; for tests, exportLayerPath_ is the folder used instead of asking.
     void exportLayers();
+    // Photoshop files: the conversion report, then the layers. For tests, psdReportAnswer_ answers the report.
+    QString importPhotoshop(const QString& path);
+    std::optional<bool> psdReportAnswer_;
+    QStringList lastPsdReport_;
     QString exportLayerPath_;
     // Image › Adjustments: opens the adjustment's panel beside the canvas (Ctrl+M Curves, Ctrl+L Levels, Ctrl+U Hue/Saturation).
     void beginAdjustment(AdjustmentKind kind);

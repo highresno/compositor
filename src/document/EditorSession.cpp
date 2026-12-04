@@ -193,6 +193,53 @@ QString EditorSession::importImage(const QString& path, std::optional<QPointF> c
     return {};
 }
 
+void EditorSession::importDocument(const Document& source, const QString& name, std::optional<QPointF> center) {
+    lastImportWasRaw_ = false;
+    if (!document_) {
+        resetEditing();
+        collapsed_.clear();
+        document_ = source;
+        history_ = History();
+        savedPosition_ = -1; // A new, unsaved document made from the file.
+        filePath_.clear();
+        emit fileChanged();
+        emit documentChanged();
+        return;
+    }
+    edit(QStringLiteral("Import Photoshop File"), [&](Document& doc) {
+        const QPointF middle = center.value_or(QPointF(doc.width / 2.0, doc.height / 2.0));
+        const QPointF shift(std::floor(middle.x() - source.width / 2.0), std::floor(middle.y() - source.height / 2.0));
+        Layer folder;
+        folder.id = QUuid::createUuid();
+        folder.isGroup = true;
+        folder.name = name.trimmed().isEmpty() ? QStringLiteral("Photoshop") : name;
+        folder.transform.size = QSizeF(doc.width, doc.height);
+        if (const Layer* active = doc.layer(doc.activeLayerID)) folder.parentID = active->isGroup ? active->id : active->parentID;
+        doc.layers.append(folder);
+        for (Layer layer : source.layers) {
+            if (layer.parentID.isNull()) layer.parentID = folder.id;
+            const bool covers = layer.isGroup || layer.image.isNull();
+            if (layer.mask) {
+                // A folder's or blank layer's mask was on the file's canvas; it stays there, wherever that lands.
+                if (!layer.mask->placement && covers) {
+                    LayerTransform placement;
+                    placement.size = QSizeF(source.width, source.height);
+                    layer.mask->placement = placement;
+                }
+                if (layer.mask->placement) layer.mask->placement->origin += shift;
+            }
+            if (covers) {
+                layer.transform.origin = QPointF();
+                layer.transform.size = QSizeF(doc.width, doc.height);
+            } else {
+                layer.transform.origin += shift;
+            }
+            doc.layers.append(layer);
+        }
+        doc.activeLayerID = folder.id;
+    });
+}
+
 QString EditorSession::exportPng(const QString& path) const {
     if (!document_) return QStringLiteral("There is nothing to export.");
     QImage flat = flattenDocument(*document_).convertToFormat(QImage::Format_RGBA8888);

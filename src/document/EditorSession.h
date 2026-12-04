@@ -59,6 +59,9 @@ public:
     // Bring in an image file as a new layer on top, centered (or centered on `center`, in document pixels).
     // With no document open, the image starts one at its own size. Returns an error message, or empty.
     QString importImage(const QString& path, std::optional<QPointF> center = std::nullopt);
+    // A Photoshop file read into a document (PsdImport): it becomes the document when there is none, otherwise its
+    // layers come in as a folder named `name`, centered (or centered on `center`).
+    void importDocument(const Document& source, const QString& name, std::optional<QPointF> center = std::nullopt);
     // Whether the last import was a camera RAW, whose develop step (Camera Raw) follows.
     bool lastImportWasRaw() const { return lastImportWasRaw_; }
     // The flattened document as PNG, with the document's resolution. Doesn't change the saved state.
