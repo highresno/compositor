@@ -450,6 +450,7 @@ void MainWindow::loadViewOptions() {
     loadingViewOptions_ = true;
     for (const ViewSetting& setting : viewSettings)
         session_->setViewOption(setting.option, settings.value(QString::fromLatin1(setting.key), setting.initial).toBool());
+    session_->transformAutoSelect = settings.value(QStringLiteral("view/autoSelect"), false).toBool();
     GridAppearance appearance;
     const int preset = GridAppearance::presetNames().indexOf(settings.value(QStringLiteral("view/gridColor")).toString());
     if (preset >= 0) appearance.preset = GridAppearance::Preset(preset);

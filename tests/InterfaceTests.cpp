@@ -1087,6 +1087,24 @@ private slots:
         session().newDocument(400, 300, 72, QColor(Qt::white)); // As init() left it, for cleanup().
     }
 
+    void toolOptionsCarryAcrossProjects() {
+        // Auto Select is the person's, like View's options: a new project starts with it as last set.
+        auto* autoSelect = window_->findChild<QCheckBox*>();
+        for (auto* box : window_->findChildren<QCheckBox*>())
+            if (box->text() == QStringLiteral("Auto Select")) autoSelect = box;
+        QVERIFY(autoSelect && autoSelect->text() == QStringLiteral("Auto Select"));
+        EditorSession* first = window_->session();
+        autoSelect->setChecked(!first->transformAutoSelect);
+        const bool chosen = first->transformAutoSelect;
+        QTest::keyClick(window_.get(), Qt::Key_N, Qt::ControlModifier);
+        EditorSession* second = window_->session();
+        QVERIFY(second != first);
+        QCOMPARE(second->transformAutoSelect, chosen);
+        QVERIFY(window_->closeProjectTab(window_->projectTabs()->tabs()[1].id));
+        first->transformAutoSelect = false;
+        QSettings().setValue(QStringLiteral("view/autoSelect"), false);
+    }
+
     void layersDraggedOntoAnotherProjectsTab() {
         ProjectTabStrip* strip = window_->projectTabs();
         EditorSession* first = window_->session();

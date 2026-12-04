@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QGuiApplication>
 #include <QCheckBox>
+#include <QSettings>
 #include <QComboBox>
 #include <QFontComboBox>
 #include <QFrame>
@@ -675,6 +676,8 @@ QWidget* ToolHeaderBar::makeMoveControls() {
         if (!session_) return;
         const bool ctrl = QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier;
         session_->transformAutoSelect = on != ctrl;
+        // The person's, like View's options: every project and the next launch take it.
+        QSettings().setValue(QStringLiteral("view/autoSelect"), session_->transformAutoSelect);
     });
     row->addWidget(autoSelect_);
     showControls_ = new QCheckBox(tr("Show Controls"), page);
