@@ -1,6 +1,7 @@
 // The window driven as a person would, on the offscreen platform: the Layers panel's rows and buttons, and the Move
 // tool's drags on the canvas. Screenshots of each state go to the folder in PE_TEST_SHOTS, when it's set.
 
+#include "app/Brand.h"
 #include "document/Artboard.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
@@ -133,6 +134,12 @@ private slots:
     void cleanup() {
         session().close(); // No save prompt on the way out.
         window_.reset();
+    }
+
+    void appIconComesInEverySize() {
+        const QIcon icon = Brand::appIcon();
+        QVERIFY(!icon.isNull());
+        for (int size : {16, 24, 32, 48, 256}) QVERIFY2(icon.availableSizes().contains(QSize(size, size)), qPrintable(QString::number(size)));
     }
 
     void dragMovesTheActiveLayerAndSnaps() {
@@ -2029,6 +2036,36 @@ private slots:
         QCOMPARE(page.pixelColor(page.width() / 2 - 10, page.height() / 2 - 15).rgb(), QColor(30, 120, 220).rgb());
         QCOMPARE(page.pixelColor(2, 2).rgb(), QColor(Qt::white).rgb());
         QCOMPARE(window_->exportArtboardsTo(folder.path(), ExportFormat::SVG).size(), 2);
+    }
+
+    void zoomedInPathsAndTextStaySharp() {
+        CanvasView* canvas = window_->canvas();
+        QPainterPath ring;
+        ring.addEllipse(QPointF(200, 150), 60, 60);
+        session().addVectorLayer(VectorPath::fromPainterPath(ring), VectorStyle::filled(QColor(0, 0, 0)), "Disc");
+        canvas->zoomTo(1);
+        QTest::qWait(150);
+        QVERIFY(canvas->sharpImage().isNull()); // At 100% the document's own pixels are already sharp.
+        canvas->zoomTo(8);
+        canvas->centerOn(QPointF(260, 150)); // The disc's right edge.
+        QTRY_VERIFY_WITH_TIMEOUT(!canvas->sharpImage().isNull(), 2000);
+        const QImage sharp = canvas->sharpImage();
+        const QRectF region = canvas->sharpRegion();
+        QVERIFY(region.contains(QPointF(260, 150)));
+        QCOMPARE(sharp.size(), (region.size() * 8).toSize());
+        // Across the edge at eight times: the in-between band is about a screen pixel, not eight.
+        const int y = int((150 - region.top()) * 8);
+        int partial = 0;
+        for (int x = 0; x < sharp.width(); ++x) {
+            const int gray = qGray(sharp.pixel(x, y));
+            if (gray > 30 && gray < 225) ++partial;
+        }
+        QVERIFY2(partial <= 3, qPrintable(QString::number(partial)));
+        shoot(window_.get(), "zoomed-sharp");
+        // An edit drops the copy until the view settles again.
+        session().addVectorLayer(VectorPath::fromPainterPath(ring), VectorStyle::filled(QColor(200, 0, 0)), "Disc 2");
+        QVERIFY(canvas->sharpImage().isNull());
+        QTRY_VERIFY_WITH_TIMEOUT(!canvas->sharpImage().isNull(), 2000);
     }
 
     void pencilKnifeAndPathOperations() {

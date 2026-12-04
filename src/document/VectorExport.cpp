@@ -130,7 +130,28 @@ void collect(const Document& document, const QUuid& parent, QList<SceneItem>& it
             item.toDocument = frameToDocument(item.object, layer.transform);
             item.opacity = layer.opacity;
             item.clip = bothClips(vectorMaskEnabled(layer) ? vectorMask(layer) : std::nullopt, clip);
-            items.append(item);
+            // Varying strokes go out as filled outlines over the rest (every format draws those the same).
+            QList<VectorStroke> varying;
+            QList<VectorStroke> even;
+            for (const VectorStroke& stroke : item.object.style.strokes) (stroke.profile.isEmpty() ? even : varying).append(stroke);
+            if (varying.isEmpty()) {
+                items.append(item);
+            } else {
+                const QPainterPath shape = item.object.path.painterPath();
+                // The even strokes stay on the path; the varying ones follow it.
+                item.object.style.strokes = even;
+                if (!item.object.style.fills.isEmpty() || !even.isEmpty()) items.append(item);
+                for (const VectorStroke& stroke : varying) {
+                    if (!stroke.paint.isVisible() || stroke.width <= 0) continue;
+                    SceneItem outline = item;
+                    outline.name = layer.name + QStringLiteral(" Stroke");
+                    outline.object.path = VectorPath::fromPainterPath(variableStrokeOutline(shape, stroke));
+                    outline.object.path.fillRule = Qt::WindingFill;
+                    outline.object.style = VectorStyle();
+                    outline.object.style.fills.append(stroke.paint);
+                    items.append(outline);
+                }
+            }
         } else if (passesThrough(document, layer) && holdsPaths(document, layer)) {
             flushRaster(document, run, items);
             items.append(SceneItem{SceneItem::BeginGroup, layer.name});

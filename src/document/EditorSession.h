@@ -453,7 +453,8 @@ public:
     void pathFromSelection();           // "Path from Selection"
     // The Pencil: a freehand line through `points` (document pixels) as smooth curves on a new path layer, within
     // `tolerance` pixels; closed when it ends near where it started.
-    void addPencilPath(const QList<QPointF>& points, double tolerance);
+    // The Pencil's line, fitted; a pen's `pressures` (one a point) that vary make its stroke's width follow them.
+    void addPencilPath(const QList<QPointF>& points, double tolerance, const QList<double>& pressures = {});
     // Layer › Path Operations: the selected path layers combined into the lowest one, which keeps its look.
     bool canCombinePaths() const;
     void combineSelectedPaths(PathOperation operation);

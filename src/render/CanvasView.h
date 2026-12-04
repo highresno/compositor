@@ -182,6 +182,16 @@ private:
     QByteArray proofLookup_;
     void refreshProof(bool force);
     const QImage& shownImage() const { return proofed_.isNull() ? flattened_ : proofed_; }
+    // Zoomed in: the visible part drawn again at the screen's resolution, paths and text sharp (SharpRender.h); the
+    // overlay draws it over the document's own pixels once it's ready.
+    QImage sharp_;
+    QRectF sharpRegion_;
+    QTimer sharpTimer_;
+    void renderSharpView();
+public:
+    const QImage& sharpImage() const { return sharp_; }
+    QRectF sharpRegion() const { return sharpRegion_; }
+private:
     QSize lastDocumentSize_;
     QUuid lastDocumentID_;
     Tool tool_ = Tool::Move;
@@ -221,6 +231,7 @@ private:
     std::optional<bool> gradientDrag_;
     bool shapeDragging_ = false;
     QList<QPointF> pencilPoints_; // The Pencil's line so far, in document pixels.
+    QList<double> pencilPressures_; // With a pen, its pressure at each of them.
     std::optional<std::pair<QPointF, QPointF>> knifeLine_; // The Knife's cut so far.
     std::optional<std::pair<QPointF, QPointF>> artboardDraft_;
     bool penDragging_ = false;  // Pulling out the handles of the Pen's new point.
