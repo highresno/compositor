@@ -14,7 +14,7 @@ namespace pe::PsdImport {
 namespace {
 
 const QString truncatedError = QStringLiteral("The Photoshop file could not be read. It may be damaged or incomplete.");
-const QString modeError = QStringLiteral("Only 8-bit RGB Photoshop files can be imported.");
+const QString modeError = QStringLiteral("Only 8-bit RGB and CMYK Photoshop files can be imported.");
 const QString compressionError = QStringLiteral("This Photoshop file uses a layer compression method that isn't supported.");
 const QString tooLargeError = QStringLiteral("This import exceeds the document's pixel budget or its %1-pixel side limit.")
                                   .arg(DocumentLimits::maxSide);
@@ -195,11 +195,14 @@ QByteArray decodePlane(int compression, int width, int height, const QByteArray&
     throw Failure{compressionError};
 }
 
-void readChannels(Cursor& cursor, RawLayer& layer, bool psb) {
+// CMYK as Photoshop stores it (each channel inverted: 255 is no ink) to RGB, without a color profile.
+inline uchar cmykToRgb(uchar inverted, uchar keyInverted) { return uchar((int(inverted) * int(keyInverted) + 127) / 255); }
+
+void readChannels(Cursor& cursor, RawLayer& layer, bool psb, bool cmyk) {
     QHash<int, QByteArray> planes;
     for (const auto& [id, length] : layer.channels) {
         const qint64 start = cursor.at;
-        if (length >= 2 && (id >= -2 && id <= 2)) {
+        if (length >= 2 && (id >= -2 && id <= (cmyk ? 3 : 2))) {
             const int compression = cursor.u16();
             const QByteArray payload = cursor.bytes(length - 2);
             const bool isMask = id == -2;
@@ -222,27 +225,36 @@ void readChannels(Cursor& cursor, RawLayer& layer, bool psb) {
     const QByteArray& green = planes.contains(1) ? planes[1] : none;
     const QByteArray& blue = planes.contains(2) ? planes[2] : none;
     const QByteArray& alpha = planes.contains(-1) ? planes[-1] : none;
+    const QByteArray& key = planes.contains(3) ? planes[3] : none;
     for (int y = 0; y < layer.height(); ++y) {
         uchar* out = layer.image.scanLine(y);
         for (int x = 0; x < layer.width(); ++x) {
             const qint64 i = qint64(y) * layer.width() + x;
-            out[x * 4] = red.isEmpty() ? 0 : uchar(red[i]);
-            out[x * 4 + 1] = green.isEmpty() ? 0 : uchar(green[i]);
-            out[x * 4 + 2] = blue.isEmpty() ? 0 : uchar(blue[i]);
+            if (cmyk) {
+                const uchar k = key.isEmpty() ? 255 : uchar(key[i]);
+                out[x * 4] = cmykToRgb(red.isEmpty() ? 255 : uchar(red[i]), k);
+                out[x * 4 + 1] = cmykToRgb(green.isEmpty() ? 255 : uchar(green[i]), k);
+                out[x * 4 + 2] = cmykToRgb(blue.isEmpty() ? 255 : uchar(blue[i]), k);
+            } else {
+                out[x * 4] = red.isEmpty() ? 0 : uchar(red[i]);
+                out[x * 4 + 1] = green.isEmpty() ? 0 : uchar(green[i]);
+                out[x * 4 + 2] = blue.isEmpty() ? 0 : uchar(blue[i]);
+            }
             out[x * 4 + 3] = alpha.isEmpty() ? 255 : uchar(alpha[i]);
         }
     }
 }
 
-// The merged image a file without layer records holds: RGB, planar.
-QImage readMerged(Cursor& cursor, int width, int height, int channels, bool psb) {
+// The merged image a file without layer records holds: RGB or CMYK, planar.
+QImage readMerged(Cursor& cursor, int width, int height, int channels, bool psb, bool cmyk) {
+    const int colors = cmyk ? 4 : 3;
     const int compression = cursor.u16();
     const qint64 size = qint64(width) * height;
     QList<QByteArray> planes;
     if (compression == 1) {
         QList<qint64> counts;
         for (int i = 0; i < channels * height; ++i) counts.append(psb ? cursor.u32() : cursor.u16());
-        for (int c = 0; c < std::min(channels, 3); ++c) {
+        for (int c = 0; c < std::min(channels, colors); ++c) {
             QByteArray rows;
             QByteArray prefix;
             qint64 total = 0;
@@ -258,9 +270,14 @@ QImage readMerged(Cursor& cursor, int width, int height, int channels, bool psb)
             planes.append(decodePlane(1, width, height, rows, psb));
         }
     } else if (compression == 0) {
-        for (int c = 0; c < std::min(channels, 3); ++c) planes.append(cursor.bytes(size));
+        for (int c = 0; c < std::min(channels, colors); ++c) planes.append(cursor.bytes(size));
     } else {
         throw Failure{compressionError};
+    }
+    if (cmyk) {
+        while (planes.size() < 4) planes.append(QByteArray(size, char(255)));
+        for (int c = 0; c < 3; ++c)
+            for (qint64 i = 0; i < size; ++i) planes[c][i] = char(cmykToRgb(uchar(planes[c][i]), uchar(planes[3][i])));
     }
     while (planes.size() < 3) planes.append(planes.isEmpty() ? QByteArray(size, 0) : planes.first());
     QImage image(width, height, QImage::Format_RGBA8888);
@@ -391,7 +408,8 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
     const int channels = cursor.u16();
     const int height = int(cursor.u32()), width = int(cursor.u32());
     const int depth = cursor.u16(), mode = cursor.u16();
-    if (mode != 3 || depth != 8) throw Failure{modeError};
+    if ((mode != 3 && mode != 4) || depth != 8) throw Failure{modeError};
+    const bool cmyk = mode == 4;
     if (width < 1 || height < 1 || width > DocumentLimits::maxSide || height > DocumentLimits::maxSide ||
         qint64(width) * height > remaining)
         throw Failure{tooLargeError};
@@ -447,7 +465,7 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
             const bool cropping = !fits(false);
             if (cropping && !fits(true)) throw Failure{tooLargeError};
             for (RawLayer& raw : raws) {
-                readChannels(cursor, raw, psb);
+                readChannels(cursor, raw, psb, cmyk);
                 if (cropping) cropToCanvas(raw, canvas);
             }
         }
@@ -455,6 +473,9 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
     }
     const QString baseName = QFileInfo(fileName).completeBaseName();
     Result result;
+    if (cmyk)
+        result.conversions.append({baseName.isEmpty() ? QStringLiteral("Document") : baseName,
+                                   QStringLiteral("CMYK colors are converted to RGB without the file's color profile, so they can shift.")});
     if (raws.isEmpty()) {
         // Only a background: Photoshop writes no layer records, just the merged image.
         cursor.at = layerAndMaskEnd;
@@ -463,7 +484,7 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
         Layer layer;
         layer.id = QUuid::createUuid();
         layer.name = baseName.isEmpty() ? QStringLiteral("Background") : baseName;
-        layer.image = readMerged(cursor, width, height, channels, psb).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+        layer.image = readMerged(cursor, width, height, channels, psb, cmyk).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
         layer.transform.size = QSizeF(width, height);
         doc.layers.append(layer);
         doc.activeLayerID = layer.id;

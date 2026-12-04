@@ -319,7 +319,14 @@ private slots:
         QVERIFY(!PsdImport::read(file.left(60), "Cut.psd", 1'000'000).error.isEmpty());
         QByteArray cmyk = file;
         qToBigEndian<quint16>(4, cmyk.data() + 24);
-        QVERIFY(PsdImport::read(cmyk, "Cmyk.psd", 1'000'000).error.contains("RGB"));
+        // CMYK comes in converted, and the report says so.
+        const PsdImport::Result fromCmyk = PsdImport::read(cmyk, "Cmyk.psd", 1'000'000);
+        QCOMPARE(fromCmyk.error, QString());
+        QVERIFY(fromCmyk.conversions.first().message.contains("CMYK"));
+        QCOMPARE(fromCmyk.boards.first().document.layers.first().image.pixelColor(1, 1), QColor(255, 0, 0));
+        QByteArray gray = file;
+        qToBigEndian<quint16>(1, gray.data() + 24);
+        QVERIFY(PsdImport::read(gray, "Gray.psd", 1'000'000).error.contains("RGB"));
         QVERIFY(PsdImport::read(file, "Big.psd", 50).error.contains("budget"));
         // Only a background: the merged image, one layer.
         const QByteArray flat = psd(4, 3, {});
