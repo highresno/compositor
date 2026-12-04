@@ -60,6 +60,7 @@ struct RawLayer {
     QString name = QStringLiteral("Layer");
     QHash<QByteArray, QByteArray> extra;
     int section = 0;
+    bool cropped = false; // Cut to the canvas to fit the document's pixel budget.
     QImage image; // Straight RGBA.
     QImage mask;  // Grayscale8, at the mask's rectangle.
     int width() const { return std::max(0, right - left); }
@@ -360,6 +361,26 @@ LayerMask makeMask(const RawLayer& raw, const QRect& layerRect) {
     return mask;
 }
 
+// A layer's pixels and mask cut to the canvas, as soon as they're read, so only one whole layer is ever held.
+void cropToCanvas(RawLayer& raw, const QRect& canvas) {
+    const QRect rect(raw.left, raw.top, raw.width(), raw.height());
+    if (!rect.isEmpty() && !canvas.contains(rect)) {
+        const QRect kept = rect.intersected(canvas);
+        if (!raw.image.isNull()) raw.image = kept.isEmpty() ? QImage() : raw.image.copy(kept.translated(-rect.topLeft()));
+        raw.left = kept.isEmpty() ? 0 : kept.left(), raw.top = kept.isEmpty() ? 0 : kept.top();
+        raw.right = raw.left + kept.width(), raw.bottom = raw.top + kept.height();
+        raw.cropped = true;
+    }
+    const QRect maskRect(raw.maskLeft, raw.maskTop, raw.maskWidth(), raw.maskHeight());
+    if (raw.hasMask && !maskRect.isEmpty() && !canvas.contains(maskRect)) {
+        const QRect kept = maskRect.intersected(canvas);
+        if (!raw.mask.isNull()) raw.mask = kept.isEmpty() ? QImage() : raw.mask.copy(kept.translated(-maskRect.topLeft()));
+        raw.maskLeft = kept.isEmpty() ? 0 : kept.left(), raw.maskTop = kept.isEmpty() ? 0 : kept.top();
+        raw.maskRight = raw.maskLeft + kept.width(), raw.maskBottom = raw.maskTop + kept.height();
+        raw.cropped = true;
+    }
+}
+
 Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining) {
     Cursor cursor{bytes};
     if (cursor.key() != "8BPS") throw Failure{truncatedError};
@@ -408,13 +429,27 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
             const int count = std::abs(int(cursor.i16()));
             if (count > DocumentLimits::maxLayers) throw Failure{tooLargeError};
             for (int i = 0; i < count; ++i) raws.append(readRecord(cursor, psb));
-            qint64 used = 0;
-            for (const RawLayer& raw : raws) {
-                if (raw.width() > DocumentLimits::maxSide || raw.height() > DocumentLimits::maxSide) throw Failure{tooLargeError};
-                used += qint64(raw.width()) * raw.height();
+            // Too big for the budget as it is: every layer cut to the canvas instead (PSDReader.swift cropToCanvas).
+            const QRect canvas(0, 0, width, height);
+            const auto fits = [&](bool cropping) {
+                qint64 used = 0;
+                for (const RawLayer& raw : raws) {
+                    for (QRect rect : {QRect(raw.left, raw.top, raw.width(), raw.height()),
+                                       raw.hasMask ? QRect(raw.maskLeft, raw.maskTop, raw.maskWidth(), raw.maskHeight()) : QRect()}) {
+                        if (cropping) rect = rect.intersected(canvas);
+                        if (rect.isEmpty()) continue;
+                        if (rect.width() > DocumentLimits::maxSide || rect.height() > DocumentLimits::maxSide) return false;
+                        used += qint64(rect.width()) * rect.height();
+                    }
+                }
+                return used <= remaining;
+            };
+            const bool cropping = !fits(false);
+            if (cropping && !fits(true)) throw Failure{tooLargeError};
+            for (RawLayer& raw : raws) {
+                readChannels(cursor, raw, psb);
+                if (cropping) cropToCanvas(raw, canvas);
             }
-            if (used > remaining) throw Failure{tooLargeError};
-            for (RawLayer& raw : raws) readChannels(cursor, raw, psb);
         }
         cursor.at = infoEnd;
     }
@@ -497,6 +532,7 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
                 note(raw.name, QStringLiteral("The adjustment or fill layer is left out."));
         }
         if (hasAny(raw, {"lfx2", "lrFX", "lmfx"})) note(raw.name, QStringLiteral("Layer effects are left out."));
+        if (raw.cropped) note(raw.name, QStringLiteral("Cropped to the canvas, as the whole file is too large to open."));
         if (raw.hasMask && !raw.maskFromRender && (!raw.mask.isNull() || raw.maskDefault != 255))
             layer->mask = makeMask(raw, layerRect.isEmpty() ? canvas : layerRect);
         // Clipping: onto the last unclipped layer below in the same folder.

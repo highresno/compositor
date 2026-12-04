@@ -219,11 +219,8 @@ QString EditorSession::importImage(const QString& path, std::optional<QPointF> c
             if (!error.isEmpty()) return QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error);
         }
     }
-    qint64 used = 0;
-    if (document_)
-        for (const Layer& layer : document_->layers) used += qint64(layer.image.width()) * layer.image.height();
     const std::optional<QSizeF> fitting = document_ ? std::optional(QSizeF(document_->width, document_->height)) : std::nullopt;
-    const ImageImport::Result imported = ImageImport::decode(path, fitting, DocumentLimits::maxSurfacePixels - used);
+    const ImageImport::Result imported = ImageImport::decode(path, fitting, DocumentLimits::remainingPixels(document_ ? &*document_ : nullptr));
     if (!imported.error.isEmpty()) return QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), imported.error);
     lastImportWasRaw_ = imported.isRaw;
 

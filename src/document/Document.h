@@ -142,6 +142,13 @@ constexpr int maxGroupDepth = 64;
 constexpr int maxGuides = 1000;
 constexpr qint64 maxManifestBytes = 4 * 1024 * 1024;
 constexpr qint64 maxAssetBytes = 512LL * 1024 * 1024;
+// Total raster one document may hold, every layer and mask summed (DocumentLimits.swift): a quarter of the computer's
+// memory at 4 bytes a pixel, never less than one surface and never more than 800 megapixels.
+qint64 documentPixelBudget();
+// What `document` already holds toward it.
+qint64 usedPixels(const Document& document);
+// What's left for an import, never below zero.
+qint64 remainingPixels(const Document* document);
 } // namespace DocumentLimits
 
 } // namespace pe

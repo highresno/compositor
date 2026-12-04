@@ -6,6 +6,17 @@
 
 #include <cmath>
 
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(Q_OS_MACOS)
+#include <sys/sysctl.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace pe {
 
 QString samplingName(Sampling sampling) {
@@ -147,5 +158,46 @@ int maskBackground(const QImage& pixels) {
     }
     return count == 0 || total * 2 >= count * 255 ? 255 : 0;
 }
+
+namespace DocumentLimits {
+
+namespace {
+
+qint64 physicalMemory() {
+#if defined(Q_OS_WIN)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    return GlobalMemoryStatusEx(&status) ? qint64(status.ullTotalPhys) : 0;
+#elif defined(Q_OS_MACOS)
+    quint64 bytes = 0;
+    size_t length = sizeof(bytes);
+    return sysctlbyname("hw.memsize", &bytes, &length, nullptr, 0) == 0 ? qint64(bytes) : 0;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGE_SIZE);
+    return pages > 0 && size > 0 ? qint64(pages) * size : 0;
+#endif
+}
+
+} // namespace
+
+qint64 documentPixelBudget() {
+    static const qint64 budget = std::min<qint64>(800000000, std::max<qint64>(maxSurfacePixels, physicalMemory() / 16));
+    return budget;
+}
+
+qint64 usedPixels(const Document& document) {
+    qint64 used = 0;
+    for (const Layer& layer : document.layers) {
+        used += qint64(layer.image.width()) * layer.image.height();
+        if (layer.mask) used += qint64(layer.mask->pixels.width()) * layer.mask->pixels.height();
+    }
+    return used;
+}
+
+qint64 remainingPixels(const Document* document) {
+    return std::max<qint64>(0, documentPixelBudget() - (document ? usedPixels(*document) : 0));
+}
+
+} // namespace DocumentLimits
 
 } // namespace pe

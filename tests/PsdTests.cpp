@@ -293,6 +293,27 @@ private slots:
         QCOMPARE(read.boards[1].document.width, 150);
     }
 
+    void tooLargeFilesAreCroppedToTheCanvas() {
+        // 40×30 canvas; the layer reaches far past it on every side (100×100 pixels).
+        const QByteArray file = psd(40, 30, {{.name = "Wide", .rect = QRect(-30, -40, 100, 100), .color = Qt::red,
+                                             .maskRect = QRect(-30, -40, 100, 100), .maskDefault = 0, .maskFill = 255, .hasMask = true}});
+        const PsdImport::Result whole = PsdImport::read(file, "Wide.psd", 1'000'000);
+        QCOMPARE(whole.error, QString());
+        QCOMPARE(whole.boards.first().document.layers.first().image.size(), QSize(100, 100));
+        // A budget the whole layer misses but the canvas fits: cut to the canvas, and said so.
+        const PsdImport::Result cropped = PsdImport::read(file, "Wide.psd", 3'000);
+        QCOMPARE(cropped.error, QString());
+        const Layer& layer = cropped.boards.first().document.layers.first();
+        QCOMPARE(layer.image.size(), QSize(40, 30));
+        QCOMPARE(layer.transform.origin, QPointF(0, 0));
+        QCOMPARE(layer.image.pixelColor(20, 15), QColor(Qt::red));
+        QVERIFY(std::any_of(cropped.conversions.cbegin(), cropped.conversions.cend(),
+                            [](const PsdImport::Conversion& c) { return c.layerName == "Wide" && c.message.contains("Cropped"); }));
+        QVERIFY(!PsdImport::read(file, "Wide.psd", 1'000).error.isEmpty());
+        QVERIFY(DocumentLimits::documentPixelBudget() >= DocumentLimits::maxSurfacePixels);
+        QVERIFY(DocumentLimits::documentPixelBudget() <= 800'000'000);
+    }
+
     void refusesWhatItCantRead() {
         QByteArray file = psd(10, 10, {{.name = "A", .rect = QRect(0, 0, 10, 10), .color = Qt::red}});
         QVERIFY(!PsdImport::read(file.left(60), "Cut.psd", 1'000'000).error.isEmpty());

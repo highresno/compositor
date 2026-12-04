@@ -716,7 +716,7 @@ void MainWindow::openPaths(const QStringList& paths) {
 // A Photoshop file: its conversion report first, then its layers, or each artboard in a tab of its own.
 QString MainWindow::importPhotoshop(const QString& path) {
     const QString fileName = QFileInfo(path).fileName();
-    const PsdImport::Result read = PsdImport::read(path, DocumentLimits::maxSurfacePixels);
+    const PsdImport::Result read = PsdImport::read(path, DocumentLimits::remainingPixels(session_->document() ? &*session_->document() : nullptr));
     if (!read.error.isEmpty()) return QStringLiteral("%1: %2").arg(fileName, read.error);
     if (!read.conversions.isEmpty()) {
         QStringList lines;
