@@ -1658,6 +1658,85 @@ private slots:
         QVERIFY(!session().textDraft());
     }
 
+    void penAndNodeToolsDrawAndEditPaths() {
+        window_->canvas()->fit(true);
+        CanvasView* canvas = window_->canvas();
+        window_->selectTool(Tool::Pen);
+        const int before = int(session().document()->layers.size());
+        const auto at = [&](QPointF p) { return canvas->viewPoint(p).toPoint(); };
+        // A click, a drag (a curve), another click, then a click on the first point closes and keeps it.
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(QPointF(60, 60)));
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(QPointF(200, 60)));
+        QTest::mouseMove(canvas, at(QPointF(240, 100)));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(QPointF(240, 100)));
+        QVERIFY(session().penDraft());
+        QCOMPARE(session().penDraft()->path.contours.last().nodes.size(), 2);
+        QVERIFY(session().penDraft()->path.contours.last().nodes[1].hasOut());
+        QTest::mouseMove(canvas, at(QPointF(130, 180)));
+        shoot(window_.get(), "pen-drawing");
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(QPointF(130, 180)));
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(QPointF(60, 60)));
+        QVERIFY(!session().penDraft());
+        QCOMPARE(int(session().document()->layers.size()), before + 1);
+        const Layer* layer = session().activeLayer();
+        QVERIFY(layer && liveVector(*layer));
+        QCOMPARE(layer->name, QString("Path 1"));
+        VectorPath path = documentPath(*layer);
+        QCOMPARE(path.contours.size(), 1);
+        QVERIFY(path.contours[0].closed);
+        QCOMPARE(path.contours[0].nodes.size(), 3);
+        QVERIFY(QLineF(path.contours[0].nodes[0].point, QPointF(60, 60)).length() < 1);
+        // Scaling the layer draws it again sharp at the new size.
+        const QSize drawn = layer->image.size();
+        const QUuid id = layer->id;
+        session().edit("Scale", [&](Document& doc) {
+            Layer* l = doc.layer(id);
+            LayerTransform t = l->transform;
+            t.size *= 2;
+            moveLayer(*l, t);
+            redrawVector(*l);
+        });
+        QCOMPARE(session().activeLayer()->image.size(), drawn * 2);
+        QVERIFY(liveVector(*session().activeLayer()));
+        session().undo();
+
+        // The Node tool: drag a point, add one on a segment, delete it, change a point's kind; each one step.
+        window_->selectTool(Tool::Node);
+        QCOMPARE(session().nodePath().nodeCount(), 3);
+        const QPointF third = session().nodePath().contours[0].nodes[2].point;
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(third));
+        QTest::mouseMove(canvas, at(third + QPointF(0, 40)));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(third + QPointF(0, 40)));
+        path = documentPath(*session().activeLayer());
+        QVERIFY(QLineF(path.contours[0].nodes[2].point, third + QPointF(0, 40)).length() < 1.5);
+        QCOMPARE(session().selectedNodes().size(), 1);
+        shoot(window_.get(), "node-editing");
+        QVERIFY(session().insertNodeAt(QPointF(130, 60), 4) || session().insertNodeAt(path.painterPath().pointAtPercent(0.05), 4));
+        QCOMPARE(session().nodePath().nodeCount(), 4);
+        QTest::keyClick(canvas, Qt::Key_Delete);
+        QCOMPARE(session().nodePath().nodeCount(), 3);
+        session().setSelectedNodes({EditorSession::NodeRef{0, 0}});
+        session().setSelectedNodeKind(NodeKind::Smooth);
+        QVERIFY(session().nodePath().contours[0].nodes[0].hasIn());
+        session().undo();
+        QVERIFY(!session().nodePath().contours[0].nodes[0].hasIn());
+        // A whole-path drag moves the layer's path.
+        const QPointF first = session().nodePath().contours[0].nodes[0].point;
+        session().setSelectedNodes({});
+        const QPointF inside = session().nodePath().painterPath().boundingRect().center();
+        QVERIFY(session().beginNodeDrag(inside, 2, false));
+        session().dragNodes(inside + QPointF(10, 5), false);
+        session().endNodeDrag();
+        QVERIFY(QLineF(session().nodePath().contours[0].nodes[0].point, first + QPointF(10, 5)).length() < 1);
+        // Escape drops a path being drawn.
+        window_->selectTool(Tool::Pen);
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, at(QPointF(20, 20)));
+        QVERIFY(session().penDraft());
+        QTest::keyClick(canvas, Qt::Key_Escape);
+        QVERIFY(!session().penDraft());
+        window_->selectTool(Tool::Move);
+    }
+
     void shapeToolDrawsAndEditsShapes() {
         window_->canvas()->fit(true);
         window_->selectTool(Tool::Shape);

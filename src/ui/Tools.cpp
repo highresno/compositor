@@ -27,6 +27,10 @@ const QList<ToolInfo>& railTools() {
          QStringLiteral("Drag to draw · Drag ends to adjust · Shift 45° · 1–0 opacity · Enter apply · Escape cancel")},
         {Tool::Shape, Icon::ToolShape, QStringLiteral("Shape"), QStringLiteral("Shape (U) · Shift-U switches Rectangle/Ellipse"), QKeySequence(Qt::Key_U),
          QStringLiteral("Drag to draw a shape on a new layer · Shift square · Alt from center · Shift-U or Tab for the next shape · Escape cancel · Space to pan")},
+        {Tool::Pen, Icon::ToolPen, QStringLiteral("Pen"), QStringLiteral("Pen (P)"), QKeySequence(Qt::Key_P),
+         QStringLiteral("Click for corners · Drag for curves · Alt-drag breaks the handle · Shift 45° · Click the first point to close · Enter finish · Escape cancel")},
+        {Tool::Node, Icon::ToolNode, QStringLiteral("Node"), QStringLiteral("Node (A)"), QKeySequence(Qt::Key_A),
+         QStringLiteral("Click a path to edit · Drag points and handles · Shift add to selection · Double-click a segment to add a point · Alt-click a point for corner or curve · Delete removes points")},
         {Tool::Type, Icon::ToolType, QStringLiteral("Type"), QStringLiteral("Type (T)"), QKeySequence(Qt::Key_T),
          QStringLiteral("Drag a text box · Click text to edit · Drag box handles to resize · Ctrl+Enter finish · Escape cancel")},
         {Tool::Eyedropper, Icon::ToolEyedropper, QStringLiteral("Eyedropper"), QStringLiteral("Eyedropper (I)"), QKeySequence(Qt::Key_I),
@@ -40,7 +44,7 @@ const QList<ToolInfo>& railTools() {
 }
 
 const ToolInfo& toolInfo(Tool tool) {
-    static const ToolInfo idle{Tool::Idle, Icon::ToolMove, QStringLiteral("Select a tool"), QString(), QKeySequence(Qt::Key_A),
+    static const ToolInfo idle{Tool::Idle, Icon::ToolMove, QStringLiteral("Select a tool"), QString(), QKeySequence(),
                                QStringLiteral("No tool selected · Press a tool's key to pick one · Space to pan")};
     for (const ToolInfo& info : railTools())
         if (info.tool == tool) return info;

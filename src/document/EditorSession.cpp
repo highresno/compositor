@@ -458,6 +458,10 @@ void EditorSession::setActiveLayer(const QUuid& id) {
     blendPreview_.reset();
     document_->activeLayerID = id;
     if (!selected_.contains(id)) selected_.clear();
+    if (!selectedNodes_.isEmpty()) {
+        selectedNodes_.clear();
+        emit vectorChanged();
+    }
     if (maskTarget_ != id) maskTarget_ = QUuid();
     emit activeLayerChanged();
 }
@@ -485,6 +489,10 @@ Document EditorSession::displayDocument() const {
                 else if (style->strokeWidth > 0) style->setStroke(style->strokeWidth, colorPicker_->color());
                 layer->image = shapeImage(*style, layer->image.size());
             }
+    // Points being dragged with the Node tool redraw the path as it goes.
+    if (nodeDrag_)
+        if (Layer* layer = shown.layer(nodeDrag_->layerID))
+            if (const auto object = liveVector(*layer)) placeVector(*layer, nodeDrag_->path, object->style, layer->transform);
     if (brush_)
         if (Layer* layer = shown.layer(brush_->layerID())) {
             if (brush_->isMask()) {

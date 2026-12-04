@@ -4,6 +4,9 @@
     <file>theme/tokens.json</file>
     <file>theme/app.qss</file>
     <file>icons/tabler/map.json</file>
+    <file>icons/tabler/vector-bezier-2.svg</file>
+    <file>icons/tabler/pointer.svg</file>
+    <file>icons/tabler/vector.svg</file>
     <file>icons/tabler/player-play.svg</file>
     <file>icons/tabler/player-pause.svg</file>
     <file>icons/tabler/printer.svg</file>

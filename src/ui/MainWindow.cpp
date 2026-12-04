@@ -1563,7 +1563,7 @@ void MainWindow::buildMenus() {
     });
     addAction(eraser);
     auto* none = new QAction(tr("No Tool"), this);
-    none->setShortcut(QKeySequence(Qt::Key_A));
+    none->setShortcut(QKeySequence() /* A is the Node tool now, as in vector apps; assignable in Keyboard Shortcuts */);
     connect(none, &QAction::triggered, this, [this] { selectTool(Tool::Idle); });
     addAction(none);
     shortcuts_.attach(this);

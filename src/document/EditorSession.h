@@ -16,6 +16,7 @@
 #include "document/MagicWand.h"
 #include "document/Gradient.h"
 #include "document/Shape.h"
+#include "document/Vector.h"
 #include "document/Retouch.h"
 #include "document/Text.h"
 #include "document/History.h"
@@ -371,6 +372,54 @@ public:
     // The Color Picker on the fill (the selected shape's, or the next shape's) or the stroke.
     void openShapeFillPicker();
     void openShapeStrokePicker();
+    // MARK: Pen and Node (vector paths, Vector.h). The Pen draws a path a point at a time on a new vector layer (or
+    // adds to the selected one); the Node tool moves the points and handles of the selected vector layer.
+    struct PenDraft {
+        VectorPath path;   // Document pixels; the contour being drawn is the last.
+        QUuid layerID;     // Adding a contour to this vector layer; null for a new layer.
+        bool dragging = false;
+        QPointF hover;     // Where the next segment would go, for the preview.
+    };
+    const std::optional<PenDraft>& penDraft() const { return penDraft_; }
+    const VectorStyle& penStyle() const { return penStyle_; }
+    void setPenStyle(const VectorStyle& style); // vectorChanged
+    // A press: a new point, or a click on the first point closes the contour (and finishes it).
+    void penPress(QPointF point, double closeTolerance);
+    // Dragging out of a press pulls the new point's handles, mirrored; `breakHandle` (Alt) moves only the outgoing one.
+    void penDrag(QPointF point, bool breakHandle);
+    void penRelease();
+    void penHover(QPointF point);
+    void finishPen(); // Enter, or another tool: the path becomes a layer ("Path 1") or joins the one it was added to.
+    void cancelPen(); // Escape: the path being drawn is dropped.
+
+    // Which part of a path: an anchor, or one of its handles.
+    struct NodeRef {
+        enum class Part { Anchor, In, Out };
+        int contour = -1, node = -1;
+        Part part = Part::Anchor;
+        friend bool operator==(const NodeRef&, const NodeRef&) = default;
+    };
+    // The vector layer the Node tool edits: the active layer, when it is one.
+    const Layer* nodeLayer() const;
+    // That layer's path in document pixels, with a drag under way.
+    VectorPath nodePath() const;
+    const QList<NodeRef>& selectedNodes() const { return selectedNodes_; }
+    void setSelectedNodes(const QList<NodeRef>& nodes); // vectorChanged
+    // The anchor or handle at `point` (handles only of selected anchors), within `tolerance` document pixels.
+    std::optional<NodeRef> nodeAt(QPointF point, double tolerance) const;
+    // A press on an anchor or handle: selects it (Shift adds) and starts dragging; a press elsewhere on the layer's
+    // path drags it whole; anywhere else clears the selection. Returns whether something is being dragged.
+    bool beginNodeDrag(QPointF point, double tolerance, bool add);
+    void dragNodes(QPointF point, bool breakHandles);
+    void endNodeDrag(); // "Edit Path", one undo step.
+    // A point on a segment near `point`, splitting it where it is without changing its shape. "Add Point".
+    bool insertNodeAt(QPointF point, double tolerance);
+    void deleteSelectedNodes();                  // "Delete Points"; a contour left with fewer than 2 goes.
+    void setSelectedNodeKind(NodeKind kind);     // "Corner" drops the handles; "Smooth" and "Symmetric" pull them out.
+    void toggleNodeKindAt(const NodeRef& node);  // Alt-click: a corner becomes smooth, a curve a corner.
+    // Makes a vector layer of `path` (document pixels) with `style`, above the active layer. Returns its id.
+    QUuid addVectorLayer(const VectorPath& path, const VectorStyle& style, const QString& name);
+
     // MARK: Type (TypeTool.swift): a click starts point text, a drag a paragraph box, a click on text edits it. The
     // draft is typed on the canvas and becomes (or redraws) a text layer when it's done.
     struct TextDraft {
@@ -863,6 +912,7 @@ signals:
     void wandModeChanged();
     void gradientChanged(); // The settings, or a gradient started, moved or ended.
     void shapeChanged();    // The kind, the settings, or the draft.
+    void vectorChanged();   // The Pen's draft or style, or the Node tool's selection or drag.
     void textChanged();     // A draft began or ended, or its style changed from outside the editor.
     void textDraftEdited(); // The editor changed the draft.
     void cameraRawReadoutChanged();
@@ -911,6 +961,27 @@ private:
     ShapeKind shapeKind_ = ShapeKind::Rectangle;
     ShapeToolSettings shapeSettings_;
     std::optional<ShapeDraft> shapeDraft_;
+    std::optional<PenDraft> penDraft_;
+    VectorStyle penStyle_ = [] {
+        VectorStyle style;
+        VectorStroke stroke;
+        stroke.paint = VectorPaint::solid(Qt::black);
+        stroke.width = 2;
+        stroke.cap = Qt::RoundCap;
+        stroke.join = Qt::RoundJoin;
+        style.strokes.append(stroke);
+        return style;
+    }();
+    QList<NodeRef> selectedNodes_;
+    struct NodeDrag {
+        QUuid layerID;
+        VectorPath start, path;  // Document pixels, before and as dragged.
+        QPointF from;
+        std::optional<NodeRef> handle; // Dragging one handle; otherwise the selected anchors (or the whole path).
+        bool whole = false;
+    };
+    std::optional<NodeDrag> nodeDrag_;
+    void storeNodePath(const QUuid& layerID, const VectorPath& path, const QString& label);
     // The fill last picked in the bar, and the foreground it was picked under: the next shape's fill until that changes.
     std::optional<std::pair<QColor, QColor>> shapeFillChoice_;
     QUuid shapeStyleEditLayerID_;

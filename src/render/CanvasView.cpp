@@ -16,6 +16,7 @@
 #include <QTabletEvent>
 #include <QApplication>
 #include <QPainter>
+#include <QPainterPathStroker>
 #include <QPainterPath>
 #include <QWheelEvent>
 #include <QDateTime>
@@ -30,6 +31,14 @@ namespace pe {
 namespace {
 
 double token(const char* key) { return Theme::size(QString::fromLatin1(key)); }
+
+// `to` turned to the nearest 45° around `from`, as Shift does.
+QPointF constrainedTo45(QPointF from, QPointF to) {
+    const QPointF d = to - from;
+    const double angle = std::round(std::atan2(d.y(), d.x()) / (std::numbers::pi / 4)) * (std::numbers::pi / 4);
+    const double length = std::hypot(d.x(), d.y());
+    return from + QPointF(std::cos(angle), std::sin(angle)) * length;
+}
 
 // Drawn over the canvas (and over the GPU surface): the Move tool's box and handles, snap lines and the drag's size
 // label (TransformOverlay.swift). It never takes the mouse.
@@ -58,6 +67,7 @@ protected:
         paintFilterHandles(painter);
         paintGradientLine(painter);
         paintShapeDraft(painter);
+        paintVectorOverlay(painter);
         if (const auto box = canvas_->typeBox()) {
             QPen pen(Theme::color(QStringLiteral("color.accent")), 1, Qt::DashLine);
             painter.setPen(pen);
@@ -338,6 +348,76 @@ private:
         paintShape(painter, draft->style, rect.normalized(), scale);
     }
 
+    // The Pen's path as it's drawn, with the segment to the pointer; the Node tool's path with its points and the
+    // selected points' handles (Affinity's look: hollow squares, filled when selected, round handle ends).
+    void paintVectorOverlay(QPainter& painter) {
+        const QColor accent = Theme::color(QStringLiteral("color.accent"));
+        const QColor halo = Theme::color(QStringLiteral("color.overlay.haloSoft"));
+        const QColor fillColor = Theme::color(QStringLiteral("color.overlay.handleFill"));
+        const double side = token("size.vector.node");
+        const QTransform toView = QTransform::fromScale(canvas_->viewport().zoom(), canvas_->viewport().zoom()) *
+                                  QTransform::fromTranslate(canvas_->viewPoint(QPointF(0, 0)).x(), canvas_->viewPoint(QPointF(0, 0)).y());
+        const auto outline = [&](const QPainterPath& path) {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(halo, 3));
+            painter.drawPath(path);
+            painter.setPen(QPen(accent, 1.25));
+            painter.drawPath(path);
+        };
+        const auto anchor = [&](QPointF p, bool selected) {
+            const QPointF v = toView.map(p);
+            painter.setPen(QPen(accent, 1.25));
+            painter.setBrush(selected ? QBrush(accent) : QBrush(fillColor));
+            painter.drawRect(QRectF(v.x() - side / 2, v.y() - side / 2, side, side));
+        };
+        const auto handle = [&](QPointF at, QPointF end) {
+            const QPointF a = toView.map(at), e = toView.map(end);
+            painter.setPen(QPen(accent, 1));
+            painter.drawLine(a, e);
+            painter.setBrush(fillColor);
+            painter.drawEllipse(e, side / 2 - 0.5, side / 2 - 0.5);
+        };
+        if (const auto& pen = session->penDraft()) {
+            outline(toView.map(pen->path.painterPath()));
+            const VectorContour& last = pen->path.contours.last();
+            if (!last.nodes.isEmpty() && !pen->dragging) {
+                // The next segment, curving as the last point's handle says.
+                const VectorNode& end = last.nodes.last();
+                QPainterPath next;
+                next.moveTo(end.point);
+                if (end.hasOut()) next.cubicTo(end.out, pen->hover, pen->hover);
+                else next.lineTo(pen->hover);
+                painter.setBrush(Qt::NoBrush);
+                painter.setPen(QPen(accent, 1, Qt::DashLine));
+                painter.drawPath(toView.map(next));
+            }
+            for (const VectorNode& node : last.nodes) {
+                if (&node == &last.nodes.last()) {
+                    if (node.hasIn()) handle(node.point, node.in);
+                    if (node.hasOut()) handle(node.point, node.out);
+                }
+                anchor(node.point, &node == &last.nodes.last());
+            }
+            return;
+        }
+        if (canvas_->tool() != Tool::Node) return;
+        const VectorPath path = session->nodePath();
+        if (path.isEmpty()) return;
+        outline(toView.map(path.painterPath()));
+        using Part = EditorSession::NodeRef::Part;
+        const auto& selected = session->selectedNodes();
+        for (int c = 0; c < path.contours.size(); ++c)
+            for (int i = 0; i < path.contours[c].nodes.size(); ++i) {
+                const VectorNode& node = path.contours[c].nodes[i];
+                const bool on = selected.contains(EditorSession::NodeRef{c, i, Part::Anchor});
+                if (on && node.hasIn()) handle(node.point, node.in);
+                if (on && node.hasOut()) handle(node.point, node.out);
+            }
+        for (int c = 0; c < path.contours.size(); ++c)
+            for (int i = 0; i < path.contours[c].nodes.size(); ++i)
+                anchor(path.contours[c].nodes[i].point, selected.contains(EditorSession::NodeRef{c, i, Part::Anchor}));
+    }
+
     // The pending gradient's line, its ends filled with their colors over gray; radial, a faint rim where it ends.
     void paintGradientLine(QPainter& painter) {
         const auto& line = session->gradientEdit();
@@ -559,6 +639,8 @@ void CanvasView::setTool(Tool tool) {
     cropDrag_.reset();
     cropSnap_.reset();
     if (session_ && tool_ == Tool::Crop && tool != Tool::Crop) session_->cancelCrop();
+    if (session_ && tool != Tool::Pen) session_->finishPen();
+    if (session_ && tool != Tool::Node) session_->endNodeDrag();
     tool_ = tool;
     if (session_ && tool_ == Tool::Crop) session_->startCrop();
     updateCursor();
@@ -661,6 +743,7 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::selectionDraftChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::gradientChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::shapeChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::vectorChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::textChanged, this, &CanvasView::syncTextEditor);
         connect(session_, &EditorSession::textDraftEdited, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::cropChanged, overlay_, qOverload<>(&QWidget::update));
@@ -982,6 +1065,42 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         session_->beginShape(documentPoint(event->position()));
         shapeDragging_ = session_->shapeDraft().has_value();
     }
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Pen && session_ && session_->canEditLayers()) {
+        QPointF point = documentPoint(event->position());
+        const auto& draft = session_->penDraft();
+        if ((event->modifiers() & Qt::ShiftModifier) && draft && !draft->path.contours.last().nodes.isEmpty())
+            point = constrainedTo45(draft->path.contours.last().nodes.last().point, point);
+        session_->penPress(point, token("size.vector.hit") / viewport().zoom());
+        penDragging_ = session_->penDraft().has_value();
+        overlay_->update();
+    }
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Node && session_) {
+        const QPointF point = documentPoint(event->position());
+        const double tolerance = token("size.vector.hit") / viewport().zoom();
+        // Alt-click on a point turns a corner into a curve and back.
+        if (event->modifiers() & Qt::AltModifier)
+            if (const auto hit = session_->nodeAt(point, tolerance); hit && hit->part == EditorSession::NodeRef::Part::Anchor) {
+                session_->toggleNodeKindAt(*hit);
+                overlay_->update();
+                return;
+            }
+        nodeDragging_ = session_->beginNodeDrag(point, tolerance, event->modifiers() & Qt::ShiftModifier);
+        // A press on another layer's pixels picks that layer, as the Move tool would.
+        if (!nodeDragging_)
+            for (auto it = session_->document()->layers.crbegin(); it != session_->document()->layers.crend(); ++it) {
+                if (!session_->document()->isEffectivelyVisible(*it) || !liveVector(*it)) continue;
+                const QPainterPath path = documentPath(*it).painterPath();
+                QPainterPathStroker near;
+                near.setWidth(tolerance * 2);
+                if (!path.contains(point) && !near.createStroke(path).contains(point)) continue;
+                if (it->id != session_->document()->activeLayerID) {
+                    session_->setActiveLayer(it->id);
+                    nodeDragging_ = session_->beginNodeDrag(point, tolerance, false);
+                }
+                break;
+            }
+        overlay_->update();
+    }
 }
 
 // Grabs an end of the pending line, or starts a new line at the pointer.
@@ -1004,6 +1123,14 @@ void CanvasView::beginGradientDrag(QPointF point) {
 }
 
 void CanvasView::mouseDoubleClickEvent(QMouseEvent* event) {
+    // The Node tool: a double-click on a segment adds a point there.
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Node && session_) {
+        if (nodeDragging_) session_->endNodeDrag(), nodeDragging_ = false;
+        if (session_->insertNodeAt(documentPoint(event->position()), token("size.vector.hit") / viewport().zoom())) {
+            overlay_->update();
+            return;
+        }
+    }
     // A double-click closes the Polygonal Lasso's outline.
     if (event->button() == Qt::LeftButton && isSelectionTool() && session_ && session_->lassoDraft() &&
         session_->lassoDraft()->kind == OutlineKind::Polygonal) {
@@ -1068,6 +1195,26 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
     }
     if (typePress_) {
         typePointer_ = event->position();
+        overlay_->update();
+        return;
+    }
+    if (tool_ == Tool::Pen && session_ && session_->penDraft()) {
+        QPointF point = documentPoint(event->position());
+        const auto& draft = session_->penDraft();
+        if (penDragging_ && (event->buttons() & Qt::LeftButton)) {
+            const QPointF anchor = draft->path.contours.last().nodes.last().point;
+            if (event->modifiers() & Qt::ShiftModifier) point = constrainedTo45(anchor, point);
+            session_->penDrag(point, event->modifiers() & Qt::AltModifier);
+        } else {
+            if ((event->modifiers() & Qt::ShiftModifier) && !draft->path.contours.last().nodes.isEmpty())
+                point = constrainedTo45(draft->path.contours.last().nodes.last().point, point);
+            session_->penHover(point);
+        }
+        overlay_->update();
+        return;
+    }
+    if (nodeDragging_ && session_ && (event->buttons() & Qt::LeftButton)) {
+        session_->dragNodes(documentPoint(event->position()), event->modifiers() & Qt::AltModifier);
         overlay_->update();
         return;
     }
@@ -1242,6 +1389,18 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
             session_->beginText(documentPoint(from));
         return;
     }
+    if (penDragging_ && event->button() == Qt::LeftButton) {
+        penDragging_ = false;
+        if (session_) session_->penRelease();
+        overlay_->update();
+        return;
+    }
+    if (nodeDragging_ && event->button() == Qt::LeftButton) {
+        nodeDragging_ = false;
+        if (session_) session_->endNodeDrag();
+        overlay_->update();
+        return;
+    }
     if (shapeDragging_ && event->button() == Qt::LeftButton) {
         shapeDragging_ = false;
         dragLabel_.clear();
@@ -1340,6 +1499,33 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         if (session_) session_->cancelGuideDrag();
         updateCursor();
         return;
+    }
+    // The Pen: Enter keeps the path, Escape drops it.
+    if (session_ && session_->penDraft()) {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            session_->finishPen();
+            overlay_->update();
+            return;
+        }
+        if (event->key() == Qt::Key_Escape) {
+            penDragging_ = false;
+            session_->cancelPen();
+            overlay_->update();
+            return;
+        }
+    }
+    // The Node tool: Delete removes the selected points, Escape deselects them.
+    if (tool_ == Tool::Node && session_ && !session_->selectedNodes().isEmpty()) {
+        if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
+            session_->deleteSelectedNodes();
+            overlay_->update();
+            return;
+        }
+        if (event->key() == Qt::Key_Escape) {
+            session_->setSelectedNodes({});
+            overlay_->update();
+            return;
+        }
     }
     if (event->key() == Qt::Key_Escape && shapeDragging_) {
         shapeDragging_ = false;

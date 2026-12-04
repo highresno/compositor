@@ -127,6 +127,7 @@ void EditorSession::commitTransform() {
                     if (Layer* layer = doc.layer(it.key()); layer && moved.isValid()) {
                         moveLayer(*layer, moved);
                         redrawScaledShape(*layer);
+                        redrawVector(*layer);
                     }
                 }
             });
@@ -140,6 +141,7 @@ void EditorSession::commitTransform() {
                 if (Layer* layer = doc.layer(edit.layerID)) {
                     moveLayer(*layer, edit.draft);
                     redrawScaledShape(*layer);
+                    redrawVector(*layer);
                 }
             });
         }

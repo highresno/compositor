@@ -31,6 +31,7 @@ public:
 
     void setSession(EditorSession* session);
     void setTool(Tool tool);
+    Tool tool() const { return tool_; }
     const Viewport& viewport() const { return viewport_; }
 
     void fit(bool enlarging);
@@ -198,6 +199,8 @@ private:
     bool cameraRawDrag_ = false;
     std::optional<bool> gradientDrag_;
     bool shapeDragging_ = false;
+    bool penDragging_ = false;  // Pulling out the handles of the Pen's new point.
+    bool nodeDragging_ = false; // Dragging points, a handle or the whole path with the Node tool.
     // The Type tool: a press, and the box a drag from it draws; the editor while text is typed.
     std::optional<QPointF> typePress_;
     QPointF typePointer_;

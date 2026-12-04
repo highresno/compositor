@@ -1,0 +1,418 @@
+#include "document/EditorSession.h"
+
+#include <QLineF>
+#include <QSet>
+
+#include <cmath>
+
+// The Pen and Node tools (Vector.h): drawing Bézier paths onto vector layers and editing their points.
+namespace pe {
+
+namespace {
+
+using Part = EditorSession::NodeRef::Part;
+
+QPointF lerp(QPointF a, QPointF b, double t) { return a + (b - a) * t; }
+
+// A cubic's point at t.
+QPointF cubicAt(QPointF p0, QPointF p1, QPointF p2, QPointF p3, double t) {
+    const QPointF a = lerp(p0, p1, t), b = lerp(p1, p2, t), c = lerp(p2, p3, t);
+    return lerp(lerp(a, b, t), lerp(b, c, t), t);
+}
+
+// The segment from node i to the next (wrapping when closed); none past the end of an open contour.
+bool segmentEnds(const VectorContour& contour, int i, int& j) {
+    j = i + 1;
+    if (j >= contour.nodes.size()) {
+        if (!contour.closed || contour.nodes.size() < 2) return false;
+        j = 0;
+    }
+    return true;
+}
+
+// The nearest point on any segment of `path`: its contour, segment start, parameter and distance.
+struct Nearest {
+    int contour = -1, node = -1;
+    double t = 0, distance = std::numeric_limits<double>::infinity();
+    QPointF point;
+};
+Nearest nearestOnPath(const VectorPath& path, QPointF target) {
+    Nearest best;
+    for (int c = 0; c < path.contours.size(); ++c) {
+        const VectorContour& contour = path.contours[c];
+        for (int i = 0; i < contour.nodes.size(); ++i) {
+            int j;
+            if (!segmentEnds(contour, i, j)) continue;
+            const VectorNode &a = contour.nodes[i], &b = contour.nodes[j];
+            // Sample, then refine around the best sample.
+            const int steps = 48;
+            double bestT = 0, bestD = std::numeric_limits<double>::infinity();
+            for (int k = 0; k <= steps; ++k) {
+                const double t = double(k) / steps;
+                const double d = QLineF(cubicAt(a.point, a.out, b.in, b.point, t), target).length();
+                if (d < bestD) bestD = d, bestT = t;
+            }
+            for (double step = 0.5 / steps; step > 1e-5; step /= 2)
+                for (double t : {bestT - step, bestT + step}) {
+                    if (t < 0 || t > 1) continue;
+                    const double d = QLineF(cubicAt(a.point, a.out, b.in, b.point, t), target).length();
+                    if (d < bestD) bestD = d, bestT = t;
+                }
+            if (bestD < best.distance) best = {c, i, bestT, bestD, cubicAt(a.point, a.out, b.in, b.point, bestT)};
+        }
+    }
+    return best;
+}
+
+QPointF& partOf(VectorNode& node, Part part) {
+    return part == Part::In ? node.in : part == Part::Out ? node.out : node.point;
+}
+
+// The other handle follows one being dragged: mirrored for symmetric nodes, along the same line for smooth ones.
+void followHandle(VectorNode& node, Part moved) {
+    if (node.kind == NodeKind::Sharp) return;
+    const QPointF dragged = moved == Part::In ? node.in : node.out;
+    QPointF& other = moved == Part::In ? node.out : node.in;
+    const QPointF away = node.point - dragged;
+    const double length = std::hypot(away.x(), away.y());
+    if (length < 1e-9) return;
+    if (node.kind == NodeKind::Symmetric) other = node.point + away;
+    else {
+        const double keep = QLineF(node.point, other).length();
+        other = node.point + away / length * (keep > 1e-9 ? keep : length);
+    }
+}
+
+QPointF constrained45(QPointF from, QPointF to) {
+    const QPointF d = to - from;
+    const double angle = std::round(std::atan2(d.y(), d.x()) / (M_PI / 4)) * (M_PI / 4);
+    const double length = std::hypot(d.x(), d.y());
+    return from + QPointF(std::cos(angle), std::sin(angle)) * length;
+}
+
+QString nextName(const Document& document, const QString& base) {
+    QSet<QString> names;
+    for (const Layer& layer : document.layers) names.insert(layer.name);
+    int number = 1;
+    while (names.contains(base + QLatin1Char(' ') + QString::number(number))) ++number;
+    return base + QLatin1Char(' ') + QString::number(number);
+}
+
+} // namespace
+
+// MARK: Pen
+
+void EditorSession::setPenStyle(const VectorStyle& style) {
+    penStyle_ = style;
+    emit vectorChanged();
+}
+
+void EditorSession::penPress(QPointF point, double closeTolerance) {
+    if (!document_ || !canEditLayers()) return;
+    if (!penDraft_) {
+        penDraft_ = PenDraft();
+        // Adding to the selected vector layer keeps its style; otherwise a new layer gets the Pen's.
+        if (const Layer* layer = activeLayer(); layer && liveVector(*layer)) {
+            penDraft_->layerID = layer->id;
+            penDraft_->path = documentPath(*layer);
+        }
+        penDraft_->path.contours.append(VectorContour());
+    }
+    VectorContour& contour = penDraft_->path.contours.last();
+    // A click on the first point closes the contour.
+    if (contour.nodes.size() > 1 && QLineF(contour.nodes.first().point, point).length() <= closeTolerance) {
+        contour.closed = true;
+        penDraft_->dragging = false;
+        emit vectorChanged();
+        finishPen();
+        return;
+    }
+    contour.nodes.append(VectorNode{point, point, point});
+    penDraft_->dragging = true;
+    penDraft_->hover = point;
+    emit vectorChanged();
+}
+
+void EditorSession::penDrag(QPointF point, bool breakHandle) {
+    if (!penDraft_ || !penDraft_->dragging || penDraft_->path.contours.last().nodes.isEmpty()) return;
+    VectorNode& node = penDraft_->path.contours.last().nodes.last();
+    node.out = point;
+    if (breakHandle) node.kind = NodeKind::Sharp;
+    else {
+        node.in = node.point * 2 - point;
+        node.kind = NodeKind::Symmetric;
+    }
+    penDraft_->hover = point;
+    emit vectorChanged();
+}
+
+void EditorSession::penRelease() {
+    if (!penDraft_) return;
+    penDraft_->dragging = false;
+    emit vectorChanged();
+}
+
+void EditorSession::penHover(QPointF point) {
+    if (!penDraft_ || penDraft_->dragging) return;
+    penDraft_->hover = point;
+    emit vectorChanged();
+}
+
+void EditorSession::cancelPen() {
+    if (!penDraft_) return;
+    penDraft_.reset();
+    emit vectorChanged();
+}
+
+void EditorSession::finishPen() {
+    if (!penDraft_) return;
+    PenDraft draft = *penDraft_;
+    penDraft_.reset();
+    emit vectorChanged();
+    // A contour of one point is no path.
+    if (!draft.path.contours.isEmpty() && draft.path.contours.last().nodes.size() < 2) draft.path.contours.removeLast();
+    if (draft.path.isEmpty() || !document_) return;
+    if (!draft.layerID.isNull() && document_->layer(draft.layerID)) {
+        storeNodePath(draft.layerID, draft.path, QStringLiteral("Add Path"));
+        return;
+    }
+    addVectorLayer(draft.path, penStyle_, nextName(*document_, QStringLiteral("Path")));
+}
+
+QUuid EditorSession::addVectorLayer(const VectorPath& path, const VectorStyle& style, const QString& name) {
+    if (!document_ || !canEditLayers() || path.isEmpty()) return {};
+    Layer made;
+    if (!placeVector(made, path, style)) return {};
+    if (qint64(made.image.width()) * made.image.height() > qint64(DocumentLimits::maxSide) * DocumentLimits::maxSide) {
+        emit paintRefused(tr("That path is too large."));
+        return {};
+    }
+    beginEdit(name.section(QLatin1Char(' '), 0, 0));
+    addPixelLayer(made.image, made.transform.origin.toPoint(), name.section(QLatin1Char(' '), 0, 0), false);
+    QUuid id;
+    if (const Layer* added = activeLayer()) {
+        id = added->id;
+        edit(name, [&](Document& doc) {
+            Layer* layer = doc.layer(id);
+            layer->name = name;
+            layer->image = made.image;
+            layer->transform = made.transform;
+            layer->extra.insert(QStringLiteral("vector"), made.extra.value(QStringLiteral("vector")));
+            layer->liveImageKey = layer->image.cacheKey();
+        });
+    }
+    endEdit();
+    return id;
+}
+
+// MARK: Node
+
+const Layer* EditorSession::nodeLayer() const {
+    const Layer* layer = activeLayer();
+    return layer && liveVector(*layer) ? layer : nullptr;
+}
+
+VectorPath EditorSession::nodePath() const {
+    const Layer* layer = nodeLayer();
+    if (!layer) return {};
+    if (nodeDrag_ && nodeDrag_->layerID == layer->id) return nodeDrag_->path;
+    return documentPath(*layer);
+}
+
+void EditorSession::setSelectedNodes(const QList<NodeRef>& nodes) {
+    if (selectedNodes_ == nodes) return;
+    selectedNodes_ = nodes;
+    emit vectorChanged();
+}
+
+std::optional<EditorSession::NodeRef> EditorSession::nodeAt(QPointF point, double tolerance) const {
+    const VectorPath path = nodePath();
+    std::optional<NodeRef> best;
+    double bestDistance = tolerance;
+    const auto consider = [&](QPointF p, NodeRef ref) {
+        const double d = QLineF(p, point).length();
+        if (d <= bestDistance) bestDistance = d, best = ref;
+    };
+    // Handles first, of selected anchors only, so a handle over its anchor can still be taken.
+    for (const NodeRef& selected : selectedNodes_) {
+        if (selected.part != Part::Anchor || selected.contour >= path.contours.size()) continue;
+        const VectorContour& contour = path.contours[selected.contour];
+        if (selected.node >= contour.nodes.size()) continue;
+        const VectorNode& node = contour.nodes[selected.node];
+        if (node.hasIn()) consider(node.in, {selected.contour, selected.node, Part::In});
+        if (node.hasOut()) consider(node.out, {selected.contour, selected.node, Part::Out});
+    }
+    if (best) return best;
+    for (int c = 0; c < path.contours.size(); ++c)
+        for (int i = 0; i < path.contours[c].nodes.size(); ++i) consider(path.contours[c].nodes[i].point, {c, i, Part::Anchor});
+    return best;
+}
+
+bool EditorSession::beginNodeDrag(QPointF point, double tolerance, bool add) {
+    const Layer* layer = nodeLayer();
+    if (!layer) return false;
+    const VectorPath path = documentPath(*layer);
+    NodeDrag drag{layer->id, path, path, point, std::nullopt, false};
+    if (const auto hit = nodeAt(point, tolerance)) {
+        if (hit->part != Part::Anchor) drag.handle = hit;
+        else if (add) {
+            QList<NodeRef> nodes = selectedNodes_;
+            if (nodes.contains(*hit)) nodes.removeAll(*hit);
+            else nodes.append(*hit);
+            setSelectedNodes(nodes);
+        } else if (!selectedNodes_.contains(*hit)) setSelectedNodes({*hit});
+    } else if (nearestOnPath(path, point).distance <= tolerance || path.painterPath().contains(point)) {
+        drag.whole = true;
+    } else {
+        setSelectedNodes({});
+        return false;
+    }
+    nodeDrag_ = drag;
+    emit vectorChanged();
+    return true;
+}
+
+void EditorSession::dragNodes(QPointF point, bool breakHandles) {
+    if (!nodeDrag_) return;
+    NodeDrag& drag = *nodeDrag_;
+    drag.path = drag.start;
+    const QPointF delta = point - drag.from;
+    if (drag.handle) {
+        const NodeRef h = *drag.handle;
+        if (h.contour < drag.path.contours.size() && h.node < drag.path.contours[h.contour].nodes.size()) {
+            VectorNode& node = drag.path.contours[h.contour].nodes[h.node];
+            partOf(node, h.part) += delta;
+            if (breakHandles) node.kind = NodeKind::Sharp;
+            followHandle(node, h.part);
+        }
+    } else {
+        for (int c = 0; c < drag.path.contours.size(); ++c)
+            for (int i = 0; i < drag.path.contours[c].nodes.size(); ++i)
+                if (drag.whole || selectedNodes_.contains(NodeRef{c, i, Part::Anchor})) {
+                    VectorNode& node = drag.path.contours[c].nodes[i];
+                    node.point += delta;
+                    node.in += delta;
+                    node.out += delta;
+                }
+    }
+    emit vectorChanged();
+    emit documentChanged();
+}
+
+void EditorSession::endNodeDrag() {
+    if (!nodeDrag_) return;
+    const NodeDrag drag = *nodeDrag_;
+    nodeDrag_.reset();
+    if (!(drag.path == drag.start)) storeNodePath(drag.layerID, drag.path, QStringLiteral("Edit Path"));
+    emit vectorChanged();
+    emit documentChanged();
+}
+
+void EditorSession::storeNodePath(const QUuid& layerID, const VectorPath& path, const QString& label) {
+    const Layer* layer = document_ ? document_->layer(layerID) : nullptr;
+    const auto object = layer ? liveVector(*layer) : std::nullopt;
+    if (!object) return;
+    if (path.isEmpty()) {
+        // No points left: the layer goes, as an empty path would draw nothing.
+        edit(label, [&](Document& doc) { doc.layers.removeAt(doc.indexOf(layerID)); });
+        selectedNodes_.clear();
+        return;
+    }
+    Layer placed = *layer;
+    if (!placeVector(placed, path, object->style, layer->transform)) return;
+    edit(label, [&](Document& doc) {
+        if (Layer* target = doc.layer(layerID)) {
+            target->image = placed.image;
+            target->transform = placed.transform;
+            target->mask = placed.mask;
+            target->extra = placed.extra;
+            target->liveImageKey = target->image.cacheKey();
+        }
+    });
+}
+
+bool EditorSession::insertNodeAt(QPointF point, double tolerance) {
+    const Layer* layer = nodeLayer();
+    if (!layer) return false;
+    VectorPath path = documentPath(*layer);
+    const Nearest near = nearestOnPath(path, point);
+    if (near.contour < 0 || near.distance > tolerance) return false;
+    VectorContour& contour = path.contours[near.contour];
+    int j;
+    segmentEnds(contour, near.node, j);
+    VectorNode &a = contour.nodes[near.node], &b = contour.nodes[j];
+    const double t = near.t;
+    // De Casteljau: the two halves keep the curve exactly.
+    const QPointF p01 = lerp(a.point, a.out, t), p12 = lerp(a.out, b.in, t), p23 = lerp(b.in, b.point, t);
+    const QPointF p012 = lerp(p01, p12, t), p123 = lerp(p12, p23, t), mid = lerp(p012, p123, t);
+    const bool curved = a.hasOut() || b.hasIn();
+    VectorNode made{mid, curved ? p012 : mid, curved ? p123 : mid, curved ? NodeKind::Smooth : NodeKind::Sharp};
+    if (curved) {
+        a.out = p01;
+        b.in = p23;
+    }
+    contour.nodes.insert(near.node + 1, made);
+    storeNodePath(layer->id, path, QStringLiteral("Add Point"));
+    setSelectedNodes({NodeRef{near.contour, near.node + 1, Part::Anchor}});
+    return true;
+}
+
+void EditorSession::deleteSelectedNodes() {
+    const Layer* layer = nodeLayer();
+    if (!layer || selectedNodes_.isEmpty()) return;
+    VectorPath path = documentPath(*layer);
+    for (int c = int(path.contours.size()) - 1; c >= 0; --c) {
+        QList<VectorNode>& nodes = path.contours[c].nodes;
+        for (int i = int(nodes.size()) - 1; i >= 0; --i)
+            if (selectedNodes_.contains(NodeRef{c, i, Part::Anchor})) nodes.removeAt(i);
+        if (nodes.size() < 2) path.contours.removeAt(c);
+    }
+    const QUuid id = layer->id;
+    selectedNodes_.clear();
+    storeNodePath(id, path, QStringLiteral("Delete Points"));
+    emit vectorChanged();
+}
+
+void EditorSession::setSelectedNodeKind(NodeKind kind) {
+    const Layer* layer = nodeLayer();
+    if (!layer || selectedNodes_.isEmpty()) return;
+    VectorPath path = documentPath(*layer);
+    for (const NodeRef& ref : selectedNodes_) {
+        if (ref.part != Part::Anchor || ref.contour >= path.contours.size()) continue;
+        VectorContour& contour = path.contours[ref.contour];
+        if (ref.node >= contour.nodes.size()) continue;
+        VectorNode& node = contour.nodes[ref.node];
+        node.kind = kind;
+        if (kind == NodeKind::Sharp) {
+            node.in = node.out = node.point;
+            continue;
+        }
+        // Handles along the line between the neighbours, a third of the way to each.
+        const int n = int(contour.nodes.size());
+        const bool hasPrev = contour.closed || ref.node > 0, hasNext = contour.closed || ref.node < n - 1;
+        const QPointF prev = hasPrev ? contour.nodes[(ref.node - 1 + n) % n].point : node.point;
+        const QPointF next = hasNext ? contour.nodes[(ref.node + 1) % n].point : node.point;
+        QPointF direction = next - prev;
+        const double length = std::hypot(direction.x(), direction.y());
+        if (length < 1e-9) continue;
+        direction /= length;
+        const double back = QLineF(prev, node.point).length() / 3, ahead = QLineF(node.point, next).length() / 3;
+        const double reach = kind == NodeKind::Symmetric ? (back + ahead) / 2 : 0;
+        node.in = hasPrev ? node.point - direction * (reach > 0 ? reach : back) : node.point;
+        node.out = hasNext ? node.point + direction * (reach > 0 ? reach : ahead) : node.point;
+    }
+    storeNodePath(layer->id, path, kind == NodeKind::Sharp ? QStringLiteral("Corner Points") : QStringLiteral("Smooth Points"));
+}
+
+void EditorSession::toggleNodeKindAt(const NodeRef& ref) {
+    const VectorPath path = nodePath();
+    if (ref.contour < 0 || ref.contour >= path.contours.size() || ref.node >= path.contours[ref.contour].nodes.size()) return;
+    const VectorNode& node = path.contours[ref.contour].nodes[ref.node];
+    const QList<NodeRef> before = selectedNodes_;
+    selectedNodes_ = {NodeRef{ref.contour, ref.node, Part::Anchor}};
+    setSelectedNodeKind(node.hasIn() || node.hasOut() ? NodeKind::Sharp : NodeKind::Smooth);
+    selectedNodes_ = before.contains(selectedNodes_.first()) ? before : selectedNodes_;
+    emit vectorChanged();
+}
+
+} // namespace pe

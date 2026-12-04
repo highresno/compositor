@@ -11,7 +11,7 @@ namespace pe {
 enum class Icon {
     ToolMove, ToolMarquee, ToolMarqueeEllipse, ToolLasso, ToolLassoPolygon, ToolWand, ToolCrop, ToolBrush,
     ToolEraser, ToolSpotHealing, ToolCloneStamp, ToolBlur, ToolGradient, ToolShape, ToolType, ToolEyedropper,
-    ToolHand, ToolZoom,
+    ToolHand, ToolZoom, ToolPen, ToolNode, Paths,
     ZoomIn, ZoomOut, Add, Close, Visible, Hidden, Folder, FolderOpen, Image, Lock, Mask, Adjustment, Delete,
     ChevronDown, ChevronRight, LayerNew, FolderNew, LayerAdjustment, LayerFilter, LayerEffects, Search, FilterList,
     Link, Layers, FilterNone, PenPressure, SwapColors, SelectionExpand, SelectionContract, SelectionFeather,

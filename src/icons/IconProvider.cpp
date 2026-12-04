@@ -22,6 +22,9 @@ QString iconName(Icon icon) {
     case Icon::ToolEyedropper: return QStringLiteral("tool.eyedropper");
     case Icon::ToolHand: return QStringLiteral("tool.hand");
     case Icon::ToolZoom: return QStringLiteral("tool.zoom");
+    case Icon::ToolPen: return QStringLiteral("tool.pen");
+    case Icon::ToolNode: return QStringLiteral("tool.node");
+    case Icon::Paths: return QStringLiteral("paths");
     case Icon::ZoomIn: return QStringLiteral("zoom.in");
     case Icon::ZoomOut: return QStringLiteral("zoom.out");
     case Icon::Add: return QStringLiteral("add");
