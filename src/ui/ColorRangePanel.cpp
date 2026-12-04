@@ -168,7 +168,7 @@ void ColorRangePanel::sync() {
     }
     {
         QPainter painter(&picture);
-        painter.setPen(QColor(255, 255, 255, 51));
+        painter.setPen(Theme::color(QStringLiteral("color.preview.edge")));
         painter.drawRect(QRectF(0.5, 0.5, size.width() - 1, size.height() - 1));
     }
     preview_->setPixmap(picture);
