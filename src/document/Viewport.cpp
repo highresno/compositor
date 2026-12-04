@@ -97,6 +97,16 @@ void Viewport::centerOn(QPointF point, QSizeF documentSize) {
     translate(target - pan_);
 }
 
+void Viewport::frame(QRectF area, QSizeF documentSize, double margin) {
+    area = area.normalized();
+    if (viewSize_.width() <= 0 || viewSize_.height() <= 0 || documentSize.isEmpty() || !area.isValid()) return;
+    // A point or a line frames at the zoom a pixel-wide box would.
+    const double width = std::max(1.0, area.width()), height = std::max(1.0, area.height());
+    zoom_ = clamp(std::min(std::max(1.0, viewSize_.width() - margin) / width, std::max(1.0, viewSize_.height() - margin) / height) *
+                  backingScale_);
+    centerOn(area.center(), documentSize);
+}
+
 double Viewport::clamp(double value) const {
     return std::clamp(value, minZoom, maxZoom);
 }

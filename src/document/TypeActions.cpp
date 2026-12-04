@@ -97,7 +97,7 @@ bool EditorSession::finishText() {
         cancelText();
         return true;
     }
-    const QImage image = textImage(draft.style);
+    QImage image = textImage(draft.style);
     if (image.isNull()) {
         emit paintRefused(tr("That text is too large."));
         return false;
@@ -110,9 +110,12 @@ bool EditorSession::finishText() {
             // Keep the transformed upper-left corner and the layer's own scale, rotation and flips.
             LayerTransform transform = draft.transform.value_or(layer->transform);
             const QPointF anchor = anchorOf(transform);
-            const double scaleX = transform.size.width() / std::max(1, layer->image.width());
-            const double scaleY = transform.size.height() / std::max(1, layer->image.height());
-            transform.size = QSizeF(image.width() * scaleX, image.height() * scaleY);
+            const QSize was = textImageSize(*before), now = textImageSize(draft.style);
+            const double scaleX = transform.size.width() / std::max(1, was.width());
+            const double scaleY = transform.size.height() / std::max(1, was.height());
+            transform.size = QSizeF(now.width() * scaleX, now.height() * scaleY);
+            // Drawn at the scale it's shown, so a scaled text stays sharp.
+            if (const QImage scaled = textImage(draft.style, QSizeF(scaleX, scaleY)); !scaled.isNull()) image = scaled;
             transform.origin += anchor - anchorOf(transform);
             const QUuid id = draft.layerID;
             finishOpacityEdit();
@@ -223,8 +226,9 @@ void EditorSession::setTextBoxRect(const QRectF& rect) {
 double EditorSession::textDraftScale() const {
     if (!textDraft_ || !textDraft_->transform || !document_) return 1;
     const Layer* layer = document_->layer(textDraft_->layerID);
-    if (!layer || layer->image.width() < 1) return 1;
-    return textDraft_->transform->size.width() / layer->image.width();
+    const auto style = layer ? liveText(*layer) : std::nullopt;
+    if (!style) return 1;
+    return textDraft_->transform->size.width() / std::max(1, textImageSize(*style).width());
 }
 
 } // namespace pe

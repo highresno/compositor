@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QImage>
+#include <QPainterPath>
 #include <QJsonObject>
 #include <QList>
 #include <QSizeF>
@@ -90,7 +91,31 @@ double textTopOffset(const QTextDocument& document, const TextStyle& style, doub
 // The box: a paragraph's own size, or point text's measured size with its padding.
 QSizeF textBoxSize(const TextStyle& style);
 // The text drawn into its box, premultiplied RGBA; null when it's too large.
-QImage textImage(const TextStyle& style);
+// The text's own pixel size (its box, rounded up): the layer's size at 100%.
+QSize textImageSize(const TextStyle& style);
+// The text drawn at `scale` (image pixels per text pixel); 1 is textImageSize.
+QImage textImage(const TextStyle& style, QSizeF scale = QSizeF(1, 1));
+// How much a text layer is scaled: its placed size over its text's own (1 for other layers).
+QSizeF textScale(const Layer& layer);
+// A scaled text layer drawn again at the size it's placed, so it stays sharp, as vector layers do.
+void redrawText(Layer& layer);
+// Each letter as drawn: its outline around its own baseline origin, where that origin sits in the pixels of
+// textImage(style), how far it advances, its color and which line of its paragraph it's on.
+struct TextGlyph {
+    QPainterPath outline;
+    QPointF baseline;
+    double advance = 0;
+    QColor color;
+    int line = 0;
+};
+QList<TextGlyph> textGlyphs(const TextStyle& style);
+// The letters' outlines in the pixels of textImage(style), one filled path for each color, in the order first used.
+QList<std::pair<QColor, QPainterPath>> textOutlines(const TextStyle& style);
+// The text set on one line along `along` (document pixels), each letter standing on the path at its middle, `scale`
+// document pixels a text pixel; started by the alignment (left at the path's start, centered, or ending at its end).
+// Letters past the path's ends are left out. `colored`, when given, gets the outlines by color as well.
+QPainterPath textAlongPath(const TextStyle& style, const QPainterPath& along, double scale,
+                           QList<std::pair<QColor, QPainterPath>>* colored = nullptr);
 // A text layer's name: its first words on one line.
 QString textLayerName(const QString& content);
 

@@ -4,6 +4,7 @@
 #include "document/VectorGeometry.h"
 #include "document/VectorExport.h"
 #include "document/SvgImport.h"
+#include "document/PdfImport.h"
 #include "document/Flatten.h"
 #include "document/Artboard.h"
 #include "document/EditorSession.h"
@@ -321,6 +322,94 @@ private slots:
         QCOMPARE(session.document()->size(), QSize(int(second.right() - 10), 80));
         QCOMPARE(artboard(*session.document()->layer(boardID))->rect, QRectF(0, 0, 100, 80));
         QCOMPARE(documentPath(*named("Inside")).bounds(), QRectF(10, 10, 60, 60));
+    }
+
+    void pdfOpensAsPaths() {
+        const PdfImport::Result read = PdfImport::read(testFile(QStringLiteral("vector-sample.pdf")), QStringLiteral("Sample"));
+        QCOMPARE(read.error, QString());
+        QCOMPARE(read.pages, 2);
+        const Document& doc = read.document;
+        QCOMPARE(doc.size(), QSize(640, 400));
+        const auto named = [&](const QString& name) -> const Layer* {
+            for (const Layer& layer : doc.layers)
+                if (layer.name == name) return &layer;
+            return nullptr;
+        };
+        // Each page an artboard; Illustrator-style layers as folders, the one turned off hidden.
+        QCOMPARE(artboards(doc).size(), 2);
+        QCOMPARE(artboard(*named("Page 2"))->rect, QRectF(440, 0, 200, 300));
+        const Layer* shapes = named("Shapes");
+        const Layer* hidden = named("Hidden things");
+        QVERIFY(shapes && hidden && shapes->isGroup && hidden->isGroup);
+        QVERIFY(shapes->visible && !hidden->visible);
+        QCOMPARE(shapes->parentID, named("Page 1")->id);
+        QVERIFY(read.paths >= 8);
+        // The red rectangle and the dashed blue curve.
+        QList<const Layer*> inShapes;
+        for (const Layer& layer : doc.layers)
+            if (layer.parentID == shapes->id) inShapes.append(&layer);
+        QCOMPARE(inShapes.size(), 2);
+        QCOMPARE(documentPath(*inShapes[0]).bounds(), QRectF(20, 330, 100, 50));
+        QCOMPARE(liveVector(*inShapes[0])->style.fills.first().color, QColor(255, 0, 0));
+        const auto curve = liveVector(*inShapes[1]);
+        QVERIFY(curve->style.fills.isEmpty());
+        QCOMPARE(curve->style.strokes.size(), 1);
+        QCOMPARE(curve->style.strokes.first().width, 4.0);
+        QCOMPARE(curve->style.strokes.first().cap, Qt::RoundCap);
+        QCOMPARE(curve->style.strokes.first().dashes, QList<double>({1.5, 0.75}));
+        // Fill and stroke at once (CMYK), a clip as a vector mask, a half-transparent fill.
+        QList<const Layer*> inHidden;
+        for (const Layer& layer : doc.layers)
+            if (layer.parentID == hidden->id) inHidden.append(&layer);
+        QCOMPARE(inHidden.size(), 3);
+        const auto triangle = liveVector(*inHidden[0]);
+        QCOMPARE(triangle->style.fills.first().color, QColor(0, 0, 0));
+        QCOMPARE(triangle->style.strokes.first().paint.color, QColor(255, 0, 255));
+        QVERIFY(vectorMask(*inHidden[1]).has_value());
+        QCOMPARE(vectorMask(*inHidden[1])->bounds(), QRectF(40, 120, 80, 80));
+        QCOMPARE(liveVector(*inHidden[2])->style.fills.first().opacity, 0.5);
+        // A shading painted through a clip, and a shading pattern on page 2: gradients.
+        bool linear = false, stitched = false;
+        for (const Layer& layer : doc.layers)
+            if (const auto object = liveVector(layer); object && !object->style.fills.isEmpty() && object->style.fills.first().kind == PaintKind::Linear) {
+                const VectorPaint& paint = object->style.fills.first();
+                if (paint.stops.first().second == QColor(Qt::white) && paint.stops.last().second == QColor(Qt::black)) {
+                    linear = true;
+                    QCOMPARE(documentPath(layer).bounds(), QRectF(300, 240, 60, 60));
+                }
+                if (paint.stops.size() >= 3 && paint.stops.first().second == QColor(255, 0, 0) && paint.stops.last().second == QColor(0, 0, 255)) {
+                    stitched = true;
+                    QCOMPARE(documentPath(layer).bounds(), QRectF(460, 40, 160, 60));
+                }
+            }
+        QVERIFY(linear && stitched);
+        // The inline image as pixels, placed by its matrix.
+        const Layer* image = named("Image 1");
+        QVERIFY(image);
+        QCOMPARE(image->image.size(), QSize(2, 1));
+        QVERIFY(std::abs(image->transform.origin.x() - 320) < 0.01 && std::abs(image->transform.origin.y() - 360) < 0.01);
+        QCOMPARE(image->transform.size, QSizeF(40, 20));
+        const QImage flat = flattenDocument(doc);
+        QCOMPARE(QColor(flat.pixel(325, 370)), QColor(255, 0, 0));
+        QCOMPARE(QColor(flat.pixel(70, 355)), QColor(255, 0, 0));
+        // Text: noted, not read.
+        QVERIFY(read.skipped.join(' ').contains("Text"));
+    }
+
+    void pdfExportsComeBackAsPaths() {
+        const Document original = exportDocument();
+        const QByteArray pdf = VectorExport::pdf(original, original.size(), std::nullopt);
+        const PdfImport::Result read = PdfImport::read(pdf, QStringLiteral("Round trip"));
+        QCOMPARE(read.error, QString());
+        QVERIFY2(read.paths >= 1, qPrintable(read.skipped.join("; ")));
+        QCOMPARE(read.document.size(), original.size());
+        // The gradient rectangle and its stroke look as they did.
+        const QImage before = flattenDocument(original), after = flattenDocument(read.document);
+        for (QPoint p : {QPoint(30, 50), QPoint(100, 50), QPoint(170, 50), QPoint(20, 20), QPoint(100, 80)}) {
+            const QColor a = before.pixelColor(p), b = after.pixelColor(p);
+            QVERIFY2(std::abs(a.red() - b.red()) <= 24 && std::abs(a.green() - b.green()) <= 24 && std::abs(a.blue() - b.blue()) <= 24,
+                     qPrintable(QStringLiteral("%1,%2: %3 vs %4").arg(p.x()).arg(p.y()).arg(a.name(), b.name())));
+        }
     }
 
     void svgOpensAsPaths() {

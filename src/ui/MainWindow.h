@@ -130,6 +130,7 @@ public:
     std::optional<bool> psdReportAnswer_;
     std::optional<bool> externalChangeAnswer_; // For tests: answers "changed on disk" (true reverts).
     QStringList lastPsdReport_;
+    QStringList lastImportNotes_; // What a PDF or Illustrator import changed, as its note said.
     QString exportLayerPath_;
     // Edit › Keyboard Shortcuts…; for tests, shortcutsDialogHook_ gets the dialog instead of it opening.
     void editShortcuts();
@@ -233,7 +234,7 @@ private:
     bool loadingViewOptions_ = false;
     bool savedTransformControls_ = true;
     QAction* extras_ = nullptr; // Show Transform Controls with the Move tool, Show Extras with the rest.
-    // Toggle Fullscreen (F): the canvas alone on black over the whole screen; again, or Escape with nothing to cancel,
+    // Toggle Fullscreen (Ctrl+F): the canvas alone on black over the whole screen; again, or Escape with nothing to cancel,
     // the window as it was.
     void toggleCanvasOnly();
     bool canvasOnly_ = false;
