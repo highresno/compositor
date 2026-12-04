@@ -65,6 +65,12 @@ public:
     void dropPaths(const QStringList& paths, QPoint at);
     // One project folder, or one file to import into the project showing: why it couldn't be done, or empty.
     QString openProjectAt(const QString& path);
+    // One backup out of a .comp1 (Autosave.h), opened as the project it backs up, unsaved: in that project's tab when
+    // it's open (asking first if that has unsaved changes), else in a tab of its own. Why it couldn't be, or empty.
+    QString openAutosave(const QString& archivePath, const QString& backupId);
+    // For tests: answers in place of the autosave questions. Given the .comp1, returns the backup to open, or empty
+    // for none (or, when a project with a newer autosave is opened, for the saved project).
+    std::function<QString(const QString& archivePath)> autosaveChoiceHook;
     // `interactive`: a camera RAW opens Develop first (automation takes it as shot). For tests, rawDevelopHook works the
     // dialog instead of it opening, and closes it with done().
     QString importFile(const QString& path, bool interactive = true);
@@ -91,6 +97,12 @@ protected:
 
 private:
     void buildMenus();
+    void autosaveTick();
+    // Opening a project whose .comp1 holds a backup newer than it: which backup to open instead, or empty for the
+    // project as saved.
+    QString askAboutNewerAutosave(const QString& projectPath);
+    QString chooseAutosave(const QString& archivePath);
+    class QTimer* autosaveTimer_ = nullptr;
     void buildToolbar();
     QWidget* divider(Qt::Orientation orientation);
     void refresh();

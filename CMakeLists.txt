@@ -32,6 +32,7 @@ add_library(pe_core STATIC
     src/document/Document.cpp
     src/document/History.cpp
     src/document/ProjectStore.cpp
+    src/document/Autosave.cpp
     src/document/EditorSession.cpp
     src/document/LayerActions.cpp
     src/document/TransformActions.cpp
@@ -261,6 +262,7 @@ set(UI_SOURCES
     src/ui/FontPicker.cpp
     src/ui/RawDevelopDialog.cpp
     src/ui/ImageDialogs.cpp
+    src/ui/AutosaveDialog.cpp
     src/ui/LayersPanel.cpp
     src/ui/LayerList.cpp
     src/ui/StatusBar.cpp

@@ -23,9 +23,11 @@
 #include "document/Retouch.h"
 #include "document/Text.h"
 #include "document/History.h"
+#include "document/Autosave.h"
 #include "document/TransformMath.h"
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QFutureWatcher>
@@ -67,6 +69,17 @@ public:
     // they still exist. Unsaved work here is lost, so the window asks first (externalChange).
     QString reloadFromDisk();
     class ProjectWatcher* projectWatcher() const { return watcher_; }
+
+    // Autosave (Autosave.h). Once `intervalMs` has passed since the first change that isn't saved or autosaved, a
+    // backup goes into the project's .comp1 from a copy of the document on a worker thread. Only a project with a file
+    // is backed up, never while a stroke, transform or other edit is under way (it waits for the next call), and never
+    // touching the .comp. True when one started; autosaveFinished reports how it ended.
+    bool autosaveIfDue(qint64 intervalMs, int keep, const QString& workFolder);
+    bool isAutosaving() const { return autosaveWatcher_ != nullptr; }
+    void waitForAutosave();
+    // A backup taken out of a .comp1: opens as the project it backs up (packagePath, which Save then overwrites), with
+    // the difference from the saved project counting as unsaved.
+    void openRestored(Document document, const QString& packagePath);
 
     // Bring in an image file as a new layer on top, centered (or centered on `center`, in document pixels).
     // With no document open, the image starts one at its own size. Returns an error message, or empty.
@@ -1003,6 +1016,7 @@ signals:
     void documentChanged();
     void fileChanged();
     void saveFinished(const QString& error);
+    void autosaveFinished(const QString& error);
     // The open project changed on disk while there's unsaved work here: revert or keep is the person's call.
     void externalChange();
     void gifChanged(); // A GIF layer's frames, or the one it shows.
@@ -1042,6 +1056,12 @@ private:
     History history_;
     QString filePath_;
     int savedPosition_ = 0;
+    void resetAutosave();
+    QFutureWatcher<Autosave::WriteResult>* autosaveWatcher_ = nullptr;
+    int autosavedPosition_ = -1;
+    int autosaveGeneration_ = 0;      // Changes when another document takes this one's place.
+    QElapsedTimer autosaveDirtySince_;
+    QHash<qint64, QString> autosaveBlobs_; // Images already in the .comp1, by QImage::cacheKey.
     std::optional<Document> editStart_;
     QString editLabel_;
     int editDepth_ = 0;

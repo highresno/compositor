@@ -435,9 +435,17 @@ LoadResult load(const QString& packagePath) {
     return result;
 }
 
-QString save(const Document& doc, const QString& packagePath) {
+QString encode(const Document& doc, Package& package, const std::function<bool(qint64 imageKey)>& alreadyStored) {
+    package = Package();
+    QMap<QString, QByteArray>& files = package.files;
+    // An image the caller already holds is named but not encoded again.
+    const auto stored = [&](const QString& name, const QImage& image) {
+        package.imageKeys.insert(name, image.cacheKey());
+        if (!alreadyStored || !alreadyStored(image.cacheKey())) return false;
+        package.skipped.insert(name);
+        return true;
+    };
     QJsonArray layers;
-    QMap<QString, QByteArray> files;
     for (const Layer& layer : doc.layers) {
         QJsonObject record = layer.extra;
         // A shape or text whose pixels were since changed some other way is saved as the pixels alone.
@@ -465,16 +473,20 @@ QString save(const Document& doc, const QString& packagePath) {
             record.insert(QStringLiteral("imageFile"), name);
         } else if (!layer.image.isNull()) {
             const QString name = idText + QStringLiteral(".png");
-            const QByteArray data = encodePng(layer.image, false);
-            if (data.isEmpty()) return QStringLiteral("An image could not be saved. The previous project has not been replaced.");
-            files.insert(name, data);
+            if (!stored(name, layer.image)) {
+                const QByteArray data = encodePng(layer.image, false);
+                if (data.isEmpty()) return QStringLiteral("An image could not be saved. The previous project has not been replaced.");
+                files.insert(name, data);
+            }
             record.insert(QStringLiteral("imageFile"), name);
         }
         if (layer.mask) {
             const QString name = idText + QStringLiteral(".mask.png");
-            const QByteArray data = encodePng(layer.mask->pixels, true);
-            if (data.isEmpty()) return QStringLiteral("An image could not be saved. The previous project has not been replaced.");
-            files.insert(name, data);
+            if (!stored(name, layer.mask->pixels)) {
+                const QByteArray data = encodePng(layer.mask->pixels, true);
+                if (data.isEmpty()) return QStringLiteral("An image could not be saved. The previous project has not been replaced.");
+                files.insert(name, data);
+            }
             record.insert(QStringLiteral("maskFile"), name);
             record.insert(QStringLiteral("maskEnabled"), layer.mask->enabled);
             if (layer.mask->placement) record.insert(QStringLiteral("maskPlacement"), transformJson(*layer.mask->placement));
@@ -501,8 +513,16 @@ QString save(const Document& doc, const QString& packagePath) {
                                   {QStringLiteral("axis"), guide.axis == Qt::Horizontal ? QStringLiteral("horizontal") : QStringLiteral("vertical")},
                                   {QStringLiteral("position"), guide.position}});
     root.insert(QStringLiteral("guides"), guides);
-    const QByteArray manifest = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    if (manifest.size() > DocumentLimits::maxManifestBytes) return tooLargeMessage();
+    package.manifest = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (package.manifest.size() > DocumentLimits::maxManifestBytes) return tooLargeMessage();
+    return {};
+}
+
+QString save(const Document& doc, const QString& packagePath) {
+    Package package;
+    if (const QString error = encode(doc, package); !error.isEmpty()) return error;
+    const QMap<QString, QByteArray>& files = package.files;
+    const QByteArray& manifest = package.manifest;
 
     // Stage the whole package beside the destination, then swap it in.
     const QFileInfo target(packagePath);

@@ -1,5 +1,7 @@
 #include "ui/MainWindow.h"
 #include "ui/RawDevelopDialog.h"
+#include "ui/AutosaveDialog.h"
+#include "document/Autosave.h"
 #include "document/Artboard.h"
 #include "document/Flatten.h"
 #include "document/ImageExport.h"
@@ -82,6 +84,8 @@ bool isProjectFolder(const QString& path) {
     return info.isDir() && QFileInfo::exists(info.filePath() + QStringLiteral("/manifest.json"));
 }
 
+bool isAutosaveFile(const QString& path) { return Autosave::isArchive(path) && QFileInfo(path).isFile(); }
+
 QString imageFilter() {
     QStringList patterns = ImageImport::filePatterns();
 #ifdef PE_HAS_MULTIMEDIA
@@ -144,6 +148,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             if (session_) session_->selectSubject();
         }
     });
+
+    // Autosave: a look every so often at which projects have gone unsaved for the interval (Settings › General).
+    Autosave::cleanWorkFolder(Autosave::defaultWorkFolder());
+    autosaveTimer_ = new QTimer(this);
+    autosaveTimer_->setInterval(15 * 1000);
+    connect(autosaveTimer_, &QTimer::timeout, this, &MainWindow::autosaveTick);
+    autosaveTimer_->start();
 
     QSettings settings;
     if (!restoreGeometry(settings.value(QStringLiteral("window/geometry")).toByteArray())) resize(1180, 760);
@@ -375,6 +386,10 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
     });
     connect(session, &EditorSession::saveFinished, this, [this](const QString& error) {
         if (!error.isEmpty()) showError(tr("The project couldn’t be saved"), error);
+    });
+    // An autosave that failed says so quietly; the next one tries again.
+    connect(session, &EditorSession::autosaveFinished, this, [this, showing](const QString& error) {
+        if (!error.isEmpty() && showing() && status_) status_->setHint(tr("Autosave failed: %1").arg(error));
     });
     connect(page->canvas, &CanvasView::viewportChanged, this, [this, showing] { if (showing()) refreshStatus(); });
     // The selection's or shape's size as it's drawn.
@@ -809,6 +824,69 @@ void MainWindow::openProject() {
     openPaths({path});
 }
 
+void MainWindow::autosaveTick() {
+    if (!Autosave::enabled()) return;
+    const qint64 interval = qint64(Autosave::intervalMinutes()) * 60 * 1000;
+    const int keep = Autosave::keepCount();
+    const QString folder = Autosave::defaultWorkFolder();
+    for (Page* page : projects_) page->session->autosaveIfDue(interval, keep, folder);
+}
+
+QString MainWindow::chooseAutosave(const QString& archivePath) {
+    if (autosaveChoiceHook) return autosaveChoiceHook(archivePath);
+    return pickAutosave(this, archivePath);
+}
+
+QString MainWindow::askAboutNewerAutosave(const QString& projectPath) {
+    const QString archive = Autosave::archivePathFor(projectPath);
+    if (!QFileInfo(archive).isFile()) return {};
+    const Autosave::ArchiveIndex index = Autosave::list(archive);
+    if (index.backups.isEmpty()) return {};
+    const QDateTime saved = QFileInfo(QDir(projectPath).filePath(QStringLiteral("manifest.json"))).lastModified().toUTC();
+    const Autosave::Backup& newest = index.backups.first();
+    if (newest.savedAt <= saved) return {};
+    if (autosaveChoiceHook) return autosaveChoiceHook(archive);
+    const QString name = QFileInfo(projectPath).completeBaseName();
+    QMessageBox box(QMessageBox::Question, Brand::current().displayName,
+                    tr("“%1” has an autosave that is newer than the saved project.").arg(name), QMessageBox::NoButton, this);
+    box.setInformativeText(tr("Autosaved %1. The saved project is from %2.")
+                               .arg(autosaveTimeText(newest.savedAt), autosaveTimeText(saved)));
+    QPushButton* openSaved = box.addButton(tr("Open Saved Project"), QMessageBox::AcceptRole);
+    QPushButton* openNewest = box.addButton(tr("Open Autosave"), QMessageBox::ActionRole);
+    QPushButton* choose = box.addButton(tr("Other Autosaves…"), QMessageBox::ActionRole);
+    box.setDefaultButton(openSaved);
+    box.setEscapeButton(openSaved);
+    box.exec();
+    if (box.clickedButton() == openNewest) return newest.id;
+    if (box.clickedButton() == choose) return pickAutosave(this, archive);
+    return {};
+}
+
+QString MainWindow::openAutosave(const QString& archivePath, const QString& backupId) {
+    const QString project = Autosave::projectPathFor(archivePath);
+    if (project.isEmpty()) return tr("This isn’t an autosave file.");
+    ProjectStore::LoadResult restored = Autosave::restore(archivePath, backupId, Autosave::defaultWorkFolder());
+    if (!restored.document) return restored.error;
+    const QString absolute = QFileInfo(project).absoluteFilePath();
+    const auto open = std::find_if(projects_.begin(), projects_.end(), [&](const Page* page) {
+        return !page->session->filePath().isEmpty() && QFileInfo(page->session->filePath()).absoluteFilePath() == absolute;
+    });
+    if (open != projects_.end()) {
+        selectProject((*open)->id);
+        if (session_->isModified() && !autosaveChoiceHook) {
+            const auto answer = QMessageBox::question(
+                this, Brand::current().displayName,
+                tr("Replace the unsaved changes in “%1” with the autosave?").arg(QFileInfo(project).completeBaseName()),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+            if (answer != QMessageBox::Yes) return {};
+        }
+    } else {
+        addProject(true);
+    }
+    session_->openRestored(std::move(*restored.document), project);
+    return {};
+}
+
 void MainWindow::importImages() {
     const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Import"), lastFolder(), imageFilter());
     if (paths.isEmpty()) return;
@@ -853,7 +931,20 @@ void MainWindow::openPaths(const QStringList& paths) {
         rememberFolder(path);
         if (isProjectFolder(path)) {
             if (!canSwitch()) return;
-            if (const QString error = openProjectAt(path); !error.isEmpty())
+            // Not open yet, and its .comp1 has something newer: the saved project, unless the person picks the autosave.
+            const QString canonical = QFileInfo(path).canonicalFilePath();
+            const bool alreadyOpen = std::any_of(projects_.begin(), projects_.end(), [&](const Page* page) {
+                return !page->session->filePath().isEmpty() && QFileInfo(page->session->filePath()).canonicalFilePath() == canonical;
+            });
+            const QString backup = alreadyOpen ? QString() : askAboutNewerAutosave(path);
+            const QString error = backup.isEmpty() ? openProjectAt(path) : openAutosave(Autosave::archivePathFor(path), backup);
+            if (!error.isEmpty()) failures << QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error);
+        } else if (isAutosaveFile(path)) {
+            // A .comp1 opened by itself: which backup, then it's the project again.
+            if (!canSwitch()) return;
+            const QString backup = chooseAutosave(path);
+            if (backup.isEmpty()) continue;
+            if (const QString error = openAutosave(path, backup); !error.isEmpty())
                 failures << QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error);
         } else if (const QString error = importFile(path); !error.isEmpty()) {
             failures << error;
@@ -1285,6 +1376,25 @@ void MainWindow::buildMenus() {
         recent->addSeparator();
         QAction* clear = recent->addAction(tr("Clear Menu"), this, [] { QSettings().remove(recentKey); });
         clear->setEnabled(!paths.isEmpty());
+    });
+    // The project showing's autosaves, newest first, and any other .comp1.
+    QMenu* autosaves = file->addMenu(tr("Open A&utosave"));
+    autosaves->setObjectName(QStringLiteral("openAutosaveMenu"));
+    connect(autosaves, &QMenu::aboutToShow, this, [this, autosaves] {
+        autosaves->clear();
+        const QString archive = session_ ? Autosave::archivePathFor(session_->filePath()) : QString();
+        const QList<Autosave::Backup> backups = archive.isEmpty() ? QList<Autosave::Backup>() : Autosave::list(archive).backups;
+        for (const Autosave::Backup& backup : backups) {
+            autosaves->addAction(autosaveTimeText(backup.savedAt), this, [this, archive, id = backup.id] {
+                if (const QString error = openAutosave(archive, id); !error.isEmpty()) showError(tr("The autosave couldn’t be opened"), error);
+            });
+        }
+        if (backups.isEmpty()) autosaves->addAction(tr("No Autosaves for This Project"))->setEnabled(false);
+        autosaves->addSeparator();
+        autosaves->addAction(tr("Choose Autosave File…"), this, [this] {
+            const QString path = QFileDialog::getOpenFileName(this, tr("Open Autosave"), lastFolder(), tr("Autosaves (*.comp1)"));
+            if (!path.isEmpty()) openPaths({path});
+        });
     });
     add(file, tr("&Import…"), {}, &MainWindow::importImages, false);
     file->addSeparator();
@@ -2021,7 +2131,7 @@ void MainWindow::dropPaths(const QStringList& paths, QPoint at) {
             openPaths(paths);
         } else {
             for (const QString& path : paths) {
-                if (!isProjectFolder(path)) addProject(true);
+                if (!isProjectFolder(path) && !isAutosaveFile(path)) addProject(true);
                 openPaths({path});
             }
         }

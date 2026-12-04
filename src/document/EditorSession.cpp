@@ -66,11 +66,86 @@ QString EditorSession::open(const QString& packagePath) {
     if (document_->activeLayerID.isNull() && !document_->layers.isEmpty()) document_->activeLayerID = document_->layers.last().id;
     history_ = History();
     savedPosition_ = history_.position();
+    resetAutosave();
     filePath_ = packagePath;
     watcher_->watch(packagePath);
     emit fileChanged();
     emit documentChanged();
     return {};
+}
+
+void EditorSession::openRestored(Document document, const QString& packagePath) {
+    waitForSave();
+    resetEditing();
+    collapsed_.clear();
+    document_ = std::move(document);
+    if (document_->activeLayerID.isNull() && !document_->layers.isEmpty()) document_->activeLayerID = document_->layers.last().id;
+    history_ = History();
+    savedPosition_ = -1; // Unsaved until Save writes it over the project.
+    resetAutosave();
+    filePath_ = packagePath;
+    watcher_->watch(QFileInfo(packagePath).isDir() ? packagePath : QString());
+    emit fileChanged();
+    emit documentChanged();
+}
+
+void EditorSession::resetAutosave() {
+    ++autosaveGeneration_;
+    autosavedPosition_ = -1;
+    autosaveDirtySince_.invalidate();
+    autosaveBlobs_.clear();
+}
+
+bool EditorSession::autosaveIfDue(qint64 intervalMs, int keep, const QString& workFolder) {
+    const QString archive = Autosave::archivePathFor(filePath_);
+    const int position = history_.position();
+    if (!document_ || archive.isEmpty() || !isModified() || position == autosavedPosition_) {
+        autosaveDirtySince_.invalidate();
+        return false;
+    }
+    if (!autosaveDirtySince_.isValid()) autosaveDirtySince_.start();
+    if (autosaveDirtySince_.elapsed() < intervalMs) return false;
+    // Not in the middle of something: the backup is of finished steps only.
+    if (autosaveWatcher_ || saveWatcher_ || isPainting() || transform_ || editStart_ || editDepth_ > 0 || textDraft_ || pixelMove_)
+        return false;
+    const Document snapshot = savable();
+    const QHash<qint64, QString> known = autosaveBlobs_;
+    const int generation = autosaveGeneration_;
+    autosaveWatcher_ = new QFutureWatcher<Autosave::WriteResult>(this);
+    connect(autosaveWatcher_, &QFutureWatcher<Autosave::WriteResult>::finished, this, [this, position, generation] {
+        QFutureWatcher<Autosave::WriteResult>* watcher = std::exchange(autosaveWatcher_, nullptr);
+        if (!watcher) return;
+        watcher->deleteLater();
+        const Autosave::WriteResult result = watcher->result();
+        if (generation == autosaveGeneration_) {
+            autosaveDirtySince_.invalidate();
+            if (result.error.isEmpty()) {
+                autosavedPosition_ = position;
+                autosaveBlobs_ = result.blobs;
+            } else {
+                autosaveBlobs_.clear(); // The next try encodes everything afresh.
+            }
+        }
+        emit autosaveFinished(result.error);
+    });
+    autosaveWatcher_->setFuture(QtConcurrent::run([snapshot, known, archive, keep, workFolder] {
+        const auto encodeAndWrite = [&](const QHash<qint64, QString>& reuse) {
+            ProjectStore::Package package;
+            if (const QString error = ProjectStore::encode(snapshot, package, [&](qint64 key) { return reuse.contains(key); });
+                !error.isEmpty())
+                return Autosave::WriteResult{error, {}, {}};
+            return Autosave::write(package, archive, keep, workFolder, reuse);
+        };
+        Autosave::WriteResult result = encodeAndWrite(known);
+        // The .comp1 changed under us (another copy of the app, or it was deleted): once more, encoding everything.
+        if (!result.error.isEmpty() && !known.isEmpty()) result = encodeAndWrite({});
+        return result;
+    }));
+    return true;
+}
+
+void EditorSession::waitForAutosave() {
+    if (autosaveWatcher_) autosaveWatcher_->waitForFinished();
 }
 
 QString EditorSession::reloadFromDisk() {
@@ -94,6 +169,7 @@ QString EditorSession::reloadFromDisk() {
     }
     history_ = History();
     savedPosition_ = history_.position();
+    resetAutosave();
     watcher_->remember();
     emit fileChanged();
     emit documentChanged();
@@ -169,6 +245,7 @@ QString EditorSession::saveInBackground(const QString& packagePath) {
 EditorSession::~EditorSession() {
     // A save in flight finishes writing its file.
     if (saveWatcher_) saveWatcher_->waitForFinished();
+    if (autosaveWatcher_) autosaveWatcher_->waitForFinished();
 }
 
 void EditorSession::waitForSave() {
@@ -188,6 +265,7 @@ void EditorSession::close() {
     history_ = History();
     filePath_.clear();
     savedPosition_ = 0;
+    resetAutosave();
     emit fileChanged();
     emit documentChanged();
 }

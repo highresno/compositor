@@ -2,6 +2,7 @@
 #include "document/Navigation.h"
 #include "document/Viewport.h"
 #include "document/ProjectStore.h"
+#include "document/Autosave.h"
 #include "document/Hdr.h"
 #include "document/Flatten.h"
 #include "document/ImageExport.h"
@@ -341,6 +342,148 @@ private slots:
         QCOMPARE(width, 2);
         QVERIFY2(std::abs(back[0] - 1.353f) < 0.01f, qPrintable(QString::number(back[0])));
         QVERIFY2(std::abs(back[4] - 0.7354f) < 0.01f, qPrintable(QString::number(back[4])));
+    }
+
+    // Autosave: every backup in one .comp1 beside the project, newest first, unchanged images stored once, nothing left
+    // behind in the work folder.
+    void autosaveKeepsBackupsInOneFile() {
+        QTemporaryDir dir, work;
+        const QString project = dir.filePath(QStringLiteral("Photo.comp"));
+        const QString archive = Autosave::archivePathFor(project);
+        QCOMPARE(archive, dir.filePath(QStringLiteral("Photo.comp1")));
+        QCOMPARE(Autosave::projectPathFor(archive), project);
+        Document doc;
+        doc.width = doc.height = 8;
+        doc.layers = {pixelLayer(QStringLiteral("Keep"), solid(8, 8, Qt::green)), pixelLayer(QStringLiteral("One"), solid(8, 8, Qt::red))};
+        const QColor colors[] = {Qt::red, Qt::blue, Qt::yellow};
+        QDateTime when = QDateTime::currentDateTimeUtc();
+        for (int i = 0; i < 3; ++i) {
+            doc.layers[1].name = QString::number(i + 1);
+            doc.layers[1].image = solid(8, 8, colors[i]);
+            ProjectStore::Package package;
+            QCOMPARE(ProjectStore::encode(doc, package), QString());
+            const Autosave::WriteResult written = Autosave::write(package, archive, 2, work.path(), {}, when.addSecs(i));
+            QVERIFY2(written.error.isEmpty(), qPrintable(written.error));
+        }
+        const Autosave::ArchiveIndex index = Autosave::list(archive);
+        QCOMPARE(index.error, QString());
+        QCOMPARE(index.backups.size(), 2);
+        QVERIFY(index.backups[0].savedAt > index.backups[1].savedAt);
+        QCOMPARE(index.backups[0].project, QStringLiteral("Photo.comp"));
+        // Only the .comp1 beside it (no project was saved), and the work folder is empty again.
+        QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden), QStringList{"Photo.comp1"});
+        QCOMPARE(QDir(work.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden), QStringList());
+
+        // The older one kept is the second backup.
+        const auto older = Autosave::restore(archive, index.backups[1].id, work.path());
+        QVERIFY2(older.document, qPrintable(older.error));
+        QCOMPARE(older.document->layers[1].name, QStringLiteral("2"));
+        QCOMPARE(older.document->layers[1].image.pixelColor(0, 0), QColor(Qt::blue));
+        QCOMPARE(older.document->layers[0].image.pixelColor(0, 0), QColor(Qt::green));
+        const auto newest = Autosave::restore(archive, index.backups[0].id, work.path());
+        QVERIFY2(newest.document, qPrintable(newest.error));
+        QCOMPARE(newest.document->layers[1].image.pixelColor(0, 0), QColor(Qt::yellow));
+        QCOMPARE(QDir(work.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden), QStringList());
+
+        // A plain zip: three images in all (the unchanged one once), two manifests and the index.
+        QFile file(archive);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray bytes = file.readAll();
+        QCOMPARE(bytes.left(4), QByteArray("PK\x03\x04", 4));
+        QCOMPARE(bytes.count("PK\x01\x02"), 6);
+    }
+
+    void autosaveReusesImagesItAlreadyHolds() {
+        QTemporaryDir dir, work;
+        const QString archive = dir.filePath(QStringLiteral("Reuse.comp1"));
+        Document doc;
+        doc.width = doc.height = 8;
+        doc.layers = {pixelLayer(QStringLiteral("A"), solid(8, 8, Qt::green))};
+        ProjectStore::Package first;
+        QCOMPARE(ProjectStore::encode(doc, first), QString());
+        const auto written = Autosave::write(first, archive, 3, work.path());
+        QVERIFY2(written.error.isEmpty(), qPrintable(written.error));
+        QCOMPARE(written.blobs.size(), 1);
+        doc.layers[0].name = QStringLiteral("Renamed");
+        ProjectStore::Package second;
+        QCOMPARE(ProjectStore::encode(doc, second, [&](qint64 key) { return written.blobs.contains(key); }), QString());
+        QCOMPARE(second.skipped.size(), 1);
+        QVERIFY(second.files.isEmpty());
+        const auto again = Autosave::write(second, archive, 3, work.path(), written.blobs);
+        QVERIFY2(again.error.isEmpty(), qPrintable(again.error));
+        const auto index = Autosave::list(archive);
+        QCOMPARE(index.backups.size(), 2);
+        const auto restored = Autosave::restore(archive, index.backups[0].id, work.path());
+        QVERIFY2(restored.document, qPrintable(restored.error));
+        QCOMPARE(restored.document->layers[0].name, QStringLiteral("Renamed"));
+        QCOMPARE(restored.document->layers[0].image.pixelColor(3, 3), QColor(Qt::green));
+        // Counting on an image the file doesn't hold fails rather than writing a broken backup.
+        const auto missing = Autosave::write(second, dir.filePath(QStringLiteral("Other.comp1")), 3, work.path(), written.blobs);
+        QVERIFY(!missing.error.isEmpty());
+        QVERIFY(!QFileInfo::exists(dir.filePath(QStringLiteral("Other.comp1"))));
+    }
+
+    void autosaveReplacesADamagedFile() {
+        QTemporaryDir dir, work;
+        const QString archive = dir.filePath(QStringLiteral("Broken.comp1"));
+        QFile junk(archive);
+        QVERIFY(junk.open(QIODevice::WriteOnly));
+        junk.write("not a zip at all");
+        junk.close();
+        QVERIFY(!Autosave::list(archive).error.isEmpty());
+        Document doc;
+        doc.width = doc.height = 4;
+        doc.layers = {pixelLayer(QStringLiteral("A"), solid(4, 4, Qt::red))};
+        ProjectStore::Package package;
+        QCOMPARE(ProjectStore::encode(doc, package), QString());
+        QCOMPARE(Autosave::write(package, archive, 2, work.path()).error, QString());
+        QCOMPARE(Autosave::list(archive).backups.size(), 1);
+    }
+
+    void cleaningTheWorkFolderLeavesNewFiles() {
+        QTemporaryDir work;
+        QFile fresh(work.filePath(QStringLiteral("write-fresh")));
+        QVERIFY(fresh.open(QIODevice::WriteOnly));
+        fresh.close();
+        Autosave::cleanWorkFolder(work.path());
+        QVERIFY(QFileInfo::exists(fresh.fileName()));
+        Autosave::cleanWorkFolder(work.path(), -10);
+        QVERIFY(!QFileInfo::exists(fresh.fileName()));
+    }
+
+    // The session backs up unsaved work into the .comp1 and never touches the .comp; a backup opens as that project.
+    void sessionAutosavesBesideTheProject() {
+        QTemporaryDir dir, work;
+        const QString project = dir.filePath(QStringLiteral("Work.comp"));
+        EditorSession session;
+        session.newDocument(8, 8, 72, QColor(Qt::white));
+        QCOMPARE(session.save(project), QString());
+        QVERIFY(!session.autosaveIfDue(0, 3, work.path())); // Nothing unsaved.
+        QVERIFY(session.edit(QStringLiteral("Rename"), [](Document& d) { d.layers[0].name = QStringLiteral("First"); }));
+        QVERIFY(!session.autosaveIfDue(60 * 1000, 3, work.path())); // Not yet due.
+        QVERIFY(session.autosaveIfDue(0, 3, work.path()));
+        QTRY_VERIFY(!session.isAutosaving());
+        QVERIFY(!session.autosaveIfDue(0, 3, work.path())); // Already backed up.
+        QVERIFY(session.edit(QStringLiteral("Rename"), [](Document& d) { d.layers[0].name = QStringLiteral("Second"); }));
+        QVERIFY(session.autosaveIfDue(0, 3, work.path()));
+        QTRY_VERIFY(!session.isAutosaving());
+        QVERIFY(session.isModified());
+
+        QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden),
+                 (QStringList{"Work.comp", "Work.comp1"}));
+        QCOMPARE(ProjectStore::load(project).document->layers[0].name, QStringLiteral("Background"));
+        const auto index = Autosave::list(Autosave::archivePathFor(project));
+        QCOMPARE(index.backups.size(), 2);
+        auto restored = Autosave::restore(Autosave::archivePathFor(project), index.backups[1].id, work.path());
+        QVERIFY2(restored.document, qPrintable(restored.error));
+        QCOMPARE(restored.document->layers[0].name, QStringLiteral("First"));
+
+        EditorSession reopened;
+        reopened.openRestored(std::move(*restored.document), project);
+        QCOMPARE(reopened.filePath(), project);
+        QVERIFY(reopened.isModified());
+        QCOMPARE(reopened.save(), QString());
+        QCOMPARE(ProjectStore::load(project).document->layers[0].name, QStringLiteral("First"));
     }
 
     void savingOverAProjectLeavesNoStagingFiles() {

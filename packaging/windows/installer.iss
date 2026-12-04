@@ -41,6 +41,8 @@ SetupIconFile={#SourcePath}..\..\resources\brand\icon\app.ico
 ; An update closes the running copy and opens it again afterwards.
 CloseApplications=yes
 RestartApplications=yes
+; .comp1 autosave files open in the app, which offers the backups inside.
+ChangesAssociations=yes
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -48,6 +50,14 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\PhotoEditor.exe"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\PhotoEditor.exe"; Tasks: desktopicon
+
+[Registry]
+; Autosaves (.comp1): double-clicking one picks a backup to open. Projects (.comp) are folders, so they have no association.
+Root: HKA; Subkey: "Software\Classes\.comp1"; ValueType: string; ValueName: ""; ValueData: "PhotoEditor.Autosave"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.comp1\OpenWithProgids"; ValueType: string; ValueName: "PhotoEditor.Autosave"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\PhotoEditor.Autosave"; ValueType: string; ValueName: ""; ValueData: "{#AppName} Autosave"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\PhotoEditor.Autosave\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\PhotoEditor.exe,0"
+Root: HKA; Subkey: "Software\Classes\PhotoEditor.Autosave\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\PhotoEditor.exe"" ""%1"""
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

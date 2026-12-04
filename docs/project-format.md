@@ -76,3 +76,13 @@ Version 21 adds the `Reduce Noise` adjustment kind, its settings in a `reduceNoi
 Version 22 lets a rectangle or ellipse carry an inside stroke on its `shape` style: `strokeWidth` in document pixels (above 0, at most 5000) and `strokeRed`, `strokeGreen`, `strokeBlue` (0–1). The stroke is drawn inside the shape's box, so the layer keeps the size it was dragged out to, and the width stays in document pixels when the shape is scaled, as the corner radius does. Missing means no stroke. Lines cannot carry these fields. Files declaring 1–21 cannot contain them, and older app builds reject v22.
 
 Version 23 adds an optional movie link with a read-only sandbox bookmark, duration and playhead in seconds. The layer image stores the selected frame. Relinking restores scrubbing when the original movie is unavailable. This app writes the bookmark as the bytes `photoeditor-path:` followed by the movie's absolute path in UTF-8; a macOS bookmark (or a path that no longer exists) shows the layer's frame and asks to be relinked.
+
+## Autosave backups (.comp1)
+
+The Windows app keeps autosave backups of a project in one file beside it: `Photo.comp` gets `Photo.comp1`. Save writes only the `.comp`; autosave writes only the `.comp1`. The `.comp1` is an ordinary zip with every entry stored (not compressed):
+
+- `autosave.json`: `format` (`com.compositor.autosave`), `version` (1) and `backups`, newest first. Each backup has an `id`, `savedAt` (ISO 8601, UTC), `project` (the project's file name), `manifest` (the entry holding its manifest.json) and `files`, mapping each file the project's `images/` folder would hold to the blob entry holding it.
+- `backups/<id>/manifest.json`: each backup's manifest, as in a project.
+- `blobs/<sha256>.<ext>`: the images, each stored once however many backups use it.
+
+A new `.comp1` is put together in the app's own folder (`autosave` under the app's local data) and then copied over the old one in a single replace, so the file beside the project is never half written. Opening a `.comp1` asks which backup to open; it opens as the project it backs up, unsaved, so Save writes it over the `.comp`.

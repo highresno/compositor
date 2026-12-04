@@ -3,6 +3,7 @@
 #include "app/Brand.h"
 #include "app/Updater.h"
 #include "automation/AutomationProtocol.h"
+#include "document/Autosave.h"
 #include "document/Navigation.h"
 #include "icons/IconProvider.h"
 #include "theme/Theme.h"
@@ -23,6 +24,7 @@
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QToolButton>
@@ -218,6 +220,55 @@ QWidget* SettingsDialog::buildGeneral() {
         Navigation::setPreset(value);
         describe(value);
     });
+
+    // Autosave backups into the project's .comp1 beside it (Autosave.h); Save alone writes the .comp.
+    QVBoxLayout* autosave = card(page, content);
+    auto* autosaveRow = new QHBoxLayout;
+    auto* autosaveText = new QVBoxLayout;
+    autosaveText->setSpacing(3);
+    autosaveText->addWidget(title(tr("Autosave"), content));
+    autosaveText->addWidget(note(tr("Keeps backups of unsaved work in one file beside the project (Photo.comp1). Save always "
+                                    "writes the project itself; open a backup from File › Open Autosave."),
+                                 content));
+    autosaveRow->addLayout(autosaveText, 1);
+    auto* autosaveOn = new QCheckBox(content);
+    autosaveOn->setObjectName(QStringLiteral("SettingsAutosave"));
+    autosaveOn->setAccessibleName(tr("Autosave"));
+    autosaveRow->addWidget(autosaveOn, 0, Qt::AlignTop);
+    autosave->addLayout(autosaveRow);
+    autosave->addWidget(divider(content));
+    const auto numberRow = [&](const QString& label, const QString& objectName, int minimum, int maximum, const QString& suffix) {
+        auto* row = new QHBoxLayout;
+        row->addWidget(new QLabel(label, content));
+        row->addStretch(1);
+        auto* box = new QSpinBox(content);
+        box->setObjectName(objectName);
+        box->setAccessibleName(label);
+        box->setRange(minimum, maximum);
+        box->setSuffix(suffix);
+        box->setFixedWidth(token("settings.numberWidth"));
+        row->addWidget(box);
+        autosave->addLayout(row);
+        return box;
+    };
+    QSpinBox* minutes = numberRow(tr("Save a backup every"), QStringLiteral("SettingsAutosaveMinutes"), 1, 24 * 60, tr(" min"));
+    QSpinBox* keep = numberRow(tr("Backups to keep"), QStringLiteral("SettingsAutosaveKeep"), 1, Autosave::maxKeep, QString());
+    const auto syncAutosave = [autosaveOn, minutes, keep] {
+        const QSignalBlocker a(autosaveOn), b(minutes), c(keep);
+        autosaveOn->setChecked(Autosave::enabled());
+        minutes->setValue(Autosave::intervalMinutes());
+        keep->setValue(Autosave::keepCount());
+        minutes->setEnabled(Autosave::enabled());
+        keep->setEnabled(Autosave::enabled());
+    };
+    syncAutosave();
+    syncs_.append(syncAutosave);
+    connect(autosaveOn, &QCheckBox::toggled, this, [syncAutosave](bool on) {
+        Autosave::setEnabled(on);
+        syncAutosave();
+    });
+    connect(minutes, &QSpinBox::valueChanged, this, [](int value) { Autosave::setIntervalMinutes(value); });
+    connect(keep, &QSpinBox::valueChanged, this, [](int value) { Autosave::setKeepCount(value); });
 
     const QString name = Brand::current().displayName;
     QVBoxLayout* mcp = card(page, content);

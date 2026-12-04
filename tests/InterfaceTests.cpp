@@ -82,6 +82,8 @@
 #include <QPainter>
 #include <QSettings>
 #include <QMenuBar>
+#include <QSpinBox>
+#include <QScrollArea>
 #include <QtTest>
 #include <QStyleHints>
 #include <functional>
@@ -3250,6 +3252,46 @@ private slots:
         QVERIFY(!recent->actions().last()->isEnabled());
     }
 
+    // A .comp1 opened by itself offers its backups; the one picked opens as the project, unsaved, so Save writes over the
+    // .comp. Opening the project while its .comp1 holds something newer asks first.
+    void autosavesOpenAsTheProject() {
+        QTemporaryDir folder, work;
+        const QString project = folder.filePath("Draft.comp");
+        const QString archive = Autosave::archivePathFor(project);
+        QCOMPARE(session().save(project), QString());
+        QTest::qWait(20);
+        addPixels(session(), "Autosaved", QRectF(10, 10, 40, 40), Qt::blue);
+        QVERIFY(session().autosaveIfDue(0, 3, work.path()));
+        QTRY_VERIFY(!session().isAutosaving());
+        session().close();
+
+        QStringList asked;
+        window_->autosaveChoiceHook = [&](const QString& path) {
+            asked << path;
+            return QString();
+        };
+        window_->openPaths({project}); // The saved project, after asking.
+        QCOMPARE(asked, QStringList{archive});
+        QCOMPARE(session().filePath(), project);
+        QVERIFY(!session().isModified());
+        QCOMPARE(session().document()->layers.size(), 1);
+
+        session().close();
+        window_->autosaveChoiceHook = [](const QString& path) { return Autosave::list(path).backups.first().id; };
+        window_->openPaths({archive});
+        QVERIFY(session().document());
+        QCOMPARE(session().filePath(), project);
+        QVERIFY(session().isModified());
+        QCOMPARE(session().document()->layers.last().name, QString("Autosaved"));
+        auto* menu = window_->findChild<QMenu*>("openAutosaveMenu");
+        QVERIFY(menu);
+        emit menu->aboutToShow();
+        QCOMPARE(menu->actions().size(), 3); // The backup, a separator, Choose Autosave File….
+        QCOMPARE(session().save(), QString());
+        QCOMPARE(ProjectStore::load(project).document->layers.size(), 2);
+        window_->autosaveChoiceHook = nullptr;
+    }
+
     void colorRangeSelectsPickedColors() {
         // Red left, blue right, a green square in the blue.
         addPixels(session(), "Red", QRectF(0, 0, 200, 300), QColor(220, 30, 30));
@@ -3432,6 +3474,30 @@ private slots:
         companion.closeWriteChannel();
         QVERIFY(companion.waitForFinished());
 #endif
+    }
+
+    void settingsChooseAutosave() {
+        window_->findChild<QAction*>("edit.settings")->trigger();
+        SettingsDialog* dialog = window_->settingsDialog();
+        QVERIFY(dialog);
+        dialog->showPage(0);
+        auto* on = dialog->findChild<QCheckBox*>("SettingsAutosave");
+        auto* minutes = dialog->findChild<QSpinBox*>("SettingsAutosaveMinutes");
+        auto* keep = dialog->findChild<QSpinBox*>("SettingsAutosaveKeep");
+        QVERIFY(on && minutes && keep);
+        QVERIFY(on->isChecked());
+        QCOMPARE(minutes->value(), Autosave::defaultMinutes);
+        QCOMPARE(keep->value(), Autosave::defaultKeep);
+        minutes->setValue(2);
+        keep->setValue(8);
+        QCOMPARE(Autosave::intervalMinutes(), 2);
+        QCOMPARE(Autosave::keepCount(), 8);
+        if (auto* area = dialog->findChild<QScrollArea*>()) area->ensureWidgetVisible(keep);
+        shoot(dialog, "settings-autosave");
+        on->setChecked(false);
+        QVERIFY(!Autosave::enabled());
+        QVERIFY(!keep->isEnabled());
+        dialog->close();
     }
 
     void settingsConnectAiApps() {
