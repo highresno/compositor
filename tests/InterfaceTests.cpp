@@ -35,6 +35,7 @@
 #include "ui/McpConnect.h"
 #include "document/ProjectStore.h"
 #include "ui/SettingsDialog.h"
+#include "document/Navigation.h"
 #include "automation/AutomationProtocol.h"
 #include "document/Flatten.h"
 #include <QJsonArray>
@@ -119,6 +120,7 @@ private slots:
 
     void init() {
         QSettings().clear();
+        Navigation::setPreset(NavigationPreset::Standard);
         window_ = std::make_unique<MainWindow>();
         window_->resize(1180, 760);
         window_->show();
@@ -560,7 +562,7 @@ private slots:
 
     void searchCommandsRunsWhatIsChosen() {
         addPixels(session(), "Red", QRectF(0, 0, 100, 100), Qt::red);
-        QTest::keyClick(window_.get(), Qt::Key_F, Qt::ControlModifier);
+        QTest::keyClick(window_.get(), Qt::Key_Space, Qt::ControlModifier);
         CommandPalette* palette = window_->commandPalette();
         QVERIFY(palette && palette->isVisible());
         QTest::keyClicks(palette->field(), "merge down");
@@ -836,8 +838,15 @@ private slots:
     void fullscreenAndNavigator() {
         addPixels(session(), "Red", QRectF(0, 0, 200, 150), Qt::red);
         CanvasView* canvas = window_->canvas();
-        // F: the canvas alone, on black; commands keep their keys; Escape comes back.
+        // F frames the whole canvas.
+        canvas->zoomToActualPixels();
+        canvas->zoomByStep(1);
+        QVERIFY(!canvas->viewport().followsFit());
         QTest::keyClick(canvas, Qt::Key_F);
+        QVERIFY(canvas->viewport().followsFit());
+        QVERIFY(!canvas->isCanvasOnly());
+        // Ctrl+F: the canvas alone, on black; commands keep their keys; Escape comes back.
+        QTest::keyClick(canvas, Qt::Key_F, Qt::ControlModifier);
         QVERIFY(canvas->isCanvasOnly());
         QVERIFY(!window_->menuBar()->isVisible());
         QVERIFY(!window_->toolHeader()->isVisible());
@@ -874,6 +883,116 @@ private slots:
         shoot(window_.get(), "navigator");
         toggle->setChecked(false);
         QVERIFY(!navigator->isVisible());
+    }
+
+    // Settings › General › Canvas Navigation: Blender's wheel, middle button and view keys, and back to Standard.
+    void blenderNavigation() {
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        QTest::qWait(20);
+        const auto wheel = [&](QPoint at, int notches, Qt::KeyboardModifiers modifiers) {
+            QWheelEvent event(QPointF(at), QPointF(canvas->mapToGlobal(at)), QPoint(), QPoint(0, notches * 120), Qt::NoButton,
+                              modifiers, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(canvas, &event);
+        };
+        const auto mouse = [&](QEvent::Type type, QPoint at, Qt::MouseButton button, Qt::MouseButtons held, Qt::KeyboardModifiers modifiers) {
+            QMouseEvent event(type, QPointF(at), QPointF(canvas->mapToGlobal(at)), button, held, modifiers);
+            QApplication::sendEvent(canvas, &event);
+        };
+        // Standard: the wheel scrolls at the same zoom.
+        double zoom = canvas->viewport().zoom();
+        QPointF pan = canvas->viewport().pan();
+        wheel(QPoint(300, 300), 1, {});
+        QCOMPARE(canvas->viewport().zoom(), zoom);
+        QVERIFY(canvas->viewport().pan() != pan);
+
+        // Picked in Settings, and kept.
+        window_->findChild<QAction*>("edit.settings")->trigger();
+        SettingsDialog* dialog = window_->settingsDialog();
+        QVERIFY(dialog);
+        dialog->showPage(0);
+        auto* control = dialog->findChild<SegmentedControl*>("SettingsNavigation");
+        QVERIFY(control);
+        QCOMPARE(control->current(), 0);
+        const QList<QPushButton*> segments = control->findChildren<QPushButton*>();
+        QCOMPARE(segments.size(), 2);
+        segments[1]->click();
+        QCOMPARE(Navigation::preset(), NavigationPreset::Blender);
+        QCOMPARE(QSettings().value(Navigation::settingsKey).toString(), QString("Blender"));
+        QVERIFY(dialog->findChild<QLabel*>("SettingsNavigationNote")->text().contains("Home"));
+        dialog->close();
+        canvas->setFocus();
+
+        // The wheel zooms about the pointer: the document point under it stays put.
+        canvas->fit(true);
+        const QPoint at(320, 260);
+        const QPointF under = canvas->documentPoint(QPointF(at));
+        zoom = canvas->viewport().zoom();
+        wheel(at, 2, {});
+        QVERIFY(canvas->viewport().zoom() > zoom * 1.3);
+        QVERIFY(QLineF(canvas->viewPoint(under), QPointF(at)).length() < 0.01);
+        wheel(at, -2, {});
+        QVERIFY(std::abs(canvas->viewport().zoom() - zoom) < 1e-9);
+        // Ctrl+wheel scrolls across, Shift+wheel down, at the same zoom.
+        pan = canvas->viewport().pan();
+        wheel(at, 1, Qt::ControlModifier);
+        QCOMPARE(canvas->viewport().zoom(), zoom);
+        QVERIFY(canvas->viewport().pan().x() != pan.x() && canvas->viewport().pan().y() == pan.y());
+        pan = canvas->viewport().pan();
+        wheel(at, 1, Qt::ShiftModifier);
+        QVERIFY(canvas->viewport().pan().x() == pan.x() && canvas->viewport().pan().y() != pan.y());
+
+        // Middle-drag pans; Ctrl+middle-drag zooms, up zooming in.
+        pan = canvas->viewport().pan();
+        mouse(QEvent::MouseButtonPress, at, Qt::MiddleButton, Qt::MiddleButton, {});
+        mouse(QEvent::MouseMove, at + QPoint(30, 10), Qt::NoButton, Qt::MiddleButton, {});
+        mouse(QEvent::MouseButtonRelease, at + QPoint(30, 10), Qt::MiddleButton, Qt::NoButton, {});
+        QCOMPARE(canvas->viewport().pan(), pan + QPointF(30, 10));
+        QCOMPARE(canvas->viewport().zoom(), zoom);
+        mouse(QEvent::MouseButtonPress, at, Qt::MiddleButton, Qt::MiddleButton, Qt::ControlModifier);
+        mouse(QEvent::MouseMove, at - QPoint(0, 100), Qt::NoButton, Qt::MiddleButton, Qt::ControlModifier);
+        QVERIFY(std::abs(canvas->viewport().zoom() - zoom * 2) < 1e-9);
+        mouse(QEvent::MouseButtonRelease, at - QPoint(0, 100), Qt::MiddleButton, Qt::NoButton, Qt::ControlModifier);
+        mouse(QEvent::MouseMove, at + QPoint(0, 100), Qt::NoButton, Qt::NoButton, {});
+        QVERIFY(std::abs(canvas->viewport().zoom() - zoom * 2) < 1e-9); // Done once let go.
+
+        // Home frames the canvas; numpad 2 is 200%, Ctrl+numpad 4 is 25%; numpad + and − step.
+        QTest::keyClick(canvas, Qt::Key_Home);
+        QVERIFY(canvas->viewport().followsFit());
+        QTest::keyClick(canvas, Qt::Key_2, Qt::KeypadModifier);
+        QCOMPARE(canvas->viewport().zoom(), 2.0);
+        QTest::keyClick(canvas, Qt::Key_4, Qt::KeypadModifier | Qt::ControlModifier);
+        QCOMPARE(canvas->viewport().zoom(), 0.25);
+        QTest::keyClick(canvas, Qt::Key_Plus, Qt::KeypadModifier);
+        QCOMPARE(canvas->viewport().zoom(), 1.0 / 3.0);
+        QTest::keyClick(canvas, Qt::Key_Minus, Qt::KeypadModifier);
+        QCOMPARE(canvas->viewport().zoom(), 0.25);
+        // The top row's digits still set opacity.
+        const QUuid id = addPixels(session(), "Box", QRectF(100, 100, 50, 40), Qt::red);
+        QTest::keyClick(canvas, Qt::Key_5);
+        QCOMPARE(session().document()->layer(id)->opacity, 0.5);
+
+        // Numpad . frames the selection, else the active layer.
+        QPainterPath box;
+        box.addRect(QRectF(20, 30, 40, 20));
+        session().setSelection(Selection{box}, QStringLiteral("Select"));
+        QTest::keyClick(canvas, Qt::Key_Period, Qt::KeypadModifier);
+        QRectF shown = canvas->viewport().visibleDocumentRect(QSizeF(400, 300));
+        QVERIFY2(std::abs(shown.center().x() - 40) < 0.5 && std::abs(shown.center().y() - 40) < 0.5,
+                 qPrintable(QStringLiteral("%1, %2").arg(shown.center().x()).arg(shown.center().y())));
+        QVERIFY(shown.contains(QRectF(20, 30, 40, 20)) && shown.width() < 200);
+        session().deselect();
+        window_->findChild<QAction*>("zoomToSelection")->trigger();
+        shown = canvas->viewport().visibleDocumentRect(QSizeF(400, 300));
+        QVERIFY(std::abs(shown.center().x() - 125) < 0.5 && std::abs(shown.center().y() - 120) < 0.5);
+
+        // Back to Standard: Home does nothing on the canvas and the wheel scrolls again.
+        Navigation::setPreset(NavigationPreset::Standard);
+        zoom = canvas->viewport().zoom();
+        QTest::keyClick(canvas, Qt::Key_Home);
+        QVERIFY(!canvas->viewport().followsFit());
+        wheel(at, 1, {});
+        QCOMPARE(canvas->viewport().zoom(), zoom);
     }
 
     void moveBarValuesAndAlign() {

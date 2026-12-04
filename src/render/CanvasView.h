@@ -23,7 +23,8 @@ class EditorSession;
 
 // The canvas: the document on its checkerboard in the middle of the window, zoomed and panned
 // (EditorCanvas.swift). Navigation follows the original: Hand and Space drag to pan, Zoom clicks in and Alt-clicks
-// out; Ctrl+wheel zooms and the wheel scrolls, as Windows apps do.
+// out; Ctrl+wheel zooms and the wheel scrolls, as Windows apps do. The Blender preset (document/Navigation.h) changes
+// the wheel, the middle button and a few keys to Blender's.
 class CanvasView : public QWidget {
     Q_OBJECT
 public:
@@ -38,7 +39,7 @@ public:
 
     void fit(bool enlarging);
     void centerOn(QPointF documentPoint); // Scrolls there at the same zoom.
-    // Toggle Fullscreen (F): the canvas alone on black.
+    // Toggle Fullscreen (Ctrl+F): the canvas alone on black.
     void setCanvasOnly(bool on);
     bool isCanvasOnly() const { return canvasOnly_; }
     QColor surroundColor() const;
@@ -51,6 +52,10 @@ public:
     void setOutlineView(bool on);
     void zoomToActualPixels();
     void zoomByStep(int step);
+    // Zoom `value` (1 is 100%) about the middle of the view.
+    void zoomTo(double value);
+    // View › Zoom to Selection: frames the selection, else the active layer, else the whole canvas.
+    void frameSelected();
     QString rendererDescription() const;
 
     // Document pixels ↔ this widget's coordinates.
@@ -178,6 +183,12 @@ private:
     Tool tool_ = Tool::Move;
     bool spaceHeld_ = false;
     bool panning_ = false;
+    // Ctrl+middle-drag with the Blender preset: zooms about where it started.
+    struct ZoomDrag {
+        QPointF anchor;
+        double zoom = 1;
+    };
+    std::optional<ZoomDrag> zoomDrag_;
     QPointF lastPointer_;
     QWidget* overlay_ = nullptr;
     std::optional<TransformMath::Drag> drag_;
