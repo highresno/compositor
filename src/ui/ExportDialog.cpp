@@ -1,5 +1,7 @@
 #include "ui/ExportDialog.h"
 
+#include "document/PsdExport.h"
+
 #include "document/Flatten.h"
 #include "icons/IconProvider.h"
 #include "theme/Theme.h"
@@ -257,7 +259,7 @@ ExportDialog::ExportDialog(const Document& document, ExportFormat format, QWidge
     formatLayout->addWidget(everyday_);
     more_ = new QPushButton(tr("More"), formatRow);
     more_->setObjectName(QStringLiteral("ExportMoreFormats"));
-    more_->setToolTip(tr("Other formats: TIFF and PDF, and Channel Pack for game textures"));
+    more_->setToolTip(tr("Other formats: TIFF, PDF and GIF, Channel Pack for game textures, and PSD to keep the layers for Photoshop"));
     auto* moreMenu = new QMenu(more_);
     for (ExportFormat other : exportFormats()) {
         if (other == ExportFormat::JPEG || other == ExportFormat::PNG) continue;
@@ -364,6 +366,14 @@ ExportDialog::ExportDialog(const Document& document, ExportFormat format, QWidge
     page_ = new QLabel(pageRow);
     page_->setObjectName(QStringLiteral("ToolHeaderNote"));
     pageLayout->addWidget(page_, 1);
+
+    // A Photoshop file: what won't go in as it is here.
+    auto [changesRow, changesLayout] = row(tr("Changes"));
+    changesRow_ = changesRow;
+    changes_ = new QLabel(PsdExport::summary(document_), changesRow);
+    changes_->setObjectName(QStringLiteral("ToolHeaderNote"));
+    changes_->setWordWrap(true);
+    changesLayout->addWidget(changes_, 1);
 
     // JPEG has no transparency, and a PDF's page shows through it, so both fill it with a color.
     auto [backgroundRow, backgroundLayout] = row(tr("Background"));
@@ -512,12 +522,17 @@ void ExportDialog::sync() {
         channels_[channel]->setCurrentIndex(std::max(0, channels_[channel]->findData(value)));
     }
     pageRow_->setVisible(format == ExportFormat::PDF);
+    // A Photoshop file keeps every layer as it is, at the document's size.
+    sizeRow_->setVisible(format != ExportFormat::PSD);
+    changesRow_->setVisible(format == ExportFormat::PSD && !changes_->text().isEmpty());
     const double dpi = document_.resolution > 0 ? document_.resolution : 72;
     const auto inches = [&](int pixels) { return QLocale().toString(std::round(pixels / dpi * 100) / 100, 'g', 6); };
     page_->setText(tr("%1 × %2 in at %3 DPI").arg(inches(settings_.width), inches(settings_.height)).arg(qRound(dpi)));
     backgroundRow_->setVisible(format == ExportFormat::JPEG || format == ExportFormat::PDF);
     background_->setStyleSheet(QStringLiteral("QToolButton#ExportBackground { background: %1; }").arg(settings_.background.name()));
-    summary_->setText(format == ExportFormat::ChannelPack ? tr("Each channel from a layer, read as grayscale · PNG")
+    summary_->setText(format == ExportFormat::PSD           ? tr("Layers, folders and masks kept · sRGB")
+                      : format == ExportFormat::ChannelPack ? tr("Each channel from a layer, read as grayscale · PNG")
+                      : format == ExportFormat::GIF         ? tr("Up to 256 colors · sRGB")
                       : format == ExportFormat::PNG || format == ExportFormat::TIFF ? tr("Transparency kept · sRGB")
                                                                                      : tr("sRGB"));
     const bool ready = isReady();

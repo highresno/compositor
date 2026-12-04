@@ -1,4 +1,5 @@
 #include "document/ImageExport.h"
+#include "document/PsdExport.h"
 
 #include "document/Flatten.h"
 #include "document/Gif.h"
@@ -23,6 +24,7 @@ QString exportFormatName(ExportFormat format) {
     case ExportFormat::PDF: return QStringLiteral("PDF");
     case ExportFormat::ChannelPack: return QStringLiteral("Channel Pack");
     case ExportFormat::GIF: return QStringLiteral("GIF");
+    case ExportFormat::PSD: return QStringLiteral("PSD");
     }
     return {};
 }
@@ -35,12 +37,13 @@ QString exportFormatExtension(ExportFormat format) {
     case ExportFormat::TIFF: return QStringLiteral("tiff");
     case ExportFormat::PDF: return QStringLiteral("pdf");
     case ExportFormat::GIF: return QStringLiteral("gif");
+    case ExportFormat::PSD: return QStringLiteral("psd");
     }
     return {};
 }
 
 QList<ExportFormat> exportFormats() {
-    return {ExportFormat::JPEG, ExportFormat::PNG, ExportFormat::TIFF, ExportFormat::PDF, ExportFormat::ChannelPack, ExportFormat::GIF};
+    return {ExportFormat::JPEG, ExportFormat::PNG, ExportFormat::TIFF, ExportFormat::PDF, ExportFormat::ChannelPack, ExportFormat::GIF, ExportFormat::PSD};
 }
 
 bool canExportGif(const Document& document) {
@@ -289,8 +292,15 @@ ExportResult ImageExport::encode(const Document& document, const QImage& flatten
         return result;
     }
     const double resolution = document.resolution > 0 ? document.resolution : 72;
-    QImage sized = settings.format == ExportFormat::ChannelPack ? QImage() : resized(flattened, width, height);
+    QImage sized = settings.format == ExportFormat::ChannelPack || settings.format == ExportFormat::PSD ? QImage() : resized(flattened, width, height);
     switch (settings.format) {
+    case ExportFormat::PSD: {
+        const PsdExport::Result written = PsdExport::write(document);
+        result.data = written.data;
+        result.preview = written.preview;
+        result.error = written.error;
+        break;
+    }
     case ExportFormat::GIF: {
         // Every frame of the top GIF layer, the rest of the document as it is around it.
         const auto top = std::find_if(document.layers.crbegin(), document.layers.crend(), [](const Layer& l) { return Gif::isAnimated(l); });

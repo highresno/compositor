@@ -3,6 +3,8 @@
 #include "document/Flatten.h"
 #include "document/Gif.h"
 #include "document/ImageExport.h"
+#include "document/PsdExport.h"
+#include "document/PsdImport.h"
 
 #include <QBuffer>
 #include <QImageReader>
@@ -35,6 +37,68 @@ quint32 u32(const QByteArray& data, int at) { return qFromLittleEndian<quint32>(
 class ExportTests : public QObject {
     Q_OBJECT
 private slots:
+    void photoshopFilesKeepTheLayers() {
+        EditorSession session;
+        session.newDocument(80, 60, 144, QColor(Qt::white));
+        const QUuid base = addLayer(session, "Base", QRect(10, 10, 40, 30), QColor(200, 40, 40));
+        const QUuid over = addLayer(session, "Över", QRect(20, 20, 40, 30), QColor(40, 40, 200));
+        session.edit("Look", [&](Document& doc) {
+            Layer* layer = doc.layer(over);
+            layer->opacity = 0.5;
+            layer->blendMode = BlendMode::Multiply;
+            layer->maskSourceID = base;
+            LayerMask mask;
+            mask.pixels = QImage(layer->image.size(), QImage::Format_Grayscale8);
+            mask.pixels.fill(255);
+            for (int y = 0; y < mask.pixels.height(); ++y) memset(mask.pixels.scanLine(y), 0, 10);
+            layer->mask = mask;
+        });
+        session.selectLayers({base, over}, over);
+        session.groupSelectedLayers();
+        QVERIFY(PsdExport::summary(*session.document()).isEmpty());
+        const ExportResult written = ImageExport::encode(*session.document(), flattenDocument(*session.document()),
+                                                         ExportSettings{.format = ExportFormat::PSD});
+        QCOMPARE(written.error, QString());
+        QVERIFY(written.data.startsWith("8BPS"));
+        QCOMPARE(written.preview.size(), QSize(80, 60));
+        // Read back as Photoshop would.
+        const PsdImport::Result read = PsdImport::read(written.data, "Out.psd", 1'000'000);
+        QCOMPARE(read.error, QString());
+        const Document& doc = read.boards.first().document;
+        QCOMPARE(doc.resolution, 144.0);
+        const auto named = [&](const QString& name) -> const Layer* {
+            for (const Layer& layer : doc.layers)
+                if (layer.name == name) return &layer;
+            return nullptr;
+        };
+        const Layer* folder = nullptr;
+        for (const Layer& layer : doc.layers)
+            if (layer.isGroup) folder = &layer;
+        QVERIFY(folder);
+        const Layer* readOver = named("Över");
+        const Layer* readBase = named("Base");
+        QVERIFY(readOver && readBase);
+        QCOMPARE(readOver->parentID, folder->id);
+        QCOMPARE(readOver->blendMode, BlendMode::Multiply);
+        QVERIFY(std::abs(readOver->opacity - 0.5) < 0.01);
+        QCOMPARE(readOver->maskSourceID, readBase->id);
+        QVERIFY(readOver->mask.has_value());
+        QCOMPARE(readOver->transform.origin, QPointF(20, 20));
+        QCOMPARE(readOver->image.pixelColor(5, 5), QColor(40, 40, 200));
+        QCOMPARE(readBase->transform.origin, QPointF(10, 10));
+        // And the whole looks the same.
+        const QImage before = flattenDocument(*session.document()), after = flattenDocument(doc);
+        for (QPoint p : {QPoint(15, 15), QPoint(25, 25), QPoint(35, 25), QPoint(70, 50)})
+            QVERIFY2(std::abs(qRed(before.pixel(p)) - qRed(after.pixel(p))) <= 2 && std::abs(qBlue(before.pixel(p)) - qBlue(after.pixel(p))) <= 2,
+                     qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+    }
+
+    void photoshopFilesSayWhatChanges() {
+        EditorSession session;
+        session.newDocument(40, 40, 72, QColor(Qt::white));
+        session.addAdjustmentLayer(AdjustmentKind::Invert);
+        QVERIFY(PsdExport::summary(*session.document()).contains("Adjustment layers left out"));
+    }
     void straightPngKeepsColorUnderClearPixels() {
         QImage image(2, 1, QImage::Format_RGBA8888);
         image.setPixelColor(0, 0, QColor(200, 100, 50, 0)); // Color with no coverage: a packed texture needs it.

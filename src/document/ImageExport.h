@@ -13,7 +13,7 @@ namespace pe {
 
 // File › Export As (ExportAsSheet.swift, ImageExporter.swift): the flattened canvas written as an image file, at any
 // size, previewed as it's written.
-enum class ExportFormat { PNG, JPEG, TIFF, PDF, ChannelPack, GIF };
+enum class ExportFormat { PNG, JPEG, TIFF, PDF, ChannelPack, GIF, PSD };
 
 QString exportFormatName(ExportFormat format);    // "PNG", "Channel Pack", …
 QString exportFormatExtension(ExportFormat format); // "png", "jpg", …

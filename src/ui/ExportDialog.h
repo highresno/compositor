@@ -108,6 +108,8 @@ private:
     QSlider* quality_ = nullptr;
     QLabel* qualityLabel_ = nullptr;
     QWidget* pageRow_ = nullptr;
+    QWidget* changesRow_ = nullptr;
+    QLabel* changes_ = nullptr;
     QLabel* page_ = nullptr;
     QWidget* backgroundRow_ = nullptr;
     QToolButton* background_ = nullptr;
