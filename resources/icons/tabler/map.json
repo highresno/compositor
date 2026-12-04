@@ -25,6 +25,7 @@
     "paths": "vector.svg",
     "tool.pencil": "pencil.svg",
     "tool.knife": "slice.svg",
+    "tool.artboard": "artboard.svg",
     "path.unite": "layers-union.svg",
     "path.subtract": "layers-subtract.svg",
     "path.intersect": "layers-intersect.svg",

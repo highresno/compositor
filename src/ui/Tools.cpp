@@ -35,6 +35,8 @@ const QList<ToolInfo>& railTools() {
          QStringLiteral("Drag to draw a smooth path · End where you started to close it · Escape cancel · Space to pan")},
         {Tool::Knife, Icon::ToolKnife, QStringLiteral("Knife"), QStringLiteral("Knife (K)"), QKeySequence(Qt::Key_K),
          QStringLiteral("Drag a line across the selected path to cut it in two · Shift 45° · Escape cancel")},
+        {Tool::Artboard, Icon::ToolArtboard, QStringLiteral("Artboard"), QStringLiteral("Artboard (O)"), QKeySequence(Qt::Key_O),
+         QStringLiteral("Drag to make an artboard (layers inside it move in) · Drag one to move it with its content · Drag its edges to resize · Escape cancel")},
         {Tool::Type, Icon::ToolType, QStringLiteral("Type"), QStringLiteral("Type (T)"), QKeySequence(Qt::Key_T),
          QStringLiteral("Drag a text box · Click text to edit · Drag box handles to resize · Ctrl+Enter finish · Escape cancel")},
         {Tool::Eyedropper, Icon::ToolEyedropper, QStringLiteral("Eyedropper"), QStringLiteral("Eyedropper (I)"), QKeySequence(Qt::Key_I),
@@ -52,7 +54,7 @@ bool toolInWorkspace(Tool tool, Workspace workspace) {
     case Tool::Move: case Tool::Pen: case Tool::Node: case Tool::Shape: case Tool::Type: case Tool::Eyedropper:
     case Tool::Hand: case Tool::Zoom: case Tool::Idle:
         return true;
-    case Tool::Pencil: case Tool::Knife:
+    case Tool::Pencil: case Tool::Knife: case Tool::Artboard:
         return workspace == Workspace::Vector;
     default:
         return workspace == Workspace::Photo;

@@ -44,6 +44,8 @@ add_library(pe_core STATIC
     src/document/MagicWand.cpp
     src/document/GradientActions.cpp
     src/document/Shape.cpp
+    src/document/Artboard.cpp
+    src/document/ArtboardActions.cpp
     src/document/Vector.cpp
     src/document/Retouch.cpp
     src/document/ShapeActions.cpp

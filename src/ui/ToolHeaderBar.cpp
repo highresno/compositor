@@ -1,4 +1,5 @@
 #include "ui/ToolHeaderBar.h"
+#include "document/Artboard.h"
 
 #include "ui/FontPicker.h"
 
@@ -78,6 +79,8 @@ ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
     pages_->addWidget(type_);
     vector_ = makeVectorControls();
     pages_->addWidget(vector_);
+    artboard_ = makeArtboardControls();
+    pages_->addWidget(artboard_);
     layout->addWidget(pages_, 1);
     // The Mode picker shows Shift (add) and Alt (subtract) while they're held.
     qApp->installEventFilter(this);
@@ -122,6 +125,8 @@ void ToolHeaderBar::setSession(EditorSession* session) {
         connect(session_, &EditorSession::paletteChanged, this, &ToolHeaderBar::syncShape);
         connect(session_, &EditorSession::colorPickerChanged, this, &ToolHeaderBar::syncShape);
         connect(session_, &EditorSession::vectorChanged, this, &ToolHeaderBar::syncVector);
+        connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncArtboard);
+        connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncArtboard);
         connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncVector);
         connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncVector);
         connect(session_, &EditorSession::colorPickerChanged, this, &ToolHeaderBar::syncVector);
@@ -157,7 +162,9 @@ void ToolHeaderBar::setTool(Tool tool) {
                                                                               : tool == Tool::Gradient   ? gradient_
                                                                               : tool == Tool::Shape      ? shape_
                                                                               : tool == Tool::Type       ? type_
+                                                                              : tool == Tool::Artboard   ? artboard_
                                                                               : tool == Tool::Pen || tool == Tool::Node || tool == Tool::Pencil ? vector_ : empty_);
+    syncArtboard();
     syncBrush();
     syncGradient();
     syncShape();
@@ -1295,6 +1302,50 @@ void ToolHeaderBar::syncShape() {
 
 // The Pen and Node bar: the fill and stroke of the selected path (or the next one), the stroke's width, where it
 // sits, its ends, corners and dashes; with the Node tool, the selected points' kind.
+// The Artboard tool's bar: the selected artboard's size and background, a new one beside it, the canvas fitted to all.
+QWidget* ToolHeaderBar::makeArtboardControls() {
+    auto* page = new QWidget(pages_);
+    page->setObjectName(QStringLiteral("ArtboardControls"));
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(token("size.toolHeader.groupSpacing"));
+    artboardSize_ = new QLabel(page);
+    artboardSize_->setObjectName(QStringLiteral("ArtboardSize"));
+    row->addWidget(artboardSize_);
+    artboardTransparent_ = new QCheckBox(tr("Transparent"), page);
+    artboardTransparent_->setObjectName(QStringLiteral("ArtboardTransparent"));
+    artboardTransparent_->setFocusPolicy(Qt::NoFocus);
+    artboardTransparent_->setToolTip(tr("No background: what's under the artboard shows, and exports stay clear"));
+    connect(artboardTransparent_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!session_ || !session_->document()) return;
+        if (const Layer* board = artboardOf(*session_->document(), session_->document()->activeLayerID))
+            session_->setArtboardBackground(board->id, on ? std::nullopt : std::optional<QColor>(Qt::white));
+    });
+    row->addWidget(artboardTransparent_);
+    const auto button = [&](const QString& text, const QString& name, auto action) {
+        auto* b = new QPushButton(text, page);
+        b->setObjectName(QStringLiteral("ToolHeaderButton"));
+        b->setProperty("action", name);
+        b->setFocusPolicy(Qt::NoFocus);
+        connect(b, &QPushButton::clicked, this, action);
+        row->addWidget(b);
+    };
+    button(tr("New Artboard"), QStringLiteral("new"), [this] { if (session_) session_->addArtboard(); });
+    button(tr("Fit Canvas"), QStringLiteral("fit"), [this] { if (session_) session_->fitCanvasToArtboards(); });
+    row->addStretch(1);
+    return page;
+}
+
+void ToolHeaderBar::syncArtboard() {
+    if (!artboard_ || tool_ != Tool::Artboard) return;
+    const Layer* board = session_ && session_->document() ? artboardOf(*session_->document(), session_->document()->activeLayerID) : nullptr;
+    const auto frame = board ? artboard(*board) : std::nullopt;
+    artboardSize_->setText(frame ? tr("%1 × %2 px").arg(qRound(frame->rect.width())).arg(qRound(frame->rect.height())) : tr("No artboard selected"));
+    const QSignalBlocker block(artboardTransparent_);
+    artboardTransparent_->setEnabled(frame.has_value());
+    artboardTransparent_->setChecked(frame && !frame->background);
+}
+
 QWidget* ToolHeaderBar::makeVectorControls() {
     auto* page = new QWidget(pages_);
     page->setObjectName(QStringLiteral("VectorControls"));

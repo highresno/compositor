@@ -462,6 +462,22 @@ public:
     void expandActiveStroke();
     // The Knife: a straight cut through the active path layer splits it into two layers. False when it misses.
     bool knifeCut(QPointF from, QPointF to);
+
+    // MARK: Artboards (Artboard.h)
+    // A new artboard over `rect` (document pixels), the canvas growing to hold it. Layers at the top level lying
+    // wholly inside it move in. Without a rect: beside the last artboard, else around the selected layers, else the
+    // canvas.
+    bool addArtboard(std::optional<QRectF> rect = std::nullopt);
+    bool canRemoveArtboard() const;
+    void removeArtboard(); // The selected artboard becomes a plain folder.
+    void setArtboardBackground(const QUuid& id, const std::optional<QColor>& background);
+    // The Artboard tool's drag: moving one (with its content) or one of its edges; edges are Qt::Edges.
+    void startArtboardDrag(const QUuid& id, QPointF from, Qt::Edges edges = {});
+    void dragArtboard(QPointF to);
+    void endArtboardDrag();
+    bool artboardDragging() const { return artboardDrag_.has_value(); }
+    // Grows or shrinks the canvas to just hold every artboard.
+    bool fitCanvasToArtboards();
     // Makes a vector layer of `path` (document pixels) with `style`, above the active layer. Returns its id.
     QUuid addVectorLayer(const VectorPath& path, const VectorStyle& style, const QString& name);
 
@@ -1035,6 +1051,14 @@ private:
         bool whole = false;
     };
     std::optional<NodeDrag> nodeDrag_;
+    struct ArtboardDrag {
+        QUuid id;
+        QPointF from;
+        Qt::Edges edges;
+        QRectF start, rect;
+    };
+    std::optional<ArtboardDrag> artboardDrag_;
+    void applyArtboardDrag(Document& doc, const ArtboardDrag& drag) const;
     std::optional<QPointF> vectorSnap_;
     void storeNodePath(const QUuid& layerID, const VectorPath& path, const QString& label);
     // The fill last picked in the bar, and the foreground it was picked under: the next shape's fill until that changes.

@@ -5,6 +5,8 @@
 #include "document/VectorExport.h"
 #include "document/SvgImport.h"
 #include "document/Flatten.h"
+#include "document/Artboard.h"
+#include "document/EditorSession.h"
 
 #include <QPainter>
 #include <QProcess>
@@ -230,6 +232,95 @@ private slots:
         withBlend.layers[1].blendMode = BlendMode::Multiply;
         QCOMPARE(VectorExport::scene(withBlend).size(), 1);
         QVERIFY(!VectorExport::hasPaths(withBlend));
+    }
+
+    void artboardsClipMoveAndExport() {
+        EditorSession session;
+        session.newDocument(300, 200, 72, QColor(40, 40, 40));
+        // A red square at (20,20) 60x60 that the artboard will hold, one poking out of where the artboard goes.
+        session.edit("Shapes", [&](Document& doc) {
+            Layer inside;
+            inside.id = QUuid::createUuid();
+            inside.name = "Inside";
+            QVERIFY(placeVector(inside, rectangle({20, 20, 60, 60}), VectorStyle::filled(QColor(220, 20, 20))));
+            doc.layers.append(inside);
+            Layer across;
+            across.id = QUuid::createUuid();
+            across.name = "Across";
+            QVERIFY(placeVector(across, rectangle({90, 30, 60, 30}), VectorStyle::filled(QColor(20, 20, 220))));
+            doc.layers.append(across);
+        });
+        QVERIFY(session.addArtboard(QRectF(10, 10, 100, 80)));
+        const Document* doc = &*session.document();
+        const QList<const Layer*> boards = artboards(*doc);
+        QCOMPARE(boards.size(), 1);
+        const QUuid boardID = boards.first()->id;
+        QCOMPARE(artboard(*boards.first())->rect, QRectF(10, 10, 100, 80));
+        const auto named = [&](const QString& name) -> const Layer* {
+            for (const Layer& layer : session.document()->layers)
+                if (layer.name == name) return &layer;
+            return nullptr;
+        };
+        QCOMPARE(named("Inside")->parentID, boardID);   // Wholly inside: moved in.
+        QVERIFY(named("Across")->parentID.isNull());      // Only partly: stays out.
+        QVERIFY(named("Background")->parentID.isNull());
+
+        // Drawn: white background inside the frame, the dark canvas outside it, the square on top.
+        QImage flat = flattenDocument(*session.document());
+        QCOMPARE(QColor(flat.pixel(15, 85)), QColor(Qt::white));
+        QCOMPARE(QColor(flat.pixel(5, 5)), QColor(40, 40, 40));
+        QCOMPARE(QColor(flat.pixel(50, 50)), QColor(220, 20, 20));
+
+        // Moving it carries the square along; resizing it doesn't.
+        session.startArtboardDrag(boardID, QPointF(50, 50));
+        session.dragArtboard(QPointF(150, 150));
+        QCOMPARE(QColor(flattenDocument(session.displayDocument()).pixel(150, 150)), QColor(220, 20, 20));
+        session.endArtboardDrag();
+        QCOMPARE(artboard(*session.document()->layer(boardID))->rect, QRectF(110, 110, 100, 80));
+        QCOMPARE(documentPath(*named("Inside")).bounds(), QRectF(120, 120, 60, 60));
+        session.startArtboardDrag(boardID, QPointF(210, 150), Qt::RightEdge);
+        session.dragArtboard(QPointF(170, 150));
+        session.endArtboardDrag();
+        QCOMPARE(artboard(*session.document()->layer(boardID))->rect, QRectF(110, 110, 60, 80));
+        // Square now clipped at x = 170.
+        flat = flattenDocument(*session.document());
+        QCOMPARE(QColor(flat.pixel(165, 150)), QColor(220, 20, 20));
+        QCOMPARE(QColor(flat.pixel(175, 150)), QColor(40, 40, 40));
+        session.undo();
+        session.undo();
+        QCOMPARE(artboard(*session.document()->layer(boardID))->rect, QRectF(10, 10, 100, 80));
+
+        // Its own document: the frame is the canvas, only what's in it.
+        const auto alone = artboardDocument(*session.document(), boardID);
+        QVERIFY(alone.has_value());
+        QCOMPARE(alone->size(), QSize(100, 80));
+        QCOMPARE(alone->layers.size(), 2);
+        const QImage page = flattenDocument(*alone);
+        QCOMPARE(QColor(page.pixel(2, 2)), QColor(Qt::white));
+        QCOMPARE(QColor(page.pixel(40, 40)), QColor(220, 20, 20));
+        // As SVG: the background and the square stay paths.
+        const QByteArray svg = VectorExport::svg(*alone, alone->size());
+        QVERIFY(!svg.contains("<image"));
+        QCOMPARE(svg.count("<path"), 3); // Background, the square, and the frame's clip.
+        QSvgRenderer renderer(svg);
+        QImage drawn(100, 80, QImage::Format_ARGB32_Premultiplied);
+        drawn.fill(Qt::transparent);
+        QPainter p(&drawn);
+        renderer.render(&p);
+        p.end();
+        QCOMPARE(QColor(drawn.pixel(2, 2)), QColor(Qt::white));
+        QCOMPARE(QColor(drawn.pixel(40, 40)), QColor(220, 20, 20));
+
+        // A second artboard goes beside the first; the canvas grows for it, and Fit Canvas trims to both.
+        QVERIFY(session.addArtboard());
+        QCOMPARE(artboards(*session.document()).size(), 2);
+        const QRectF second = artboard(*artboards(*session.document()).last())->rect;
+        QCOMPARE(second.size(), QSizeF(100, 80));
+        QVERIFY(second.left() > 110);
+        QVERIFY(session.fitCanvasToArtboards());
+        QCOMPARE(session.document()->size(), QSize(int(second.right() - 10), 80));
+        QCOMPARE(artboard(*session.document()->layer(boardID))->rect, QRectF(0, 0, 100, 80));
+        QCOMPARE(documentPath(*named("Inside")).bounds(), QRectF(10, 10, 60, 60));
     }
 
     void svgOpensAsPaths() {
