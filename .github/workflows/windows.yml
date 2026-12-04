@@ -19,7 +19,7 @@ jobs:
         with:
           version: '6.8.3'
           arch: win64_msvc2022_64
-          modules: qtshadertools qtimageformats qtpdf
+          modules: qtshadertools qtimageformats qtpdf qtmultimedia
           cache: true
 
       - name: Set up MSVC

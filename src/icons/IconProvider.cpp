@@ -71,6 +71,8 @@ QString iconName(Icon icon) {
     case Icon::Pause: return QStringLiteral("media.pause");
     case Icon::Print: return QStringLiteral("proof.print");
     case Icon::Warning: return QStringLiteral("proof.warning");
+    case Icon::Sound: return QStringLiteral("media.sound");
+    case Icon::Muted: return QStringLiteral("media.muted");
     }
     return {};
 }

@@ -104,6 +104,8 @@ public:
     Shortcuts& shortcuts() { return shortcuts_; }
     std::function<void(ShortcutsDialog*)> shortcutsDialogHook_;
     class Updater* updater() const { return updater_; }
+    QString importMovie(const QString& path);
+    class MovieTimeline* movieTimeline() const { return current_ ? current_->movieTimeline : nullptr; }
     // View › CMYK › Profile › Load Profile…; for tests, cmykProfilePathHook_ answers instead of the file dialog.
     void loadCmykProfile();
     std::function<QString()> cmykProfilePathHook_;
@@ -131,6 +133,7 @@ private:
         ToolHeaderBar* header = nullptr;
         ToolRail* rail = nullptr;
         class GifTimeline* timeline = nullptr;
+        class MovieTimeline* movieTimeline = nullptr;
         CanvasView* canvas = nullptr;
         class CanvasPills* pills = nullptr;
         NewCanvasPanel* welcome = nullptr;

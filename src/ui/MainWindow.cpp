@@ -22,6 +22,10 @@
 #include "ui/ExportDialog.h"
 #include "ui/StatusBar.h"
 #include "ui/CanvasPills.h"
+#ifdef PE_HAS_MULTIMEDIA
+#include "ui/MovieSource.h"
+#include "ui/MovieTimeline.h"
+#endif
 #include "ui/ToolHeaderBar.h"
 #include "ui/ToolRail.h"
 #include "ui/Shortcuts.h"
@@ -68,7 +72,11 @@ bool isProjectFolder(const QString& path) {
 }
 
 QString imageFilter() {
-    return QObject::tr("Images (%1)").arg(ImageImport::filePatterns().join(u' '));
+    QStringList patterns = ImageImport::filePatterns();
+#ifdef PE_HAS_MULTIMEDIA
+    patterns << Movie::filePatterns();
+#endif
+    return QObject::tr("Images (%1)").arg(patterns.join(u' '));
 }
 
 QString lastFolder() {
@@ -174,6 +182,11 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
     // A GIF layer's frames, under the canvas while it's the active layer.
     page->timeline = new GifTimeline(session, canvasArea);
     stack->addWidget(page->timeline, 2, 0, 1, 2);
+#ifdef PE_HAS_MULTIMEDIA
+    // A movie layer's playhead, under the canvas while it's the active layer.
+    page->movieTimeline = new MovieTimeline(session, canvasArea);
+    stack->addWidget(page->movieTimeline, 3, 0, 1, 2);
+#endif
     stack->setRowStretch(1, 1);
     stack->setColumnStretch(1, 1);
 
@@ -743,6 +756,8 @@ void MainWindow::openPaths(const QStringList& paths) {
             }
         } else if (PsdImport::matches(path)) {
             if (const QString error = importPhotoshop(path); !error.isEmpty()) failures << error;
+        } else if (Movie::matches(path)) {
+            if (const QString error = importMovie(path); !error.isEmpty()) failures << error;
         } else {
             const bool begins = !session_->document() && session_->filePath().isEmpty();
             const QString error = session_->importImage(path);
@@ -757,6 +772,28 @@ void MainWindow::openPaths(const QStringList& paths) {
         }
     }
     if (!failures.isEmpty()) showError(tr("Import couldn’t finish"), failures.join(QStringLiteral("\n\n")));
+}
+
+// A movie: its first frame as a layer, linked to the file so the timeline under the canvas can pick another.
+QString MainWindow::importMovie(const QString& path) {
+    const QString fileName = QFileInfo(path).fileName();
+#ifdef PE_HAS_MULTIMEDIA
+    const MovieSource::Opened opened = MovieSource::open(path);
+    if (!opened.error.isEmpty()) return QStringLiteral("%1: %2").arg(fileName, opened.error);
+    const QSize size = opened.frame.size();
+    if (std::max(size.width(), size.height()) > DocumentLimits::maxSide ||
+        qint64(size.width()) * size.height() > DocumentLimits::remainingPixels(session_->document() ? &*session_->document() : nullptr))
+        return QStringLiteral("%1: %2").arg(fileName, tr("The movie\u2019s frames are too large for this project."));
+    const bool begins = !session_->document() && session_->filePath().isEmpty();
+    session_->insertMovie(opened.frame, MovieLink::forFile(path, opened.duration), QFileInfo(path).completeBaseName());
+    if (begins && session_->document()) {
+        current_->defaultName = QFileInfo(path).completeBaseName();
+        refreshTabs();
+    }
+    return {};
+#else
+    return QStringLiteral("%1: %2").arg(fileName, tr("This build can\u2019t read movies."));
+#endif
 }
 
 // A Photoshop file: its conversion report first, then its layers, or each artboard in a tab of its own.

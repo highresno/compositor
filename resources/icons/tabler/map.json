@@ -68,6 +68,8 @@
     "media.play": "player-play.svg",
     "media.pause": "player-pause.svg",
     "proof.print": "printer.svg",
-    "proof.warning": "alert-triangle.svg"
+    "proof.warning": "alert-triangle.svg",
+    "media.sound": "volume.svg",
+    "media.muted": "volume-off.svg"
   }
 }

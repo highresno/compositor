@@ -491,6 +491,10 @@ Document EditorSession::displayDocument() const {
             shown.layers.insert(index + 1, floating);
             shown.selection = displayedSelection();
         }
+    // A movie playing or being scrubbed shows its frame in place of the one chosen.
+    if (moviePreview_)
+        if (Layer* layer = shown.layer(moviePreview_->first); layer && !moviePreview_->second.isNull())
+            layer->image = moviePreview_->second.convertToFormat(layer->image.isNull() ? QImage::Format_ARGB32_Premultiplied : layer->image.format());
     // Smudge and Liquify show their working copy, at canvas size, in place of the layer.
     if (warp_)
         if (Layer* layer = shown.layer(warp_->layerID())) {

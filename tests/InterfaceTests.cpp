@@ -17,6 +17,9 @@
 #include "app/Updater.h"
 #include "ui/ToolRail.h"
 #include "ui/GifTimeline.h"
+#ifdef PE_HAS_MULTIMEDIA
+#include "ui/MovieTimeline.h"
+#endif
 #include "document/Gif.h"
 #include "ui/ExportDialog.h"
 #include "ui/AdjustmentControls.h"
@@ -2213,6 +2216,71 @@ private slots:
         QVERIFY(written.readAll().contains("ICC_PROFILE"));
         QDir(Cmyk::loadedFolder()).removeRecursively();
     }
+
+#ifdef PE_HAS_MULTIMEDIA
+    void moviesComeInAsFramesToPick() {
+        // Two seconds: red, then blue.
+        QTemporaryDir folder;
+        const QString movie = folder.filePath("Clip.mp4");
+        QVERIFY(QFile::copy(QStringLiteral(PE_TEST_DATA "/movie.mp4"), movie));
+        QSettings().setValue(MovieTimeline::mutedKey, true);
+        window_->openPaths({movie});
+        const Layer* layer = session().activeLayer();
+        QVERIFY(layer);
+        QCOMPARE(layer->name, QString("Clip"));
+        QCOMPARE(layer->image.size(), QSize(64, 48));
+        QVERIFY2(layer->image.pixelColor(32, 24).red() > 200, qPrintable(layer->image.pixelColor(32, 24).name()));
+        auto link = Movie::link(*layer);
+        QVERIFY(link);
+        QVERIFY(std::abs(link->duration - 2.0) < 0.15);
+        QCOMPARE(link->seconds, 0.0);
+        QCOMPARE(link->path(), QFileInfo(movie).absoluteFilePath());
+        MovieTimeline* timeline = window_->movieTimeline();
+        QVERIFY(timeline);
+        QTRY_VERIFY(timeline->isVisible());
+        shoot(window_.get(), "movie-timeline");
+        // Picking a frame: blue at 1.5 s, one step.
+        const QUuid id = layer->id;
+        timeline->seek(1.5);
+        QTRY_COMPARE_WITH_TIMEOUT(session().history().undoLabel(), QString("Select Movie Frame"), 10000);
+        layer = session().document()->layer(id);
+        QVERIFY2(layer->image.pixelColor(32, 24).blue() > 200, qPrintable(layer->image.pixelColor(32, 24).name()));
+        QCOMPARE(Movie::link(*layer)->seconds, 1.5);
+        QCOMPARE(timeline->slider()->value(), 1500);
+        // Grab Frame: a still above it, named for the time.
+        timeline->grab();
+        QCOMPARE(session().history().undoLabel(), QString("Grab Movie Frame"));
+        const int index = session().document()->indexOf(id);
+        const Layer& still = session().document()->layers[index + 1];
+        QCOMPARE(still.name, QString("Clip · 0:01.50"));
+        QVERIFY(!Movie::link(still));
+        // Saved and opened again, the link comes back.
+        const QString project = folder.filePath("Movie.comp");
+        session().selectLayers({id}, id);
+        QCOMPARE(session().save(project), QString());
+        EditorSession reopened;
+        QCOMPARE(reopened.open(project), QString());
+        const auto kept = Movie::link(*reopened.document()->layer(id));
+        QVERIFY(kept);
+        QCOMPARE(kept->seconds, 1.5);
+        QCOMPARE(kept->path(), QFileInfo(movie).absoluteFilePath());
+        // Played to the end, the last frame is chosen.
+        timeline->setPlaying(true);
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->isPlaying(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!timeline->isPlaying(), 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT(Movie::link(*session().document()->layer(id))->seconds > 1.8, qPrintable(QString::number(Movie::link(*session().document()->layer(id))->seconds) + timeline->failure() + session().history().undoLabel()), 10000);
+        // Moved away: it can't be followed, and Relink… finds it again.
+        const QString moved = folder.filePath("Moved.mp4");
+        QVERIFY(QFile::rename(movie, moved));
+        timeline->seek(0.2);
+        QTRY_VERIFY(timeline->failure().contains("relink"));
+        timeline->relinkPathHook = [&] { return moved; };
+        timeline->relink();
+        QCOMPARE(session().history().undoLabel(), QString("Relink Movie"));
+        QCOMPARE(Movie::link(*session().document()->layer(id))->path(), QFileInfo(moved).absoluteFilePath());
+        QVERIFY(timeline->failure().isEmpty());
+    }
+#endif
 
     void exportAsPreviewsAndWrites() {
         addPixels(session(), "Red", QRectF(0, 0, 200, 300), Qt::red);

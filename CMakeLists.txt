@@ -67,6 +67,8 @@ add_library(pe_core STATIC
     src/document/PsdLive.cpp
     src/document/PsdExport.cpp
     src/document/Cmyk.cpp
+    src/document/Movie.cpp
+    src/document/MovieActions.cpp
     src/document/InkFiles.cpp
     src/document/ProjectWatcher.cpp
     src/document/Adjustments.cpp
@@ -247,6 +249,17 @@ else()
 endif()
 target_link_libraries(${APP_TARGET} PRIVATE pe_ui)
 
+# Movie layers (src/ui/MovieSource.cpp) play and pick frames through Qt Multimedia; without it, movies can't be imported.
+find_package(Qt6 QUIET COMPONENTS Multimedia)
+if(TARGET Qt6::Multimedia)
+    target_sources(pe_ui PRIVATE src/ui/MovieSource.cpp src/ui/MovieTimeline.cpp)
+    target_link_libraries(pe_ui PUBLIC Qt6::Multimedia)
+    target_compile_definitions(pe_ui PUBLIC PE_HAS_MULTIMEDIA)
+    message(STATUS "Movie layers: Qt Multimedia")
+else()
+    message(STATUS "Movie layers: off (install the Qt Multimedia module)")
+endif()
+
 if(WIN32)
     target_compile_definitions(pe_ui PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 endif()
@@ -281,6 +294,7 @@ add_test(NAME ModelTests COMMAND ModelTests)
 # The interface, driven with simulated mouse and keys on the offscreen platform.
 qt_add_executable(InterfaceTests tests/InterfaceTests.cpp resources/resources.qrc)
 target_link_libraries(InterfaceTests PRIVATE pe_ui Qt6::Test)
+target_compile_definitions(InterfaceTests PRIVATE PE_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 if(MSVC)
     target_compile_options(InterfaceTests PRIVATE /utf-8)
 endif()

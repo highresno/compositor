@@ -2,6 +2,7 @@
 
 #include "document/Adjustments.h"
 #include "document/Cmyk.h"
+#include "document/Movie.h"
 #include <QFutureWatcher>
 #include "document/BrushStroke.h"
 #include "document/ColorPicker.h"
@@ -67,6 +68,16 @@ public:
     // A Photoshop file read into a document (PsdImport): it becomes the document when there is none, otherwise its
     // layers come in as a folder named `name`, centered (or centered on `center`).
     void importDocument(const Document& source, const QString& name, std::optional<QPointF> center = std::nullopt);
+    // Movie layers (MovieActions.cpp, MovieFramePicker.swift): a frame of a movie as a layer, linked to its file so the
+    // timeline under the canvas can scrub, play and pick another frame.
+    const Layer* movieLayer() const; // The active layer when it's one.
+    void insertMovie(const QImage& frame, const MovieLink& link, const QString& name, std::optional<QPointF> center = std::nullopt);
+    void selectMovieFrame(const QUuid& id, const QImage& frame, double seconds); // "Select Movie Frame".
+    void grabMovieFrame(const QUuid& id); // Its frame as a still layer above it.
+    void relinkMovie(const QUuid& id, const MovieLink& link, const QImage& frame);
+    // While a movie plays or is scrubbed: the frame shows on the canvas without being an edit.
+    void setMoviePreview(const QUuid& id, const QImage& frame);
+    void clearMoviePreview();
     // Animated GIF layers (GifActions.cpp): the active layer when it is one, the frame it shows, and its frames' edits.
     const Layer* gifLayer() const;
     bool selectGifFrame(int index);
@@ -910,6 +921,7 @@ private:
     bool showsTransformControls_ = true;
     bool proofsColors_ = false, showsGamutWarning_ = false;
     std::optional<CmykProfile> proofProfile_;
+    std::optional<std::pair<QUuid, QImage>> moviePreview_;
     bool extrasHideGuides_ = false;
     std::optional<Selection> hiddenSelectionEdges_;
     QList<DistanceLine> distanceLines_;
