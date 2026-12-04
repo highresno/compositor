@@ -161,6 +161,7 @@ QJsonObject EditorAutomation::layerInfo(const Layer& layer) const {
     QString kind = QStringLiteral("pixel");
     if (layer.isGroup) kind = QStringLiteral("group");
     else if (layer.hasAdjustment()) kind = QStringLiteral("adjustment");
+    else if (layer.isSmartObject()) kind = QStringLiteral("smart_object");
     else if (Movie::link(layer)) kind = QStringLiteral("video");
     else if (Gif::isAnimated(layer)) kind = QStringLiteral("gif");
     else if (layer.hasText()) kind = QStringLiteral("text");

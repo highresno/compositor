@@ -26,7 +26,7 @@ QList<QUuid> depthTargets(const Document& document, const QSet<QUuid>& selected)
     };
     QList<QUuid> targets;
     for (const Layer& layer : document.layers)
-        if (isSelected(layer) && !layer.isGroup && !layer.hasAdjustment() && !layer.hasText() && !Gif::isAnimated(layer))
+        if (isSelected(layer) && !layer.isGroup && !layer.hasAdjustment() && !layer.hasText() && !Gif::isAnimated(layer) && !layer.isSmartObject())
             targets.append(layer.id);
     return targets;
 }

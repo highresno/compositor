@@ -1,6 +1,7 @@
 #include "document/ProjectStore.h"
 
 #include "document/Hdr.h"
+#include "document/SmartObject.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -37,7 +38,7 @@ const QSet<QString> kLayerKeys = {
     QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("isVisible"), QStringLiteral("transform"),
     QStringLiteral("imageFile"), QStringLiteral("parentID"), QStringLiteral("isGroup"), QStringLiteral("opacity"),
     QStringLiteral("blendMode"), QStringLiteral("maskFile"), QStringLiteral("maskEnabled"), QStringLiteral("maskSourceID"),
-    QStringLiteral("maskPlacement"), QStringLiteral("maskLinked"),
+    QStringLiteral("maskPlacement"), QStringLiteral("maskLinked"), QStringLiteral("smartObject"),
 };
 const QSet<QString> kDocumentKeys = {
     QStringLiteral("format"), QStringLiteral("version"), QStringLiteral("colorSpace"), QStringLiteral("resolution"),
@@ -190,7 +191,12 @@ QString uuidString(const QUuid& id) {
     return id.toString(QUuid::WithoutBraces).toUpper();
 }
 
-LoadResult load(const QString& packagePath) {
+namespace {
+
+// Smart objects' contents already read, by id: instances share them.
+using ContentsCache = QHash<QUuid, std::shared_ptr<const Document>>;
+
+LoadResult loadPackage(const QString& packagePath, int depth, ContentsCache& cache) {
     LoadResult result;
     const QDir package(packagePath);
     if (!QFileInfo(packagePath).isDir()) {
@@ -392,6 +398,46 @@ LoadResult load(const QString& packagePath) {
             if (!data) return result;
             layer.extraFiles.insert(name, *data);
         }
+        if (record.contains(QStringLiteral("smartObject"))) {
+            // A smart object: its contents a whole project of their own in images/<contents UUID>.comp, its image file
+            // their picture (what older readers show).
+            const QJsonObject smart = record.value(QStringLiteral("smartObject")).toObject();
+            const auto contentID = parseUuid(smart.value(QStringLiteral("contentID")));
+            const QString folder = smart.value(QStringLiteral("contents")).toString();
+            if (!contentID || layer.isGroup || layer.hasAdjustment() || folder != uuidString(*contentID) + QStringLiteral(".comp")) {
+                result.error = invalidMessage();
+                return result;
+            }
+            std::shared_ptr<const Document> contents = cache.value(*contentID);
+            if (!contents) {
+                const QFileInfo info(images.filePath(folder));
+                if (depth >= SmartObject::maxDepth) {
+                    result.error = tooLargeMessage();
+                    return result;
+                }
+                if (!info.isDir() || info.isSymLink()) {
+                    result.error = missingImageMessage();
+                    return result;
+                }
+                LoadResult inner = loadPackage(info.filePath(), depth + 1, cache);
+                if (!inner.document) {
+                    result.error = inner.error;
+                    return result;
+                }
+                if (inner.document->id != *contentID) {
+                    result.error = invalidMessage();
+                    return result;
+                }
+                contents = std::make_shared<const Document>(std::move(*inner.document));
+                cache.insert(*contentID, contents);
+            }
+            if (layer.image.isNull()) {
+                SmartObject::setContents(layer, contents);
+            } else {
+                layer.smart = contents;
+                layer.smartImageKey = layer.image.cacheKey();
+            }
+        }
         doc.layers.append(layer);
     }
     if (!validHierarchy(doc.layers) || !validClipping(doc.layers)) {
@@ -435,9 +481,18 @@ LoadResult load(const QString& packagePath) {
     return result;
 }
 
-QString save(const Document& doc, const QString& packagePath) {
-    QJsonArray layers;
+// A package as it's written: the manifest, the files in images/, and smart objects' contents as packages inside it.
+struct Package {
+    QByteArray manifest;
     QMap<QString, QByteArray> files;
+    QList<std::pair<QString, std::shared_ptr<Package>>> packages;
+};
+
+QString encode(const Document& doc, Package& package, int depth) {
+    if (depth > SmartObject::maxDepth) return tooLargeMessage();
+    QJsonArray layers;
+    QMap<QString, QByteArray>& files = package.files;
+    QSet<QUuid> contentsWritten;
     for (const Layer& layer : doc.layers) {
         QJsonObject record = layer.extra;
         // A shape or text whose pixels were since changed some other way is saved as the pixels alone.
@@ -481,6 +536,18 @@ QString save(const Document& doc, const QString& packagePath) {
             record.insert(QStringLiteral("maskLinked"), layer.mask->linked);
         }
         for (auto it = layer.extraFiles.begin(); it != layer.extraFiles.end(); ++it) files.insert(it.key(), it.value());
+        if (layer.isSmartObject()) {
+            // Instances share one copy of their contents.
+            const QString folder = uuidString(layer.smart->id) + QStringLiteral(".comp");
+            if (!contentsWritten.contains(layer.smart->id)) {
+                auto inner = std::make_shared<Package>();
+                if (const QString error = encode(*layer.smart, *inner, depth + 1); !error.isEmpty()) return error;
+                package.packages.append({folder, inner});
+                contentsWritten.insert(layer.smart->id);
+            }
+            record.insert(QStringLiteral("smartObject"), QJsonObject{{QStringLiteral("contentID"), uuidString(layer.smart->id)},
+                                                                     {QStringLiteral("contents"), folder}});
+        }
         layers.append(record);
     }
 
@@ -501,8 +568,39 @@ QString save(const Document& doc, const QString& packagePath) {
                                   {QStringLiteral("axis"), guide.axis == Qt::Horizontal ? QStringLiteral("horizontal") : QStringLiteral("vertical")},
                                   {QStringLiteral("position"), guide.position}});
     root.insert(QStringLiteral("guides"), guides);
-    const QByteArray manifest = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    if (manifest.size() > DocumentLimits::maxManifestBytes) return tooLargeMessage();
+    package.manifest = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (package.manifest.size() > DocumentLimits::maxManifestBytes) return tooLargeMessage();
+    return {};
+}
+
+// Writes a package's files into `folder` (which exists), smart objects' contents in folders inside images/.
+QString writePackage(const Package& package, const QString& folder) {
+    if (!QDir().mkpath(folder + QStringLiteral("/images")))
+        return QStringLiteral("The project couldn't be saved there. Check that the folder can be written to.");
+    for (auto it = package.files.begin(); it != package.files.end(); ++it) {
+        QSaveFile file(folder + QStringLiteral("/images/") + it.key());
+        if (!file.open(QIODevice::WriteOnly) || file.write(it.value()) != it.value().size() || !file.commit())
+            return QStringLiteral("An image could not be saved. The previous project has not been replaced.");
+    }
+    for (const auto& [name, inner] : package.packages)
+        if (const QString error = writePackage(*inner, folder + QStringLiteral("/images/") + name); !error.isEmpty()) return error;
+    QSaveFile manifestFile(folder + QStringLiteral("/manifest.json"));
+    if (!manifestFile.open(QIODevice::WriteOnly) || manifestFile.write(package.manifest) != package.manifest.size() ||
+        !manifestFile.commit())
+        return QStringLiteral("The project couldn't be saved. The previous project has not been replaced.");
+    return {};
+}
+
+} // namespace
+
+LoadResult load(const QString& packagePath) {
+    ContentsCache cache;
+    return loadPackage(packagePath, 0, cache);
+}
+
+QString save(const Document& doc, const QString& packagePath) {
+    Package package;
+    if (const QString error = encode(doc, package, 0); !error.isEmpty()) return error;
 
     // Stage the whole package beside the destination, then swap it in.
     const QFileInfo target(packagePath);
@@ -514,16 +612,7 @@ QString save(const Document& doc, const QString& packagePath) {
         QDir(staging).removeRecursively();
         return message;
     };
-    if (!QDir().mkpath(staging + QStringLiteral("/images")))
-        return fail(QStringLiteral("The project couldn't be saved there. Check that the folder can be written to."));
-    for (auto it = files.begin(); it != files.end(); ++it) {
-        QSaveFile file(staging + QStringLiteral("/images/") + it.key());
-        if (!file.open(QIODevice::WriteOnly) || file.write(it.value()) != it.value().size() || !file.commit())
-            return fail(QStringLiteral("An image could not be saved. The previous project has not been replaced."));
-    }
-    QSaveFile manifestFile(staging + QStringLiteral("/manifest.json"));
-    if (!manifestFile.open(QIODevice::WriteOnly) || manifestFile.write(manifest) != manifest.size() || !manifestFile.commit())
-        return fail(QStringLiteral("The project couldn't be saved. The previous project has not been replaced."));
+    if (const QString error = writePackage(package, staging); !error.isEmpty()) return fail(error);
 
     const bool existed = target.exists();
     if (existed && !QDir().rename(target.absoluteFilePath(), previous))

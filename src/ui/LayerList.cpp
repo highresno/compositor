@@ -334,6 +334,18 @@ void LayerRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         painter->setClipPath(thumbPath);
         painter->drawPixmap(g.thumbnail, thumbnails_.layer(*layer, canvas, token("size.layerRow.thumbnail"), dpr));
         painter->restore();
+        if (layer->isSmartObject()) {
+            // A smart object's badge in the thumbnail's corner, as Photoshop marks them.
+            const int side = token("size.layerRow.smartBadge");
+            const QRect badge(g.thumbnail.right() + 1 - side, g.thumbnail.bottom() + 1 - side, side, side);
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(color("color.layer.smartBadge"));
+            painter->drawRoundedRect(QRectF(badge), radius, radius);
+            painter->restore();
+            Icons::get(Icon::SmartObject).paint(painter, badge.adjusted(2, 2, -2, -2), Qt::AlignCenter, iconMode);
+        }
     }
     if (!g.mask.isNull()) {
         QPainterPath maskPath;
@@ -395,6 +407,7 @@ void LayerRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     painter->drawText(g.name, Qt::AlignLeft | Qt::AlignVCenter, painter->fontMetrics().elidedText(name, Qt::ElideRight, g.name.width()));
     QString details = layer->hasText()         ? QStringLiteral("Text · Double-click to edit")
                       : layer->hasAdjustment() ? QStringLiteral("Adjustment · Double-click to edit")
+                      : layer->isSmartObject() ? QStringLiteral("Smart Object · Double-click to edit")
                       : layer->isGroup         ? (artboard(*layer) ? QStringLiteral("Artboard") : !Symbols::symbolID(*layer).isEmpty() ? QStringLiteral("Symbol") : QStringLiteral("Folder"))
                                                : sizeLabel(*layer);
     if (!layer->maskSourceID.isNull()) {
@@ -779,6 +792,10 @@ void LayerListView::mouseDoubleClickEvent(QMouseEvent* event) {
     if (layer->hasAdjustment() && (g.thumbnail.contains(point) || g.details.contains(point))) {
         session_->selectLayers({layer->id}, layer->id);
         emit editAdjustmentRequested(layer->id);
+    } else if (layer->isSmartObject() && (g.thumbnail.contains(point) || g.details.contains(point))) {
+        // A smart object's contents open in a tab of their own.
+        session_->selectLayers({layer->id}, layer->id);
+        emit editSmartObjectRequested(layer->id);
     } else if (liveText(*layer) && (g.thumbnail.contains(point) || g.details.contains(point))) {
         // Text opens for typing on the canvas.
         session_->selectLayers({layer->id}, layer->id);
@@ -831,6 +848,15 @@ void LayerListView::contextMenuEvent(QContextMenuEvent* event) {
     // A folder right-clicked can be ungrouped: its layers stay where they are, and the folder goes.
     if (isGroup) item(tr("Ungroup Layers"), session->canUngroupLayers(), [session] { session->ungroupLayers(); });
     item(tr("Move Out of Folder"), editable && !session->activeLayer()->parentID.isNull(), [session] { session->moveActiveLayerOutOfGroup(); });
+    menu->addSeparator();
+    // Smart objects: the selected layers into one; a smart object's contents opened, copied apart or made pixels.
+    item(tr("Convert to Smart Object"), session->canConvertToSmartObject(), [session] { session->convertToSmartObject(); });
+    if (const Layer* smart = session->smartObjectLayer()) {
+        const QUuid smartID = smart->id;
+        item(tr("Edit Contents"), true, [this, smartID] { emit editSmartObjectRequested(smartID); });
+        item(tr("New Smart Object via Copy"), true, [session] { session->newSmartObjectViaCopy(); });
+        item(tr("Rasterize Layer"), true, [session] { session->rasterizeSmartObject(); });
+    }
     menu->addSeparator();
     const bool toSixteen = session->canConvertToSixteenBit(), toEight = session->canConvertToEightBit();
     if (toSixteen || !toEight) item(tr("Convert to 16-Bit"), toSixteen, [session] { session->convertLayers(true); });

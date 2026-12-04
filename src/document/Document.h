@@ -61,6 +61,8 @@ const LayerTransform& maskTransform(const struct Layer& layer);
 // What a mask shows past its pixels once placed apart: white or black, whichever most of its edge is.
 int maskBackground(const QImage& pixels);
 
+struct Document;
+
 // One entry in the layer stack (EditorSession.swift, ImageLayer). Folders are layers with isGroup set and no
 // pixels. Fields this port doesn't edit yet (adjustment, text, effects, shape, gif, movie, mask placement ...)
 // are kept verbatim in `extra`, together with the files they name, so opening and saving never loses them.
@@ -87,6 +89,13 @@ struct Layer {
     std::shared_ptr<const QByteArray> hdr;
     qint64 hdrImageKey = 0;
     bool isHdr() const { return hdr && !image.isNull() && image.cacheKey() == hdrImageKey; }
+    // A smart object (SmartObject.h): a whole document embedded in the layer, which `image` is the picture of, drawn
+    // at the contents' own size so moving, scaling and turning the layer never loses detail. Layers sharing contents
+    // (the same Document::id) are instances of one smart object: editing it changes them all. Once the pixels change
+    // some other way the layer is plain pixels, as for shapes and HDR.
+    std::shared_ptr<const Document> smart;
+    qint64 smartImageKey = 0;
+    bool isSmartObject() const { return smart && !image.isNull() && image.cacheKey() == smartImageKey; }
 
     bool hasAdjustment() const { return extra.contains(QStringLiteral("adjustment")); }
     bool hasText() const { return extra.contains(QStringLiteral("text")); }   // Editable text.

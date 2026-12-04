@@ -51,6 +51,8 @@ add_library(pe_core STATIC
     src/document/SharpRender.cpp
     src/document/PdfImport.cpp
     src/document/ArtboardActions.cpp
+    src/document/SmartObject.cpp
+    src/document/SmartObjectActions.cpp
     src/document/Vector.cpp
     src/document/Retouch.cpp
     src/document/ShapeActions.cpp
@@ -356,7 +358,7 @@ foreach(target IN ITEMS pe_core pe_ui pe_automation ${MCP_TARGET} ${APP_TARGET})
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests CameraRawTests EffectTests ShapeTests TextTests RetouchTests PsdTests VectorTests)
+foreach(test IN ITEMS DocumentTests FlattenTests LayerTests TransformTests BrushTests MaskTests SelectionTests EditTests ExportTests AdjustmentTests FilterTests CameraRawTests EffectTests ShapeTests TextTests RetouchTests PsdTests VectorTests SmartObjectTests)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE pe_core Qt6::Test)
     if(MSVC)
