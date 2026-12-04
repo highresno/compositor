@@ -25,6 +25,14 @@ QString iconName(Icon icon) {
     case Icon::ToolPen: return QStringLiteral("tool.pen");
     case Icon::ToolNode: return QStringLiteral("tool.node");
     case Icon::Paths: return QStringLiteral("paths");
+    case Icon::ToolPencil: return QStringLiteral("tool.pencil");
+    case Icon::ToolKnife: return QStringLiteral("tool.knife");
+    case Icon::PathUnite: return QStringLiteral("path.unite");
+    case Icon::PathSubtract: return QStringLiteral("path.subtract");
+    case Icon::PathIntersect: return QStringLiteral("path.intersect");
+    case Icon::PathExclude: return QStringLiteral("path.exclude");
+    case Icon::WorkspacePhoto: return QStringLiteral("workspace.photo");
+    case Icon::WorkspaceVector: return QStringLiteral("workspace.vector");
     case Icon::ZoomIn: return QStringLiteral("zoom.in");
     case Icon::ZoomOut: return QStringLiteral("zoom.out");
     case Icon::Add: return QStringLiteral("add");

@@ -6,6 +6,11 @@
     <file>icons/tabler/map.json</file>
     <file>icons/tabler/vector-bezier-2.svg</file>
     <file>icons/tabler/pointer.svg</file>
+    <file>icons/tabler/vector-spline.svg</file>
+    <file>icons/tabler/layers-difference.svg</file>
+    <file>icons/tabler/layers-intersect.svg</file>
+    <file>icons/tabler/layers-union.svg</file>
+    <file>icons/tabler/slice.svg</file>
     <file>icons/tabler/vector.svg</file>
     <file>icons/tabler/player-play.svg</file>
     <file>icons/tabler/player-pause.svg</file>

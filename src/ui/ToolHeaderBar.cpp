@@ -157,7 +157,7 @@ void ToolHeaderBar::setTool(Tool tool) {
                                                                               : tool == Tool::Gradient   ? gradient_
                                                                               : tool == Tool::Shape      ? shape_
                                                                               : tool == Tool::Type       ? type_
-                                                                              : tool == Tool::Pen || tool == Tool::Node ? vector_ : empty_);
+                                                                              : tool == Tool::Pen || tool == Tool::Node || tool == Tool::Pencil ? vector_ : empty_);
     syncBrush();
     syncGradient();
     syncShape();

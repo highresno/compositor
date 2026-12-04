@@ -32,6 +32,8 @@ public:
     void setSession(EditorSession* session);
     void setTool(Tool tool);
     Tool tool() const { return tool_; }
+    const QList<QPointF>& pencilPoints() const { return pencilPoints_; }
+    const std::optional<std::pair<QPointF, QPointF>>& knifeLine() const { return knifeLine_; }
     const Viewport& viewport() const { return viewport_; }
 
     void fit(bool enlarging);
@@ -199,6 +201,8 @@ private:
     bool cameraRawDrag_ = false;
     std::optional<bool> gradientDrag_;
     bool shapeDragging_ = false;
+    QList<QPointF> pencilPoints_; // The Pencil's line so far, in document pixels.
+    std::optional<std::pair<QPointF, QPointF>> knifeLine_; // The Knife's cut so far.
     bool penDragging_ = false;  // Pulling out the handles of the Pen's new point.
     bool nodeDragging_ = false; // Dragging points, a handle or the whole path with the Node tool.
     // The Type tool: a press, and the box a drag from it draws; the editor while text is typed.

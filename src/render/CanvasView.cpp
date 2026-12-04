@@ -377,6 +377,20 @@ private:
             painter.setBrush(fillColor);
             painter.drawEllipse(e, side / 2 - 0.5, side / 2 - 0.5);
         };
+        if (const auto& points = canvas_->pencilPoints(); points.size() > 1) {
+            QPainterPath line;
+            line.addPolygon(toView.map(QPolygonF(points)));
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(accent, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPath(line);
+            return;
+        }
+        if (const auto& knife = canvas_->knifeLine()) {
+            painter.setPen(QPen(Theme::color(QStringLiteral("color.overlay.halo")), 3));
+            painter.drawLine(toView.map(knife->first), toView.map(knife->second));
+            painter.setPen(QPen(accent, 1, Qt::DashLine));
+            painter.drawLine(toView.map(knife->first), toView.map(knife->second));
+        }
         if (const auto& pen = session->penDraft()) {
             outline(toView.map(pen->path.painterPath()));
             const VectorContour& last = pen->path.contours.last();
@@ -400,7 +414,7 @@ private:
             }
             return;
         }
-        if (canvas_->tool() != Tool::Node) return;
+        if (canvas_->tool() != Tool::Node && canvas_->tool() != Tool::Knife) return;
         const VectorPath path = session->nodePath();
         if (path.isEmpty()) return;
         outline(toView.map(path.painterPath()));
@@ -641,6 +655,8 @@ void CanvasView::setTool(Tool tool) {
     if (session_ && tool_ == Tool::Crop && tool != Tool::Crop) session_->cancelCrop();
     if (session_ && tool != Tool::Pen) session_->finishPen();
     if (session_ && tool != Tool::Node) session_->endNodeDrag();
+    pencilPoints_.clear();
+    knifeLine_.reset();
     tool_ = tool;
     if (session_ && tool_ == Tool::Crop) session_->startCrop();
     updateCursor();
@@ -1074,6 +1090,17 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         penDragging_ = session_->penDraft().has_value();
         overlay_->update();
     }
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Pencil && session_ && session_->canEditLayers()) {
+        pencilPoints_ = {documentPoint(event->position())};
+        overlay_->update();
+        return;
+    }
+    if (event->button() == Qt::LeftButton && tool_ == Tool::Knife && session_) {
+        const QPointF point = documentPoint(event->position());
+        knifeLine_ = std::pair(point, point);
+        overlay_->update();
+        return;
+    }
     if (event->button() == Qt::LeftButton && tool_ == Tool::Node && session_) {
         const QPointF point = documentPoint(event->position());
         const double tolerance = token("size.vector.hit") / viewport().zoom();
@@ -1210,6 +1237,18 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
                 point = constrainedTo45(draft->path.contours.last().nodes.last().point, point);
             session_->penHover(point);
         }
+        overlay_->update();
+        return;
+    }
+    if (!pencilPoints_.isEmpty() && (event->buttons() & Qt::LeftButton)) {
+        pencilPoints_.append(documentPoint(event->position()));
+        overlay_->update();
+        return;
+    }
+    if (knifeLine_ && (event->buttons() & Qt::LeftButton)) {
+        QPointF point = documentPoint(event->position());
+        if (event->modifiers() & Qt::ShiftModifier) point = constrainedTo45(knifeLine_->first, point);
+        knifeLine_->second = point;
         overlay_->update();
         return;
     }
@@ -1395,6 +1434,20 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
         overlay_->update();
         return;
     }
+    if (!pencilPoints_.isEmpty() && event->button() == Qt::LeftButton) {
+        const QList<QPointF> points = std::exchange(pencilPoints_, {});
+        // Within a screen pixel or so of the line, whatever the zoom.
+        if (session_) session_->addPencilPath(points, 1.5 / viewport().zoom());
+        overlay_->update();
+        return;
+    }
+    if (knifeLine_ && event->button() == Qt::LeftButton) {
+        const auto line = *std::exchange(knifeLine_, std::nullopt);
+        if (session_ && QLineF(line.first, line.second).length() * viewport().zoom() > 3 && !session_->knifeCut(line.first, line.second))
+            emit session_->paintRefused(tr("Drag the knife across the selected path."));
+        overlay_->update();
+        return;
+    }
     if (nodeDragging_ && event->button() == Qt::LeftButton) {
         nodeDragging_ = false;
         if (session_) session_->endNodeDrag();
@@ -1498,6 +1551,13 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         guideDragging_ = false;
         if (session_) session_->cancelGuideDrag();
         updateCursor();
+        return;
+    }
+    if (event->key() == Qt::Key_Escape && (!pencilPoints_.isEmpty() || knifeLine_)) {
+        pencilPoints_.clear();
+        knifeLine_.reset();
+        overlay_->update();
+        event->accept();
         return;
     }
     // The Pen: Enter keeps the path, Escape drops it.
@@ -1944,7 +2004,8 @@ void CanvasView::updateCursor() {
     else if (cameraRawToolArmed()) setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Eyedropper) setCursor(eyedropperCursor());
     else if (tool_ == Tool::Zoom) setCursor(Qt::CrossCursor);
-    else if (isBrushTool() || tool_ == Tool::Gradient || tool_ == Tool::Shape) setCursor(Qt::CrossCursor);
+    else if (isBrushTool() || tool_ == Tool::Gradient || tool_ == Tool::Shape || tool_ == Tool::Pen || tool_ == Tool::Pencil || tool_ == Tool::Knife)
+        setCursor(Qt::CrossCursor);
     else if (tool_ == Tool::Type) {
         const auto handle = textResize_ ? std::optional<int>(textResize_->handle) : textBoxHandleAt(hoverPoint_);
         if (handle) {

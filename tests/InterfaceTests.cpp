@@ -1659,6 +1659,68 @@ private slots:
         QVERIFY(!session().textDraft());
     }
 
+    void pencilKnifeAndPathOperations() {
+        window_->canvas()->fit(true);
+        CanvasView* canvas = window_->canvas();
+        const auto at = [&](QPointF p) { return canvas->viewPoint(p).toPoint(); };
+        // The Pencil: a freehand arc becomes a few smooth curves on a new layer.
+        window_->selectTool(Tool::Pencil);
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(QPointF(40, 200)));
+        for (int i = 1; i <= 40; ++i) {
+            const double a = M_PI * i / 40;
+            QTest::mouseMove(canvas, at(QPointF(140 - 100 * std::cos(a), 200 - 100 * std::sin(a))));
+        }
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(QPointF(240, 200)));
+        const Layer* curve = session().activeLayer();
+        QVERIFY(curve && liveVector(*curve));
+        QCOMPARE(curve->name, QString("Curve 1"));
+        QVERIFY(documentPath(*curve).nodeCount() <= 6);
+        QVERIFY(!documentPath(*curve).contours[0].closed);
+        // Two circles, united into the lower one.
+        const auto circle = [](QPointF c, double r) {
+            QPainterPath p;
+            p.addEllipse(c, r, r);
+            return VectorPath::fromPainterPath(p);
+        };
+        const QUuid a = session().addVectorLayer(circle({120, 150}, 60), VectorStyle::filled(QColor(220, 40, 40)), "A");
+        const QUuid b = session().addVectorLayer(circle({200, 150}, 60), VectorStyle::filled(QColor(40, 40, 220)), "B");
+        session().selectLayers({a, b}, b);
+        QVERIFY(session().canCombinePaths());
+        auto* unite = window_->findChild<QAction*>(QStringLiteral("path.unite"));
+        QVERIFY(unite);
+        QVERIFY(unite->isEnabled());
+        unite->trigger();
+        QVERIFY(!session().document()->layer(b));
+        QCOMPARE(session().activeLayer()->id, a);
+        QImage flat = flattenDocument(*session().document());
+        QCOMPARE(flat.pixelColor(70, 150), QColor(220, 40, 40));
+        QCOMPARE(flat.pixelColor(250, 150), QColor(220, 40, 40));
+        shoot(window_.get(), "path-unite");
+        session().undo();
+        QVERIFY(session().document()->layer(b));
+        // Subtract cuts the upper one out of the lower one.
+        session().selectLayers({a, b}, b);
+        session().combineSelectedPaths(PathOperation::Subtract);
+        flat = flattenDocument(*session().document());
+        QCOMPARE(flat.pixelColor(70, 150), QColor(220, 40, 40));
+        QCOMPARE(flat.pixelColor(200, 150), QColor(Qt::white));
+        // The Knife cuts it in two layers.
+        window_->selectTool(Tool::Knife);
+        const int count = int(session().document()->layers.size());
+        QTest::mousePress(canvas, Qt::LeftButton, {}, at(QPointF(100, 40)));
+        QTest::mouseMove(canvas, at(QPointF(100, 260)));
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, at(QPointF(100, 260)));
+        QCOMPARE(int(session().document()->layers.size()), count + 1);
+        QVERIFY(documentPath(*session().activeLayer()).bounds().left() >= 99);
+        // Expand Stroke: the curve's stroke becomes a filled shape.
+        session().setActiveLayer(curve->id);
+        QVERIFY(session().canExpandStroke());
+        session().expandActiveStroke();
+        const auto expanded = liveVector(*session().activeLayer());
+        QVERIFY(expanded && expanded->style.strokes.isEmpty() && expanded->style.fills.size() == 1);
+        QVERIFY(documentPath(*session().activeLayer()).contours[0].closed);
+    }
+
     void penAndNodeToolsDrawAndEditPaths() {
         window_->canvas()->fit(true);
         CanvasView* canvas = window_->canvas();

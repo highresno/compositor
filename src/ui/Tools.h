@@ -10,7 +10,7 @@ namespace pe {
 
 // The tools in the rail, in the original's order (EditorSession.swift, NavigationTool).
 enum class Tool {
-    Move, Marquee, Lasso, Wand, Crop, Brush, SpotHealing, CloneStamp, Blur, Gradient, Shape, Pen, Node, Type, Eyedropper,
+    Move, Marquee, Lasso, Wand, Crop, Brush, SpotHealing, CloneStamp, Blur, Gradient, Shape, Pen, Node, Pencil, Knife, Type, Eyedropper,
     Hand, Zoom,
     Idle, // No tool (A): nothing selected, canvas clicks do nothing.
 };

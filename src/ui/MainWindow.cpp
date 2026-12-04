@@ -1319,6 +1319,22 @@ void MainWindow::buildMenus() {
         });
         addLayerAction(tr("New &Path from Selection"), {}, [this] { session_->pathFromSelection(); },
                        [this] { return session_->canEditLayers() && session_->selection(); });
+        // Path operations on the selected path layers, as Affinity's Geometry menu: the result keeps the lowest's look.
+        QMenu* geometry = layer->addMenu(tr("Path &Operations"));
+        geometry->setObjectName(QStringLiteral("layer.pathOperations"));
+        const auto addOperation = [&](const QString& text, const QString& name, PathOperation operation) {
+            QAction* action = add(geometry, text, {}, [this, operation] { session_->combineSelectedPaths(operation); }, false);
+            action->setObjectName(name);
+            layerActions_.append({action, [this] { return session_->canCombinePaths(); }});
+        };
+        addOperation(tr("&Unite"), QStringLiteral("path.unite"), PathOperation::Unite);
+        addOperation(tr("&Subtract"), QStringLiteral("path.subtract"), PathOperation::Subtract);
+        addOperation(tr("&Intersect"), QStringLiteral("path.intersect"), PathOperation::Intersect);
+        addOperation(tr("E&xclude"), QStringLiteral("path.exclude"), PathOperation::Exclude);
+        geometry->addSeparator();
+        QAction* expand = add(geometry, tr("Expand &Stroke"), {}, [this] { session_->expandActiveStroke(); }, false);
+        expand->setObjectName(QStringLiteral("path.expandStroke"));
+        layerActions_.append({expand, [this] { return session_->canExpandStroke(); }});
     }
     {
         QMenu* alignMenu = layer->addMenu(tr("&Align"));

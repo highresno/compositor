@@ -17,6 +17,7 @@
 #include "document/Gradient.h"
 #include "document/Shape.h"
 #include "document/Vector.h"
+#include "document/VectorGeometry.h"
 #include "document/Retouch.h"
 #include "document/Text.h"
 #include "document/History.h"
@@ -443,6 +444,17 @@ public:
     bool canSelectPath() const;
     void selectPath(SelectionMode mode); // "Selection from Path"
     void pathFromSelection();           // "Path from Selection"
+    // The Pencil: a freehand line through `points` (document pixels) as smooth curves on a new path layer, within
+    // `tolerance` pixels; closed when it ends near where it started.
+    void addPencilPath(const QList<QPointF>& points, double tolerance);
+    // Layer › Path Operations: the selected path layers combined into the lowest one, which keeps its look.
+    bool canCombinePaths() const;
+    void combineSelectedPaths(PathOperation operation);
+    // Layer › Expand Stroke: the active path's stroke becomes a filled shape (its fill, if any, stays below).
+    bool canExpandStroke() const;
+    void expandActiveStroke();
+    // The Knife: a straight cut through the active path layer splits it into two layers. False when it misses.
+    bool knifeCut(QPointF from, QPointF to);
     // Makes a vector layer of `path` (document pixels) with `style`, above the active layer. Returns its id.
     QUuid addVectorLayer(const VectorPath& path, const VectorStyle& style, const QString& name);
 

@@ -654,3 +654,175 @@ void EditorSession::pathFromSelection() {
 }
 
 } // namespace pe
+
+// MARK: Pencil, path operations, Expand Stroke, Knife
+
+namespace pe {
+
+void EditorSession::addPencilPath(const QList<QPointF>& points, double tolerance) {
+    if (!document_ || !canEditLayers() || points.size() < 2) return;
+    // Ending near the start closes the loop.
+    double extent = 0;
+    for (const QPointF& p : points) extent = std::max(extent, QLineF(p, points.first()).length());
+    const bool closed = points.size() > 3 && QLineF(points.first(), points.last()).length() <= std::max(tolerance * 4, extent * 0.06);
+    QList<QPointF> run = points;
+    if (closed) run.removeLast();
+    VectorPath path;
+    path.contours.append(fitCurve(run, tolerance, closed));
+    if (path.contours.first().nodes.size() < 2) return;
+    VectorStyle style = penStyle_;
+    if (!closed) style.fills.clear();
+    addVectorLayer(path, style, nextName(*document_, QStringLiteral("Curve")));
+}
+
+namespace {
+
+// The selected live path layers, bottom first.
+QList<QUuid> selectedPathLayers(const Document& doc, const QSet<QUuid>& ids) {
+    QList<QUuid> result;
+    for (const Layer& layer : doc.layers)
+        if (ids.contains(layer.id) && liveVector(layer)) result.append(layer.id);
+    return result;
+}
+
+QString operationName(PathOperation operation) {
+    switch (operation) {
+    case PathOperation::Unite: return QStringLiteral("Unite Paths");
+    case PathOperation::Subtract: return QStringLiteral("Subtract Paths");
+    case PathOperation::Intersect: return QStringLiteral("Intersect Paths");
+    case PathOperation::Exclude: return QStringLiteral("Exclude Paths");
+    }
+    return {};
+}
+
+} // namespace
+
+bool EditorSession::canCombinePaths() const {
+    return document_ && canEditLayers() && selectedPathLayers(*document_, selectedLayerIDs()).size() >= 2;
+}
+
+void EditorSession::combineSelectedPaths(PathOperation operation) {
+    if (!canCombinePaths()) return;
+    const QList<QUuid> ids = selectedPathLayers(*document_, selectedLayerIDs());
+    const Layer& base = *document_->layer(ids.first());
+    const VectorObject object = *liveVector(base);
+    VectorPath result = documentPath(base);
+    for (int i = 1; i < ids.size(); ++i) result = combinePaths(result, documentPath(*document_->layer(ids[i])), operation);
+    if (result.isEmpty()) {
+        emit paintRefused(tr("Nothing is left of those paths."));
+        return;
+    }
+    Layer placed = base;
+    if (!placeVector(placed, result, object.style)) return;
+    const QUuid baseID = base.id;
+    edit(operationName(operation), [&](Document& doc) {
+        for (int i = 1; i < ids.size(); ++i) doc.layers.removeAt(doc.indexOf(ids[i]));
+        Layer* layer = doc.layer(baseID);
+        layer->image = placed.image;
+        layer->transform = placed.transform;
+        layer->extra = placed.extra;
+        layer->liveImageKey = placed.liveImageKey;
+        doc.activeLayerID = baseID;
+    });
+    selectLayers({baseID}, baseID);
+    selectedNodes_.clear();
+    emit activeLayerChanged();
+    emit vectorChanged();
+}
+
+bool EditorSession::canExpandStroke() const {
+    const Layer* layer = activeLayer();
+    if (!layer || !canEditLayers()) return false;
+    const auto object = liveVector(*layer);
+    if (!object) return false;
+    for (const VectorStroke& stroke : object->style.strokes)
+        if (stroke.paint.isVisible() && stroke.width > 0) return true;
+    return false;
+}
+
+void EditorSession::expandActiveStroke() {
+    if (!canExpandStroke()) return;
+    const Layer& layer = *activeLayer();
+    const VectorObject object = *liveVector(layer);
+    const VectorPath path = documentPath(layer);
+    // The topmost visible stroke becomes the shape; inside and outside strokes are half on one side.
+    VectorStroke stroke;
+    for (const VectorStroke& candidate : object.style.strokes)
+        if (candidate.paint.isVisible() && candidate.width > 0) stroke = candidate;
+    VectorPath outline;
+    if (stroke.align == StrokeAlign::Center || !path.contours.first().closed) {
+        outline = expandStroke(path, stroke);
+    } else {
+        VectorStroke doubled = stroke;
+        doubled.width *= 2;
+        const VectorPath both = expandStroke(path, doubled);
+        outline = combinePaths(both, path, stroke.align == StrokeAlign::Inside ? PathOperation::Intersect : PathOperation::Subtract);
+    }
+    if (outline.isEmpty()) return;
+    VectorStyle filled;
+    filled.fills.append(stroke.paint);
+    bool hasFill = false;
+    for (const VectorPaint& fill : object.style.fills) hasFill = hasFill || fill.isVisible();
+    Layer strokeLayer;
+    if (!placeVector(strokeLayer, outline, filled, layer.transform)) return;
+    const QUuid id = layer.id, madeID = QUuid::createUuid();
+    edit(QStringLiteral("Expand Stroke"), [&](Document& doc) {
+        const int index = doc.indexOf(id);
+        Layer& original = doc.layers[index];
+        if (hasFill) {
+            // The fill stays as it was, without the stroke; the stroke's shape goes above it.
+            VectorStyle fillOnly = object.style;
+            fillOnly.strokes.clear();
+            placeVector(original, path, fillOnly, original.transform);
+            Layer made = original;
+            made.id = madeID;
+            made.name = original.name + QStringLiteral(" Stroke");
+            made.image = strokeLayer.image;
+            made.transform = strokeLayer.transform;
+            made.extra = strokeLayer.extra;
+            made.liveImageKey = strokeLayer.liveImageKey;
+            made.extra.remove(QStringLiteral("vectorMask"));
+            doc.layers.insert(index + 1, made);
+            doc.activeLayerID = madeID;
+        } else {
+            original.image = strokeLayer.image;
+            original.transform = strokeLayer.transform;
+            original.extra.insert(QStringLiteral("vector"), strokeLayer.extra.value(QStringLiteral("vector")));
+            original.liveImageKey = strokeLayer.liveImageKey;
+        }
+    });
+    selectedNodes_.clear();
+    emit activeLayerChanged();
+    emit vectorChanged();
+}
+
+bool EditorSession::knifeCut(QPointF from, QPointF to) {
+    const Layer* layer = activeLayer();
+    if (!layer || !canEditLayers()) return false;
+    const auto object = liveVector(*layer);
+    if (!object) return false;
+    const auto halves = cutPath(documentPath(*layer), from, to);
+    if (!halves) return false;
+    Layer one = *layer, two = *layer;
+    if (!placeVector(one, halves->first, object->style, layer->transform) || !placeVector(two, halves->second, object->style, layer->transform))
+        return false;
+    const QUuid id = layer->id, twoID = QUuid::createUuid();
+    edit(QStringLiteral("Knife"), [&](Document& doc) {
+        const int index = doc.indexOf(id);
+        Layer& original = doc.layers[index];
+        original.image = one.image;
+        original.transform = one.transform;
+        original.extra = one.extra;
+        original.liveImageKey = one.liveImageKey;
+        two.id = twoID;
+        two.name = nextName(doc, original.name.section(QLatin1Char(' '), 0, 0));
+        doc.layers.insert(index + 1, two);
+        doc.activeLayerID = twoID;
+    });
+    selectedNodes_.clear();
+    emit activeLayerChanged();
+    emit vectorChanged();
+    return true;
+}
+
+} // namespace pe
