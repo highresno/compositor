@@ -2,6 +2,13 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 120)</title>
+      <sparkle:version>0.1.0.120</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 120)</sparkle:shortVersionString>
+      <changes>Artboards: tool, menu, drawing, export; SVG clip paths written before their groups</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.120/Compositor-0.1.0.120-setup.exe" length="54360878" sparkle:os="windows" sparkle:sha256="cdd8e21e58b5cc5e9556e45e9e816b0e5912595a7831fc146bbac3cc0726fd4a" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 118)</title>
       <sparkle:version>0.1.0.118</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 118)</sparkle:shortVersionString>
