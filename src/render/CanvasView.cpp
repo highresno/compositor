@@ -5,6 +5,7 @@
 #include "document/Artboard.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
+#include "document/SharpRender.h"
 #include "document/Navigation.h"
 #include "icons/IconProvider.h"
 #include "theme/Theme.h"
@@ -60,6 +61,11 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         const QColor accent = Theme::color(QStringLiteral("color.accent"));
+        // Zoomed in: paths and text drawn sharp over the document's enlarged pixels.
+        if (const QImage& sharp = canvas_->sharpImage(); !sharp.isNull()) {
+            const QRectF region = canvas_->sharpRegion();
+            painter.drawImage(QRectF(canvas_->viewPoint(region.topLeft()), canvas_->viewPoint(region.bottomRight())), sharp);
+        }
         paintPixelGrid(painter);
         paintGrid(painter);
         paintGuides(painter);
@@ -689,6 +695,9 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
     overlay_ = new CanvasOverlay(this);
     overlay_->raise();
     navigator_ = new NavigatorMinimap(this);
+    sharpTimer_.setSingleShot(true);
+    sharpTimer_.setInterval(90);
+    connect(&sharpTimer_, &QTimer::timeout, this, &CanvasView::renderSharpView);
     antsTimer_.setInterval(int(Theme::size(QStringLiteral("size.selection.antsInterval"))));
     connect(&antsTimer_, &QTimer::timeout, this, [this] {
         antsPhase_ = (antsPhase_ + 1) % 8;
@@ -792,6 +801,11 @@ void CanvasView::syncTextEditor() {
 }
 
 void CanvasView::refreshView() {
+    // A sharp copy of the old view is stale once anything moves or changes; another follows when the view settles.
+    sharp_ = {};
+    sharpRegion_ = {};
+    if (viewport_.zoom() > 1.05 && flattenedFrom_) sharpTimer_.start();
+    else sharpTimer_.stop();
     overlay_->update();
     if (textEditor_) textEditor_->place();
 #ifdef PE_HAS_RHI
@@ -805,6 +819,16 @@ void CanvasView::refreshView() {
     }
 #endif
     update();
+}
+
+void CanvasView::renderSharpView() {
+    if (!session_ || !flattenedFrom_ || !proofed_.isNull() || viewport_.zoom() <= 1.05) return;
+    const QRectF visible = viewport_.visibleDocumentRect(documentSize()).intersected(QRectF(QPointF(0, 0), documentSize()));
+    const QRectF region = QRectF(visible.toAlignedRect());
+    if (region.isEmpty()) return;
+    sharp_ = renderSharp(*flattenedFrom_, region, viewport_.zoom());
+    sharpRegion_ = sharp_.isNull() ? QRectF() : region;
+    overlay_->update();
 }
 
 void CanvasView::setSession(EditorSession* session) {

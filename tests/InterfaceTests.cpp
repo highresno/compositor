@@ -1960,6 +1960,36 @@ private slots:
         QCOMPARE(window_->exportArtboardsTo(folder.path(), ExportFormat::SVG).size(), 2);
     }
 
+    void zoomedInPathsAndTextStaySharp() {
+        CanvasView* canvas = window_->canvas();
+        QPainterPath ring;
+        ring.addEllipse(QPointF(200, 150), 60, 60);
+        session().addVectorLayer(VectorPath::fromPainterPath(ring), VectorStyle::filled(QColor(0, 0, 0)), "Disc");
+        canvas->zoomTo(1);
+        QTest::qWait(150);
+        QVERIFY(canvas->sharpImage().isNull()); // At 100% the document's own pixels are already sharp.
+        canvas->zoomTo(8);
+        canvas->centerOn(QPointF(260, 150)); // The disc's right edge.
+        QTRY_VERIFY_WITH_TIMEOUT(!canvas->sharpImage().isNull(), 2000);
+        const QImage sharp = canvas->sharpImage();
+        const QRectF region = canvas->sharpRegion();
+        QVERIFY(region.contains(QPointF(260, 150)));
+        QCOMPARE(sharp.size(), (region.size() * 8).toSize());
+        // Across the edge at eight times: the in-between band is about a screen pixel, not eight.
+        const int y = int((150 - region.top()) * 8);
+        int partial = 0;
+        for (int x = 0; x < sharp.width(); ++x) {
+            const int gray = qGray(sharp.pixel(x, y));
+            if (gray > 30 && gray < 225) ++partial;
+        }
+        QVERIFY2(partial <= 3, qPrintable(QString::number(partial)));
+        shoot(window_.get(), "zoomed-sharp");
+        // An edit drops the copy until the view settles again.
+        session().addVectorLayer(VectorPath::fromPainterPath(ring), VectorStyle::filled(QColor(200, 0, 0)), "Disc 2");
+        QVERIFY(canvas->sharpImage().isNull());
+        QTRY_VERIFY_WITH_TIMEOUT(!canvas->sharpImage().isNull(), 2000);
+    }
+
     void pencilKnifeAndPathOperations() {
         window_->canvas()->fit(true);
         CanvasView* canvas = window_->canvas();

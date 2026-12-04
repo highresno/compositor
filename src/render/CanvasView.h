@@ -182,6 +182,16 @@ private:
     QByteArray proofLookup_;
     void refreshProof(bool force);
     const QImage& shownImage() const { return proofed_.isNull() ? flattened_ : proofed_; }
+    // Zoomed in: the visible part drawn again at the screen's resolution, paths and text sharp (SharpRender.h); the
+    // overlay draws it over the document's own pixels once it's ready.
+    QImage sharp_;
+    QRectF sharpRegion_;
+    QTimer sharpTimer_;
+    void renderSharpView();
+public:
+    const QImage& sharpImage() const { return sharp_; }
+    QRectF sharpRegion() const { return sharpRegion_; }
+private:
     QSize lastDocumentSize_;
     QUuid lastDocumentID_;
     Tool tool_ = Tool::Move;
