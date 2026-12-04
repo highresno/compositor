@@ -157,18 +157,20 @@ jobs:
           name: screenshot
           path: screenshot.png
 
-  # An approved build reaches its channel: after the build and every test passed, the installer goes to a GitHub
-  # release in the public releases repository and the channel's appcast lists it (docs/releasing.md). Needs the
-  # RELEASES_REPO variable and the RELEASES_TOKEN secret; without them nothing is published.
+  # An approved build reaches its channel: after the build and every test passed, the installer becomes a GitHub
+  # release of this repository and the channel's appcast on the `updates` branch lists it (docs/releasing.md).
   publish:
     needs: build
     if: >-
-      github.event_name == 'push' && vars.RELEASES_REPO != '' &&
+      github.event_name == 'push' &&
       (github.ref == 'refs/heads/experimental' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: publish-updates
     env:
-      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-      REPO: ${{ vars.RELEASES_REPO }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
       CHANNEL: ${{ needs.build.outputs.channel }}
       VERSION: ${{ needs.build.outputs.version }}
       SHOWN: ${{ needs.build.outputs.shown }}
@@ -204,8 +206,9 @@ jobs:
           file=$(ls installer/*.exe | head -1)
           name=$(basename "$file")
           if [ "$CHANNEL" = stable ]; then tag="v$VERSION"; pre=false; else tag="experimental-$VERSION"; pre=true; fi
-          release=$(gh api "repos/$REPO/releases" -f tag_name="$tag" -f name="$SHOWN" -F prerelease=$pre \
-                      -f body="$(cat changes.txt)" --jq .id)
+          # A stable tag already exists (it started this run); an experimental one is made at this commit.
+          release=$(gh api "repos/$REPO/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="$SHOWN" \
+                      -F prerelease=$pre -f body="$(cat changes.txt)" --jq .id)
           gh api -X POST "https://uploads.github.com/repos/$REPO/releases/$release/assets?name=$name" \
             -H 'Content-Type: application/octet-stream' --input "$file" > /dev/null
           echo "url=https://github.com/$REPO/releases/download/$tag/$name" >> "$GITHUB_ENV"
@@ -213,9 +216,11 @@ jobs:
 
       - name: Appcast
         run: |
+          # The feeds live on the `updates` branch, which builds nothing, so publishing never starts another run.
           feed="appcast-$CHANNEL.xml"
-          sha=$(gh api "repos/$REPO/contents/$feed" --jq .sha 2>/dev/null || true)
-          if [ -n "$sha" ]; then gh api "repos/$REPO/contents/$feed" --jq .content | base64 -d > "$feed"; fi
+          sha=$(gh api "repos/$REPO/contents/$feed?ref=updates" --jq .sha 2>/dev/null || true)
+          if [ -n "$sha" ]; then gh api "repos/$REPO/contents/$feed?ref=updates" --jq .content | base64 -d > "$feed"; fi
           python3 packaging/appcast.py "$feed" --version "$VERSION" --shown "$SHOWN" --url "$url" \
             --length "$(stat -c %s "$file")" --sha256 "$(sha256sum "$file" | cut -d' ' -f1)" --changes changes.txt
-          gh api -X PUT "repos/$REPO/contents/$feed" -f message="$SHOWN" -f content="$(base64 -w0 "$feed")" ${sha:+-f sha="$sha"} > /dev/null
+          gh api -X PUT "repos/$REPO/contents/$feed" -f branch=updates -f message="$SHOWN" -f content="$(base64 -w0 "$feed")" \
+            ${sha:+-f sha="$sha"} > /dev/null

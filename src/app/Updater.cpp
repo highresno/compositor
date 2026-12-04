@@ -297,10 +297,11 @@ void Updater::install(const UpdateItem& item) {
             return;
         }
 #if defined(Q_OS_WIN)
-        // Signed by the same publisher as this copy, when this copy is signed; any installer must at least be trusted.
+        // A signed copy only takes an installer signed by the same publisher. An unsigned copy (built without a
+        // certificate) takes what its feed describes: the same HTTPS source and SHA-256 that it came from.
         const QString ours = signer(QCoreApplication::applicationFilePath());
         const QString theirs = signer(target);
-        if (theirs.isEmpty() || (!ours.isEmpty() && ours != theirs)) {
+        if (!ours.isEmpty() && ours != theirs) {
             QFile::remove(target);
             tell(tr("Software Update"), tr("The update isn’t signed by the same publisher as this copy, so it wasn’t installed."));
             return;

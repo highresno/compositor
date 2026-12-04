@@ -9,14 +9,14 @@
       "name": "Stable",
       "branch": "main",
       "description": "Fully tested and approved releases.",
-      "feed": "https://raw.githubusercontent.com/highresno/compositor-releases/main/appcast-stable.xml"
+      "feed": "https://raw.githubusercontent.com/highresno/compositor/updates/appcast-stable.xml"
     },
     {
       "id": "experimental",
       "name": "Experimental",
       "branch": "experimental",
       "description": "New features, built automatically after approved commits.",
-      "feed": "https://raw.githubusercontent.com/highresno/compositor-releases/main/appcast-experimental.xml"
+      "feed": "https://raw.githubusercontent.com/highresno/compositor/updates/appcast-experimental.xml"
     }
   ]
 }

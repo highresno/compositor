@@ -18,21 +18,11 @@ offered even when it is older than the installed one, so going back from Experim
 ## Publishing (CI)
 
 The `publish` job in `.github/workflows/windows.yml` runs after the Windows build and all tests pass, on a push to
-`experimental` or a `v*` tag. It uploads the installer as a GitHub release (a pre-release for Experimental) in a
-**public** releases repository and adds it to `appcast-<channel>.xml` there with `packaging/appcast.py` (size,
-SHA-256 and what's new: the pushed commits' subjects, or a stable tag's message). The app's code repository can stay
-private, since the app only reads the releases repository.
-
-Set up once:
-
-1. Create a public repository for releases, for example `highresno/compositor-releases`, with a first commit.
-2. In the code repository's Settings › Secrets and variables › Actions:
-   - variable `RELEASES_REPO` = `highresno/compositor-releases`;
-   - secret `RELEASES_TOKEN` = a fine-grained token with Contents read and write on that repository.
-3. The feeds in `brand.json` point at `https://raw.githubusercontent.com/<releases repo>/main/appcast-<channel>.xml`;
-   change them if the repository has another name.
-
-Without `RELEASES_REPO` nothing is published and the builds stay as workflow artifacts.
+`experimental` or a `v*` tag. It makes a GitHub release of this (public) repository with the installer (a
+pre-release, tagged `experimental-<version>`, for Experimental) and adds it to `appcast-<channel>.xml` on the
+`updates` branch with `packaging/appcast.py` (size, SHA-256 and what's new: the pushed commits' subjects, or a stable
+tag's message). The `updates` branch builds nothing, so writing a feed never starts another run. The feeds in
+`brand.json` point at `https://raw.githubusercontent.com/highresno/compositor/updates/appcast-<channel>.xml`.
 
 ## Making a stable release
 
@@ -70,9 +60,8 @@ New Split Channels command</changes>
 ## What the app checks before installing
 
 - The download comes from an `https` address and has exactly the feed's `length` and `sha256`.
-- On Windows, the installer is signed with a certificate Windows trusts, and by the same publisher as the running
-  copy when that copy is signed. An unsigned installer is never run by the updater (people can still install it by
-  hand).
+- On Windows, a signed copy only installs an installer signed by the same publisher. A copy built without a
+  certificate installs what its feed describes, held to the feed's size and SHA-256 over HTTPS.
 - The installer then runs with `/SILENT`, closes the running copy and opens the new one.
 
 On Linux the update is downloaded and its folder opened, for the system's own package tools.
