@@ -1,0 +1,26 @@
+name: Pull request builds
+
+# A closed (merged or abandoned) pull request's build leaves the launcher's list: its release pr-<number>, made by
+# the publish-pr job in windows.yml, and that release's tag are deleted. Nothing from the pull request is checked out.
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  remove:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: pr-${{ github.event.pull_request.number }}
+    steps:
+      - name: Remove the build
+        run: |
+          if id=$(gh api "repos/$REPO/releases/tags/$TAG" --jq .id 2>/dev/null); then
+            gh api -X DELETE "repos/$REPO/releases/$id"
+            echo "Removed the release $TAG"
+          fi
+          gh api -X DELETE "repos/$REPO/git/refs/tags/$TAG" 2>/dev/null && echo "Removed the tag $TAG" || true

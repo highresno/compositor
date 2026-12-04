@@ -57,6 +57,9 @@ public:
     explicit Updater(QWidget* window, QObject* parent = nullptr);
 
     static QString currentVersion();
+    // Whether this copy was installed by the launcher (launcher-managed.json beside the program): the launcher keeps
+    // it up to date, so the editor doesn't check or install updates itself.
+    static bool managedByLauncher();
     static QString systemName(); // "windows", "linux" or "macos", as sparkle:os says it.
     // The newest item in `appcast` for `system` that is newer than `current`; none when there's nothing newer.
     // `switching`: the channel was just changed, so its newest build counts whenever it isn't this very version.

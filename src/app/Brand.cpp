@@ -10,7 +10,10 @@ namespace pe {
 
 const Brand& Brand::current() {
     static const Brand brand = [] {
-        Brand b{QStringLiteral("Photo Editor"), QString(), QStringLiteral("Untitled"), QStringLiteral("PhotoEditor")};
+        Brand b;
+        b.displayName = QStringLiteral("Photo Editor");
+        b.untitledDocument = QStringLiteral("Untitled");
+        b.settingsKey = QStringLiteral("PhotoEditor");
         QFile file(QStringLiteral(":/brand/brand.json"));
         if (!file.open(QIODevice::ReadOnly)) return b;
         const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
@@ -18,6 +21,7 @@ const Brand& Brand::current() {
         b.organization = json.value(QStringLiteral("organization")).toString(b.organization);
         b.untitledDocument = json.value(QStringLiteral("untitledDocument")).toString(b.untitledDocument);
         b.settingsKey = json.value(QStringLiteral("settingsKey")).toString(b.settingsKey);
+        b.repository = json.value(QStringLiteral("repository")).toString();
         for (const QJsonValue& value : json.value(QStringLiteral("updateChannels")).toArray()) {
             const QJsonObject channel = value.toObject();
             UpdateChannel c{channel.value(QStringLiteral("id")).toString(), channel.value(QStringLiteral("name")).toString(),

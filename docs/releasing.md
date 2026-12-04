@@ -23,6 +23,9 @@ pre-release, tagged `experimental-<version>`, for Experimental) and adds it to `
 `updates` branch with `packaging/appcast.py` (size, SHA-256, a link to the release's page, and what's new; see below). The `updates` branch builds nothing, so writing a feed never starts another run. The feeds in
 `brand.json` point at `https://raw.githubusercontent.com/highresno/compositor/updates/appcast-<channel>.xml`.
 
+Each release also carries a portable zip (`<App>-<version>-windows.zip`) for the launcher, and every open pull
+request gets a pre-release `pr-<number>` with its own build (docs/launcher.md).
+
 ## Making a stable release
 
 1. Raise `VERSION` in `project(compositor VERSION x.y.z ...)` in `CMakeLists.txt` on `main`.

@@ -5,6 +5,11 @@ work the same. C++20, Qt 6 for the interface and Direct3D 12 for the canvas.
 
 The plan and the order of work are in [docs/porting-checklist.md](docs/porting-checklist.md).
 
+## Try it
+
+The [launcher](docs/launcher.md) downloads ready-made builds of Stable, Experimental and every open pull request
+and keeps them side by side: [Compositor-Launcher-windows.zip](https://github.com/highresno/compositor/releases/download/launcher/Compositor-Launcher-windows.zip).
+
 ## Build
 
 Needs Windows 10 or 11, Visual Studio 2022 (Desktop development with C++), CMake 3.24+ and Qt 6.8 for MSVC 2022

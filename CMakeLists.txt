@@ -243,13 +243,19 @@ target_link_libraries(${MCP_TARGET} PRIVATE pe_automation)
 target_compile_definitions(${MCP_TARGET} PRIVATE PE_APP_NAME="${APP_TARGET}")
 
 # Everything but main(): the window and its widgets, in a library the interface tests link too.
-set(UI_SOURCES
+# The look shared by the editor and the launcher: the brand, design tokens, theme and icons.
+add_library(pe_look STATIC
     src/app/Brand.cpp
-    src/app/Updater.cpp
     src/theme/Tokens.cpp
     src/theme/Theme.cpp
     src/icons/IconProvider.cpp
     src/icons/SvgIconProvider.cpp
+)
+target_include_directories(pe_look PUBLIC src)
+target_link_libraries(pe_look PUBLIC Qt6::Widgets Qt6::Svg)
+
+set(UI_SOURCES
+    src/app/Updater.cpp
     src/ui/MainWindow.cpp
     src/ui/ToolRail.cpp
     src/ui/GifTimeline.cpp
@@ -289,7 +295,7 @@ set(UI_SOURCES
 
 add_library(pe_ui STATIC ${UI_SOURCES})
 target_include_directories(pe_ui PUBLIC src)
-target_link_libraries(pe_ui PUBLIC pe_core pe_automation Qt6::Widgets Qt6::Svg Qt6::Network)
+target_link_libraries(pe_ui PUBLIC pe_look pe_core pe_automation Qt6::Widgets Qt6::Svg Qt6::Network)
 target_compile_definitions(pe_ui PUBLIC PE_MCP_NAME="${MCP_TARGET}")
 # Release builds from CI: the update channel they belong to (the default one a fresh install follows) and, for
 # Experimental, the build number added to the version (0.2.0.57), so every build is newer than the last.
@@ -349,7 +355,26 @@ if(WIN32)
     target_compile_definitions(pe_ui PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 endif()
 
-foreach(target IN ITEMS pe_core pe_ui pe_automation ${MCP_TARGET} ${APP_TARGET})
+# The launcher (docs/launcher.md): downloads ready-made builds of every channel and open pull request from GitHub,
+# keeps several side by side and starts the one chosen. Its logic in a library the tests link too.
+add_library(pe_launcher STATIC
+    src/launcher/Catalog.cpp
+    src/launcher/Library.cpp
+    src/launcher/Installer.cpp
+    src/launcher/LocalBuild.cpp
+    src/launcher/LauncherWindow.cpp
+)
+target_include_directories(pe_launcher PUBLIC src)
+target_link_libraries(pe_launcher PUBLIC pe_look Qt6::Widgets Qt6::Network Qt6::Concurrent)
+target_compile_definitions(pe_launcher PUBLIC PE_APP_EXECUTABLE="${APP_TARGET}" PE_VERSION="${PE_APP_VERSION}")
+set(LAUNCHER_TARGET ${APP_TARGET}Launcher)
+qt_add_executable(${LAUNCHER_TARGET} WIN32 src/launcher/main.cpp resources/resources.qrc)
+target_link_libraries(${LAUNCHER_TARGET} PRIVATE pe_launcher)
+if(WIN32)
+    target_sources(${LAUNCHER_TARGET} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+endif()
+
+foreach(target IN ITEMS pe_core pe_look pe_ui pe_automation pe_launcher ${MCP_TARGET} ${APP_TARGET} ${LAUNCHER_TARGET})
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
     else()
@@ -386,6 +411,15 @@ if(MSVC)
     target_compile_options(InterfaceTests PRIVATE /utf-8)
 endif()
 add_test(NAME InterfaceTests COMMAND InterfaceTests)
+
+# The launcher: reading GitHub's releases, installing and removing versions, and its window, offscreen.
+qt_add_executable(LauncherTests tests/LauncherTests.cpp resources/resources.qrc)
+target_link_libraries(LauncherTests PRIVATE pe_launcher Qt6::Test)
+if(MSVC)
+    target_compile_options(LauncherTests PRIVATE /utf-8)
+endif()
+add_test(NAME LauncherTests COMMAND LauncherTests)
+set_tests_properties(LauncherTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The runtime beside each program that loads it, as the installer puts it beside the app.
 if(PE_ONNXRUNTIME_RUNTIME AND WIN32)

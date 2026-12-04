@@ -239,7 +239,12 @@ void Updater::setChecksAutomatically(bool on) { QSettings().setValue(automaticKe
 bool Updater::downloadsAutomatically() const { return QSettings().value(downloadKey, false).toBool(); }
 void Updater::setDownloadsAutomatically(bool on) { QSettings().setValue(downloadKey, on); }
 
+bool Updater::managedByLauncher() {
+    return QFileInfo::exists(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("launcher-managed.json")));
+}
+
 void Updater::checkIfDue() {
+    if (managedByLauncher()) return;
     if (!feed_.isValid() || feed_.isEmpty() || !checksAutomatically()) return;
     const QDateTime last = QSettings().value(lastCheckKey).toDateTime();
     if (last.isValid() && last.secsTo(QDateTime::currentDateTimeUtc()) < 24 * 60 * 60) return;
@@ -256,6 +261,11 @@ void Updater::checkIfDue() {
 
 void Updater::checkNow(std::optional<QByteArray> appcast) {
     if (appcast) return handle(*appcast, false);
+    if (managedByLauncher()) {
+        tell(tr("Check for Updates"), tr("This copy of %1 was installed by the Launcher. Open the Launcher to get newer versions.")
+                                          .arg(Brand::current().displayName));
+        return emit finished();
+    }
     if (!feed_.isValid() || feed_.isEmpty()) {
         tell(tr("Check for Updates"), tr("Updates aren’t set up for this build."));
         return emit finished();

@@ -22,6 +22,8 @@ struct Brand {
     QString organization;
     QString untitledDocument;
     QString settingsKey;
+    // The GitHub repository ("owner/name") whose releases the launcher lists.
+    QString repository;
     // The update channels, the first the default. An older brand.json with one "updateFeed" has one Stable channel.
     QList<UpdateChannel> updateChannels;
 

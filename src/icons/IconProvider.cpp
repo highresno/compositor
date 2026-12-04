@@ -89,6 +89,12 @@ QString iconName(Icon icon) {
     case Icon::SettingsGeneral: return QStringLiteral("settings.general");
     case Icon::SettingsShortcuts: return QStringLiteral("settings.shortcuts");
     case Icon::SettingsUpdates: return QStringLiteral("settings.updates");
+    case Icon::Download: return QStringLiteral("launcher.download");
+    case Icon::Refresh: return QStringLiteral("launcher.refresh");
+    case Icon::Launch: return QStringLiteral("launcher.launch");
+    case Icon::OpenWeb: return QStringLiteral("launcher.web");
+    case Icon::PullRequest: return QStringLiteral("launcher.pullRequest");
+    case Icon::LocalBuild: return QStringLiteral("launcher.localBuild");
     case Icon::UpdateNew: return QStringLiteral("update.new");
     case Icon::UpdateImproved: return QStringLiteral("update.improved");
     case Icon::UpdateFixed: return QStringLiteral("update.fixed");

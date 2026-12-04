@@ -47,6 +47,8 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\PhotoEditor.exe"
+; The launcher (docs/launcher.md), which installs other versions side by side with this one.
+Name: "{group}\{#AppName} Launcher"; Filename: "{app}\PhotoEditorLauncher.exe"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\PhotoEditor.exe"; Tasks: desktopicon
 
 [Tasks]
