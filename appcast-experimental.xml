@@ -2,6 +2,13 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 102)</title>
+      <sparkle:version>0.1.0.102</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 102)</sparkle:shortVersionString>
+      <changes>Pen and Node bars: fill, stroke, width, align, caps, joins, dashes, point kinds</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.102/Compositor-0.1.0.102-setup.exe" length="54258180" sparkle:os="windows" sparkle:sha256="bc4c9ce76323e23e8bbedd1f47fc3730690b24d5e42834c30d6c746a0bec0dda" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 100)</title>
       <sparkle:version>0.1.0.100</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 100)</sparkle:shortVersionString>
