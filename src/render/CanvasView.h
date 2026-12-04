@@ -231,6 +231,7 @@ private:
     std::optional<bool> gradientDrag_;
     bool shapeDragging_ = false;
     QList<QPointF> pencilPoints_; // The Pencil's line so far, in document pixels.
+    QList<double> pencilPressures_; // With a pen, its pressure at each of them.
     std::optional<std::pair<QPointF, QPointF>> knifeLine_; // The Knife's cut so far.
     std::optional<std::pair<QPointF, QPointF>> artboardDraft_;
     bool penDragging_ = false;  // Pulling out the handles of the Pen's new point.

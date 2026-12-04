@@ -150,6 +150,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Layer › Convert Text to Curves (Ctrl+Shift+O): the letters as a path layer, or a folder of them by color
 - [x] Layer › Text on Path: a text layer and a path layer selected; the letters stand along the path's first line, placed by the text's alignment, as a new path layer (the text is hidden, to edit and set again)
 
+- [x] Variable stroke width: Appearance panel width profiles (Uniform, Taper Both, Taper End, Taper Start, Bulge, Pinch); the Pencil records pen pressure as the stroke's own profile ("Custom"). Kept in the document; exported to SVG, PDF, Illustrator and EPS as filled outlines
 - [x] Paths and text drawn at the screen's resolution when zoomed in: once the view settles, the visible part is drawn again with them sharp over the document's enlarged pixels
 - [x] Pen and Node bar: fill and stroke on or off and their colors, stroke width, inside/center/outside, caps, joins, dashes; selected points' kind
 - [x] Vector-mask thumbnail in the Layers panel (crossed out when disabled). Paths live as layers, as in Affinity, so there is no separate Paths panel

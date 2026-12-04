@@ -2597,11 +2597,32 @@ void CanvasView::tabletEvent(QTabletEvent* event) {
         penSeen_ = true;
         emit penSeen();
     }
+    const double pressure = std::clamp(double(event->pressure()), 0.0, 1.0);
+    // The Pencil with a pen: its pressure becomes the line's varying width (a vector brush).
+    if (tool_ == Tool::Pencil && session_ && !spaceHeld_ && !documentSize().isEmpty()) {
+        if (event->type() == QEvent::TabletPress && event->button() == Qt::LeftButton && session_->canEditLayers()) {
+            setFocus(Qt::MouseFocusReason);
+            pencilPoints_ = {documentPoint(event->position())};
+            pencilPressures_ = {pressure};
+        } else if (event->type() == QEvent::TabletMove && !pencilPoints_.isEmpty()) {
+            pencilPoints_.append(documentPoint(event->position()));
+            pencilPressures_.append(pressure);
+        } else if (event->type() == QEvent::TabletRelease && !pencilPoints_.isEmpty()) {
+            const QList<QPointF> points = std::exchange(pencilPoints_, {});
+            const QList<double> pressures = std::exchange(pencilPressures_, {});
+            session_->addPencilPath(points, 1.5 / viewport().zoom(), pressures);
+        } else {
+            event->ignore();
+            return;
+        }
+        overlay_->update();
+        event->accept();
+        return;
+    }
     if (!isBrushTool() || !session_ || spaceHeld_ || documentSize().isEmpty()) {
         event->ignore();
         return;
     }
-    const double pressure = std::clamp(double(event->pressure()), 0.0, 1.0);
     switch (event->type()) {
     case QEvent::TabletPress:
         if (event->button() != Qt::LeftButton) {
