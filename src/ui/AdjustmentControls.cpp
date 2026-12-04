@@ -1,5 +1,6 @@
 #include "ui/AdjustmentControls.h"
 
+#include "icons/IconProvider.h"
 #include "theme/Theme.h"
 #include "ui/Controls.h"
 
@@ -669,6 +670,33 @@ void GradientBar::paintEvent(QPaintEvent*) {
     painter.setPen(QPen(color("color.adjust.gradientEdge"), 1));
     painter.setBrush(gradient);
     painter.drawRoundedRect(box, 4, 4);
+}
+
+// The eyedropper, with a plus or minus badge for Add and Remove (HueSampleMode).
+QIcon eyedropperIcon(int badge) {
+    const QIcon base = Icons::get(Icon::ToolEyedropper);
+    if (badge == 0) return base;
+    QIcon result;
+    for (const QIcon::Mode mode : {QIcon::Normal, QIcon::Disabled}) {
+        const int size = 16;
+        QPixmap pixmap(size * 2, size * 2);
+        pixmap.setDevicePixelRatio(2);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        base.paint(&painter, QRect(0, 0, size, size), Qt::AlignCenter, mode);
+        const QColor ink = Theme::color(mode == QIcon::Disabled ? QStringLiteral("color.ink.disabled") : QStringLiteral("color.ink"));
+        const QRectF dot(size - 8, size - 8, 8, 8);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ink);
+        painter.drawEllipse(dot);
+        painter.setPen(QPen(Theme::color(QStringLiteral("color.surface.editor")), 1.4));
+        painter.drawLine(QPointF(dot.left() + 2, dot.center().y()), QPointF(dot.right() - 2, dot.center().y()));
+        if (badge == 1) painter.drawLine(QPointF(dot.center().x(), dot.top() + 2), QPointF(dot.center().x(), dot.bottom() - 2));
+        painter.end();
+        result.addPixmap(pixmap, mode);
+    }
+    return result;
 }
 
 } // namespace pe

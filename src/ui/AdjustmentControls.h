@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QIcon>
+
 #include "document/Adjustments.h"
 
 #include <QWidget>
@@ -14,6 +16,9 @@ class ScrubLabel;
 
 // The original's Camera Raw slider (CameraRawSlider.swift, AppSlider.swift SliderTrackView): a capsule track, plain with
 // the accent up to the knob or colored end to end, and a rounded knob. A double-click on the knob resets it.
+// The eyedropper: plain (0), with a plus for Add (1) or a minus for Remove (2), as HueSampleMode orders them.
+QIcon eyedropperIcon(int badge);
+
 class TrackSlider : public QWidget {
     Q_OBJECT
 public:

@@ -26,6 +26,7 @@
 #include <QFutureWatcher>
 #include <QObject>
 #include <QSet>
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -637,6 +638,31 @@ public:
     WandMode wandMode() const { return wandMode_; }
     void setWandMode(WandMode mode); // Tab, or the options bar.
     WandSettings wandSettings;
+    // Select › Color Range (ColorRangeSelection.swift): every pixel near the colors clicked on the canvas, anywhere in the
+    // image. The panel shows the selection live; OK keeps it as one undo step, Cancel puts back the one there was.
+    struct ColorRangeEdit {
+        static constexpr double minFuzziness = 0, maxFuzziness = 200;
+        double fuzziness = 40;
+        bool invert = false;
+        HueSample sampleMode = HueSample::Replace; // What a click does without Shift or Alt.
+        QList<std::array<uchar, 3>> include, exclude;
+        QImage image;    // The image as shown, at document size: what the colors are matched against.
+        QImage preview;  // The selection in black and white (Grayscale8, document size); null until a color is picked.
+        QString error;
+        std::optional<Selection> original;
+        bool hasColors() const { return !include.isEmpty(); }
+    };
+    bool canSelectColorRange() const;
+    void beginColorRange();
+    const std::optional<ColorRangeEdit>& colorRange() const { return colorRange_; }
+    // A click on the canvas while the panel is open; Shift adds the color and Alt takes it away, whichever eyedropper
+    // is chosen. False when there's no color there.
+    bool sampleColorRange(QPointF point, bool shift, bool alt);
+    void setColorRangeFuzziness(double value);
+    void setColorRangeInvert(bool on);
+    void setColorRangeSampleMode(HueSample mode);
+    void commitColorRange();
+    void cancelColorRange();
     ObjectSelectionSettings objectSelectionSettings;
     void magicWand(QPointF point, SelectionMode mode);
     void selectObject(QPointF point, SelectionMode mode);
@@ -790,6 +816,7 @@ signals:
     // The open project changed on disk while there's unsaved work here: revert or keep is the person's call.
     void externalChange();
     void gifChanged(); // A GIF layer's frames, or the one it shows.
+    void colorRangeChanged(); // Select › Color Range opened, closed, or its colors or settings changed.
     void activeLayerChanged();
     void layerListChanged(); // Folders opened or closed: only the panel's list changes.
     void canvasPreviewChanged(); // What the canvas shows changed without the document changing (previews).
@@ -922,6 +949,8 @@ private:
     bool proofsColors_ = false, showsGamutWarning_ = false;
     std::optional<CmykProfile> proofProfile_;
     std::optional<std::pair<QUuid, QImage>> moviePreview_;
+    std::optional<ColorRangeEdit> colorRange_;
+    void updateColorRange();
     bool extrasHideGuides_ = false;
     std::optional<Selection> hiddenSelectionEdges_;
     QList<DistanceLine> distanceLines_;

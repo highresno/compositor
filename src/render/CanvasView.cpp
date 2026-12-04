@@ -908,6 +908,12 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
             return;
         }
     }
+    // Select › Color Range open: a click picks a color, whatever the tool (Shift adds it, Alt takes it away).
+    if (event->button() == Qt::LeftButton && session_ && session_->colorRange()) {
+        const bool shift = event->modifiers() & Qt::ShiftModifier, alt = event->modifiers() & Qt::AltModifier;
+        if (!session_->sampleColorRange(documentPoint(event->position()), shift, alt)) QApplication::beep();
+        return;
+    }
     // An adjustment's eyedropper or targeted drag takes the click, whatever the tool.
     if (event->button() == Qt::LeftButton && session_ && session_->adjustmentSamplerArmed()) {
         const auto* edit = session_->adjustmentEdit();

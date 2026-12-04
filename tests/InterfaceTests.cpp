@@ -24,6 +24,7 @@
 #include "ui/ExportDialog.h"
 #include "ui/AdjustmentControls.h"
 #include "ui/AdjustmentPanel.h"
+#include "ui/ColorRangePanel.h"
 #include "ui/CameraRawPanel.h"
 #include "ui/EffectsPanel.h"
 #include "ui/Controls.h"
@@ -2281,6 +2282,90 @@ private slots:
         QVERIFY(timeline->failure().isEmpty());
     }
 #endif
+
+    void recentProjectsAreListed() {
+        QTemporaryDir folder;
+        const QString project = folder.filePath("Poster.comp");
+        QCOMPARE(session().save(project), QString());
+        window_->openPaths({project});
+        auto* recent = window_->findChild<QMenu*>("openRecentMenu");
+        QVERIFY(recent);
+        emit recent->aboutToShow();
+        QCOMPARE(recent->actions().first()->text(), QString("Poster"));
+        // Gone from disk, gone from the menu; Clear Menu empties it.
+        const QString other = folder.filePath("Gone.comp");
+        QCOMPARE(session().save(other), QString());
+        window_->openPaths({other});
+        QDir(other).removeRecursively();
+        emit recent->aboutToShow();
+        QCOMPARE(recent->actions().first()->text(), QString("Poster"));
+        recent->actions().last()->trigger();
+        emit recent->aboutToShow();
+        QCOMPARE(recent->actions().size(), 2); // The separator and a disabled Clear Menu.
+        QVERIFY(!recent->actions().last()->isEnabled());
+    }
+
+    void colorRangeSelectsPickedColors() {
+        // Red left, blue right, a green square in the blue.
+        addPixels(session(), "Red", QRectF(0, 0, 200, 300), QColor(220, 30, 30));
+        addPixels(session(), "Blue", QRectF(200, 0, 200, 300), QColor(30, 60, 220));
+        addPixels(session(), "Green", QRectF(260, 100, 60, 60), QColor(40, 200, 60));
+        CanvasView* canvas = window_->canvas();
+        canvas->fit(true);
+        auto* item = window_->findChild<QAction*>("select.colorRange");
+        QVERIFY(item);
+        QVERIFY(item->isEnabled());
+        item->trigger();
+        ColorRangePanel* panel = window_->colorRangePanel();
+        QVERIFY(panel && panel->isVisible() && session().colorRange());
+        QVERIFY(!item->isEnabled() || !session().canSelectColorRange());
+        QVERIFY(!session().selection());
+        // A click picks red: the left half.
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, canvas->viewPoint(QPointF(100, 150)).toPoint());
+        QVERIFY(session().selection());
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(0, 0, 200, 300));
+        // Shift adds blue: everything but the green square, which Alt-click on blue then takes away again.
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::ShiftModifier, canvas->viewPoint(QPointF(350, 50)).toPoint());
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(0, 0, 400, 300));
+        QVERIFY(!session().selection()->path.contains(QPointF(290, 130)));
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::AltModifier, canvas->viewPoint(QPointF(350, 50)).toPoint());
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(0, 0, 200, 300));
+        // Invert: all but red.
+        panel->findChild<QCheckBox*>("ColorRangeInvert")->setChecked(true);
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(200, 0, 200, 300));
+        auto* fuzziness = panel->findChild<AdjustmentSlider*>("ColorRangeFuzziness");
+        QVERIFY(fuzziness);
+        fuzziness->field()->setText("200");
+        emit fuzziness->field()->editingFinished();
+        QCOMPARE(session().colorRange()->fuzziness, 200.0);
+        // Every color is then near the blue taken away too, so nothing matches and Invert selects it all.
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(0, 0, 400, 300));
+        fuzziness->field()->setText("40");
+        emit fuzziness->field()->editingFinished();
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(200, 0, 400 - 200, 300));
+        QVERIFY(!panel->findChild<QLabel*>("ColorRangePreview")->pixmap().isNull());
+        QTest::qWait(30);
+        shoot(window_.get(), "color-range");
+        panel->findChild<QCheckBox*>("ColorRangeInvert")->setChecked(false);
+        // OK makes it one step, which undo takes back.
+        panel->findChild<QPushButton*>("PrimaryButton")->click();
+        QVERIFY(!session().colorRange());
+        QCOMPARE(session().history().undoLabel(), QString("Color Range"));
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(0, 0, 200, 300));
+        session().undo();
+        QVERIFY(!session().selection());
+        // Cancel puts back the selection there was.
+        session().selectAll();
+        item->trigger();
+        panel = window_->colorRangePanel();
+        QVERIFY(panel);
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, canvas->viewPoint(QPointF(100, 150)).toPoint());
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(0, 0, 200, 300));
+        panel->findChild<QPushButton*>("ColorRangeCancel")->click();
+        QVERIFY(!session().colorRange());
+        QCOMPARE(session().selection()->path.boundingRect(), QRectF(0, 0, 400, 300));
+        QCOMPARE(session().history().undoLabel(), QString("Select All"));
+    }
 
     void exportAsPreviewsAndWrites() {
         addPixels(session(), "Red", QRectF(0, 0, 200, 300), Qt::red);

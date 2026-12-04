@@ -69,6 +69,7 @@ add_library(pe_core STATIC
     src/document/Cmyk.cpp
     src/document/Movie.cpp
     src/document/MovieActions.cpp
+    src/document/ColorRangeActions.cpp
     src/document/InkFiles.cpp
     src/document/ProjectWatcher.cpp
     src/document/Adjustments.cpp
@@ -211,6 +212,7 @@ set(UI_SOURCES
     src/ui/ExportDialog.cpp
     src/ui/AdjustmentControls.cpp
     src/ui/AdjustmentPanel.cpp
+    src/ui/ColorRangePanel.cpp
     src/ui/CameraRawPanel.cpp
     src/ui/EffectsPanel.cpp
     src/ui/ModelDownloads.cpp

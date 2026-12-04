@@ -17,6 +17,7 @@
 #include "ui/NewCanvasPanel.h"
 #include "ui/ProjectTabs.h"
 #include "ui/AdjustmentPanel.h"
+#include "ui/ColorRangePanel.h"
 #include "ui/EffectsPanel.h"
 #include "ui/ModelDownloads.h"
 #include "ui/ExportDialog.h"
@@ -77,6 +78,26 @@ QString imageFilter() {
     patterns << Movie::filePatterns();
 #endif
     return QObject::tr("Images (%1)").arg(patterns.join(u' '));
+}
+
+// File › Open Recent (RecentProjects.swift): the projects last opened or saved, newest first, leaving out any since
+// moved or deleted.
+const QString recentKey = QStringLiteral("files/recentProjects");
+constexpr int recentCount = 10;
+
+void noteRecent(const QString& path) {
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    QStringList list = QSettings().value(recentKey).toStringList();
+    list.removeAll(absolute);
+    list.prepend(absolute);
+    QSettings().setValue(recentKey, list.mid(0, recentCount));
+}
+
+QStringList recentProjects() {
+    QStringList list;
+    for (const QString& path : QSettings().value(recentKey).toStringList())
+        if (isProjectFolder(path)) list << path;
+    return list;
 }
 
 QString lastFolder() {
@@ -335,6 +356,7 @@ void MainWindow::showPage(Page* page) {
     if (!page || page == current_) return;
     if (canvasOnly_) toggleCanvasOnly();
     if (adjustmentPanel_ && adjustmentPanel_->isVisible()) adjustmentPanel_->reject();
+    if (colorRangePanel_ && colorRangePanel_->isVisible()) colorRangePanel_->reject();
     if (current_) {
         // What's being dragged or typed on the page left is finished first, as switching tools does.
         if (current_->session->transformEdit()) current_->session->commitTransform();
@@ -628,6 +650,19 @@ void MainWindow::editLayerAdjustment(const QUuid& id) {
     showAdjustmentPanel();
 }
 
+void MainWindow::beginColorRange() {
+    if ((adjustmentPanel_ && adjustmentPanel_->isVisible()) || (colorRangePanel_ && colorRangePanel_->isVisible())) return;
+    session_->beginColorRange();
+    if (!session_->colorRange()) return;
+    auto* panel = new ColorRangePanel(session_, this);
+    colorRangePanel_ = panel;
+    panel->show();
+    // Where the adjustment dialogs go (the original shares their panel's place).
+    const QRect area(canvas_->mapToGlobal(QPoint(0, 0)), canvas_->size());
+    panel->adjustSize();
+    panel->move(area.right() - panel->width() / 2, area.center().y() - panel->height() / 2);
+}
+
 void MainWindow::showAdjustmentPanel() {
     auto* panel = new AdjustmentPanel(session_, this);
     adjustmentPanel_ = panel;
@@ -733,6 +768,7 @@ void MainWindow::openPaths(const QStringList& paths) {
                 return !page->session->filePath().isEmpty() && QFileInfo(page->session->filePath()).canonicalFilePath() == canonical;
             });
             if (open != projects_.end()) {
+                noteRecent(path);
                 selectProject((*open)->id);
                 continue;
             }
@@ -740,6 +776,7 @@ void MainWindow::openPaths(const QStringList& paths) {
             Page* previous = current_;
             Page* page = addProject(true);
             const QString error = session_->open(path);
+            if (error.isEmpty()) noteRecent(path);
             if (!error.isEmpty()) {
                 failures << QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error);
                 // A failed open leaves no broken tab behind.
@@ -858,6 +895,7 @@ bool MainWindow::save(bool asNew, bool background) {
         showError(tr("The project couldn’t be saved"), error);
         return false;
     }
+    noteRecent(path);
     return true;
 }
 
@@ -1041,6 +1079,19 @@ void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu(tr("&File"));
     add(file, tr("&New Canvas…"), {QKeySequence(Qt::CTRL | Qt::Key_N)}, &MainWindow::newCanvas, false);
     add(file, tr("&Open Project…"), {QKeySequence(Qt::CTRL | Qt::Key_O)}, &MainWindow::openProject, false);
+    QMenu* recent = file->addMenu(tr("Open &Recent"));
+    recent->setObjectName(QStringLiteral("openRecentMenu"));
+    connect(recent, &QMenu::aboutToShow, this, [this, recent] {
+        recent->clear();
+        const QStringList paths = recentProjects();
+        for (const QString& path : paths) {
+            QAction* action = recent->addAction(QFileInfo(path).completeBaseName(), this, [this, path] { openPaths({path}); });
+            action->setToolTip(QDir::toNativeSeparators(path));
+        }
+        recent->addSeparator();
+        QAction* clear = recent->addAction(tr("Clear Menu"), this, [] { QSettings().remove(recentKey); });
+        clear->setEnabled(!paths.isEmpty());
+    });
     add(file, tr("&Import…"), {}, &MainWindow::importImages, false);
     file->addSeparator();
     add(file, tr("&Save"), {QKeySequence(Qt::CTRL | Qt::Key_S)}, [this] { save(false, true); }, true);
@@ -1249,6 +1300,9 @@ void MainWindow::buildMenus() {
         addSelectAction(tr("&Subject"), {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_A)}, [this] { selectSubject(); },
                         [this] { return session_->canSelectSubject(); })
             ->setObjectName(QStringLiteral("select.subject"));
+        addSelectAction(tr("C&olor Range…"), {}, [this] { beginColorRange(); },
+                        [this] { return session_->canSelectColorRange(); })
+            ->setObjectName(QStringLiteral("select.colorRange"));
         addSelectAction(tr("&Mask's Black Areas"), {}, [this] { session_->loadMaskSelection(session_->activeLayer()->id); },
                         [this] { return session_->canLoadMaskSelection(); });
         select->addSeparator();

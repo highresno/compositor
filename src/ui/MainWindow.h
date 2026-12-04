@@ -6,6 +6,7 @@
 #include "document/Adjustments.h"
 #include "document/ImageExport.h"
 #include "ui/AdjustmentPanel.h"
+#include "ui/ColorRangePanel.h"
 #include "ui/Shortcuts.h"
 #include "ui/Tools.h"
 
@@ -114,6 +115,8 @@ public:
     void beginAdjustment(AdjustmentKind kind);
     void selectSubject(); // Select › Subject, once the subject model is here.
     AdjustmentPanel* adjustmentPanel() const { return adjustmentPanel_; }
+    ColorRangePanel* colorRangePanel() const { return colorRangePanel_; }
+    void beginColorRange();
     // Layer › New Adjustment Layer, then its panel (Invert has none); Edit Adjustment… and a thumbnail's double-click.
     void addAdjustmentLayer(AdjustmentKind kind);
     void editLayerAdjustment(const QUuid& id);
@@ -121,6 +124,7 @@ public:
 private:
     class ExportDialog* exportDialog_ = nullptr;
     QPointer<AdjustmentPanel> adjustmentPanel_;
+    QPointer<ColorRangePanel> colorRangePanel_;
     QMenu* adjustmentMenu_ = nullptr;
     void showAdjustmentPanel();
     void closeProject();
