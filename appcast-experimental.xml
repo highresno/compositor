@@ -2,6 +2,13 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 118)</title>
+      <sparkle:version>0.1.0.118</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 118)</sparkle:shortVersionString>
+      <changes>PSD: shape layers and vector masks in and out</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.118/Compositor-0.1.0.118-setup.exe" length="54345972" sparkle:os="windows" sparkle:sha256="fd186ea8cacb94a67898db24d26e505833a3c617f391a8444564620d3810b037" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 116)</title>
       <sparkle:version>0.1.0.116</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 116)</sparkle:shortVersionString>
