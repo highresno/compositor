@@ -21,7 +21,7 @@ QMainWindow, #EditorRoot {
     font-weight: {{font.weight.title}};
 }
 
-#ToolRail, #LayersPanel, #StatusBar {
+#ToolRail, #LayersPanel, #StatusBar, #AppearancePanel {
     background: {{color.surface.editor}};
 }
 
@@ -55,7 +55,7 @@ QToolButton#ToolRailButton:pressed {
     background: {{color.control.pressed}};
 }
 
-QPushButton#ToolbarPill, QPushButton#ToolHeaderButton {
+QPushButton#ToolbarPill, QPushButton#ToolHeaderButton, QPushButton#WorkspacePhoto, QPushButton#WorkspaceVector {
     background: {{color.control.pill}};
     border: none;
     border-radius: {{size.radius.pill}}px;
@@ -63,7 +63,8 @@ QPushButton#ToolbarPill, QPushButton#ToolHeaderButton {
     padding: 0 10px;
 }
 
-QPushButton#ToolbarPill:pressed, QPushButton#ToolHeaderButton:pressed {
+QPushButton#ToolbarPill:pressed, QPushButton#ToolHeaderButton:pressed, QPushButton#WorkspacePhoto:pressed,
+QPushButton#WorkspaceVector:pressed, QPushButton#WorkspacePhoto:checked, QPushButton#WorkspaceVector:checked {
     background: {{color.control.pressed}};
 }
 
@@ -459,4 +460,8 @@ QPushButton#LevelsSample:checked {
 QToolButton#AdjustmentSwatch {
     border: 1px solid {{color.divider}};
     border-radius: {{size.radius.control}}px;
+}
+
+QWidget[appearanceRow="true"][picked="true"] {
+    background: {{color.layer.selected}};
 }

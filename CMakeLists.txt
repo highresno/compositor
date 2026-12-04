@@ -243,6 +243,7 @@ set(UI_SOURCES
     src/ui/GifTimeline.cpp
     src/ui/Shortcuts.cpp
     src/ui/ToolHeaderBar.cpp
+    src/ui/AppearancePanel.cpp
     src/ui/Controls.cpp
     src/ui/ColorPalette.cpp
     src/ui/CommandPalette.cpp

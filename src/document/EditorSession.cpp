@@ -493,7 +493,7 @@ Document EditorSession::displayDocument() const {
     if (pickerVector_ && colorPicker_ && !pickerVector_->layerID.isNull())
         if (Layer* layer = shown.layer(pickerVector_->layerID))
             if (auto object = liveVector(*layer)) {
-                setVectorColor(object->style, pickerVector_->fill, colorPicker_->color());
+                setVectorColor(object->style, *pickerVector_, colorPicker_->color());
                 placeVector(*layer, documentPath(*layer), object->style, layer->transform);
             }
     // Points being dragged with the Node tool redraw the path as it goes.

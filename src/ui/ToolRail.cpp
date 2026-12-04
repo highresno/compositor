@@ -43,7 +43,21 @@ ToolRail::ToolRail(QWidget* parent) : QWidget(parent) {
     connect(group_, &QButtonGroup::idClicked, this, [this](int id) { emit toolSelected(Tool(id)); });
     connect(&Theme::instance(), &Theme::changed, this, &ToolRail::refreshIcons);
     refreshIcons();
-    layoutButtons(1);
+    setWorkspace(Workspace::Photo);
+}
+
+QList<QToolButton*> ToolRail::shown() const {
+    QList<QToolButton*> result;
+    for (QToolButton* button : buttons_)
+        if (toolInWorkspace(Tool(button->property("tool").toInt()), workspace_)) result.append(button);
+    return result;
+}
+
+void ToolRail::setWorkspace(Workspace workspace) {
+    workspace_ = workspace;
+    for (QToolButton* button : buttons_) button->setVisible(toolInWorkspace(Tool(button->property("tool").toInt()), workspace));
+    columns_ = 0; // Lays the buttons out again.
+    layoutButtons(height() > 0 && height() < heightFor(1) ? 2 : 1);
 }
 
 void ToolRail::refreshIcons() {
@@ -78,7 +92,7 @@ void ToolRail::setPalette(QWidget* palette) {
 }
 
 int ToolRail::heightFor(int columns) const {
-    const int rows = int((buttons_.size() + columns - 1) / columns);
+    const int rows = int((shown().size() + columns - 1) / columns);
     const int spacing = Theme::size(QStringLiteral("size.toolRail.rowSpacing"));
     return Theme::size(QStringLiteral("size.toolRail.paddingTop")) + Theme::size(QStringLiteral("size.toolRail.paddingBottom")) +
            rows * Theme::size(QStringLiteral("size.toolRail.button")) + (rows - 1) * spacing +
@@ -89,7 +103,8 @@ void ToolRail::layoutButtons(int columns) {
     if (columns == columns_) return;
     columns_ = columns;
     for (QToolButton* button : buttons_) grid_->removeWidget(button);
-    for (int i = 0; i < buttons_.size(); ++i) grid_->addWidget(buttons_[i], i / columns, i % columns, Qt::AlignLeft | Qt::AlignTop);
+    const QList<QToolButton*> visible = shown();
+    for (int i = 0; i < visible.size(); ++i) grid_->addWidget(visible[i], i / columns, i % columns, Qt::AlignLeft | Qt::AlignTop);
     setFixedWidth(Theme::size(columns >= 2 ? QStringLiteral("size.toolRail.widthTwoColumns") : QStringLiteral("size.toolRail.width")));
     grid_->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
 }

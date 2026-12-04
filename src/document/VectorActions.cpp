@@ -475,29 +475,41 @@ void EditorSession::finishVectorStyleEdit() {
     endEdit();
 }
 
-void EditorSession::setVectorColor(VectorStyle& style, bool fill, const QColor& color) {
-    if (fill) {
-        if (style.fills.isEmpty()) style.fills.append(VectorPaint::solid(color));
-        else {
-            style.fills.last().kind = PaintKind::Solid;
-            style.fills.last().color = color;
-        }
-    } else {
-        if (style.strokes.isEmpty()) style.strokes.append(VectorStroke());
-        style.strokes.last().paint.kind = PaintKind::Solid;
-        style.strokes.last().paint.color = color;
+void EditorSession::setVectorColor(VectorStyle& style, const VectorPick& pick, const QColor& color) {
+    if (pick.fill && style.fills.isEmpty()) style.fills.append(VectorPaint::solid(color));
+    if (!pick.fill && style.strokes.isEmpty()) style.strokes.append(VectorStroke());
+    const int count = int(pick.fill ? style.fills.size() : style.strokes.size());
+    const int index = pick.index >= 0 && pick.index < count ? pick.index : count - 1;
+    VectorPaint& paint = pick.fill ? style.fills[index] : style.strokes[index].paint;
+    if (pick.stop >= 0 && pick.stop < paint.stops.size() && (paint.kind == PaintKind::Linear || paint.kind == PaintKind::Radial)) {
+        paint.stops[pick.stop].second = color;
+        return;
     }
+    paint.kind = PaintKind::Solid;
+    paint.color = color;
 }
 
-void EditorSession::openVectorColorPicker(bool fill) {
+namespace {
+const VectorPaint* pickedPaint(const VectorStyle& style, bool fill, int index) {
+    const int count = int(fill ? style.fills.size() : style.strokes.size());
+    if (count == 0) return nullptr;
+    const int i = index >= 0 && index < count ? index : count - 1;
+    return fill ? &style.fills[i] : &style.strokes[i].paint;
+}
+} // namespace
+
+void EditorSession::openVectorColorPicker(bool fill, int index, int stop) {
     if (!canEditPalette() || colorPicker_) return;
     const VectorStyle style = displayedVectorStyle();
     QColor start = fill ? foregroundColor() : Qt::black;
-    if (fill && !style.fills.isEmpty() && style.fills.last().kind != PaintKind::None) start = style.fills.last().color;
-    if (!fill && !style.strokes.isEmpty() && style.strokes.last().paint.kind != PaintKind::None) start = style.strokes.last().paint.color;
+    if (const VectorPaint* paint = pickedPaint(style, fill, index)) {
+        if (stop >= 0 && stop < paint->stops.size() && paint->kind != PaintKind::None && paint->kind != PaintKind::Solid)
+            start = paint->stops[stop].second;
+        else if (paint->kind != PaintKind::None) start = paint->color;
+    }
     colorPicker_ = std::make_unique<ColorPickerState>(false, start);
     const Layer* layer = vectorStyleLayer();
-    pickerVector_ = VectorPick{fill, layer ? layer->id : QUuid()};
+    pickerVector_ = VectorPick{fill, layer ? layer->id : QUuid(), index, stop};
     emit colorPickerChanged();
 }
 
@@ -506,7 +518,7 @@ void EditorSession::closeVectorColorPicker(bool commit) {
     const VectorPick pick = *std::exchange(pickerVector_, std::nullopt);
     if (commit && picker) {
         VectorStyle style = displayedVectorStyle();
-        setVectorColor(style, pick.fill, picker->color());
+        setVectorColor(style, pick, picker->color());
         setDisplayedVectorStyle(style);
     }
     emit colorPickerChanged();

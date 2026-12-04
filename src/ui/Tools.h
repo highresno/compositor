@@ -15,6 +15,12 @@ enum class Tool {
     Idle, // No tool (A): nothing selected, canvas clicks do nothing.
 };
 
+// Two workspaces on one document, as Affinity's personas: Photo, everything for pixels (with the Pen and Node, as in
+// Photoshop); Vector, the tools for drawing and editing paths, with the Appearance panel.
+enum class Workspace { Photo, Vector };
+bool toolInWorkspace(Tool tool, Workspace workspace);
+QString workspaceName(Workspace workspace);
+
 struct ToolInfo {
     Tool tool;
     Icon icon;

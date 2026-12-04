@@ -9,6 +9,7 @@
 #include "render/Navigator.h"
 #include "theme/Theme.h"
 #include "ui/LayerList.h"
+#include "ui/AppearancePanel.h"
 #include "ui/ColorPalette.h"
 #include "ui/CommandPalette.h"
 #include "ui/LayersPanel.h"
@@ -1657,6 +1658,59 @@ private slots:
         QCOMPARE(session().textDraft()->layerID, layer->id);
         QTest::keyClick(canvas->textEditor(), Qt::Key_Escape);
         QVERIFY(!session().textDraft());
+    }
+
+    void vectorWorkspaceAndAppearance() {
+        window_->canvas()->fit(true);
+        auto* vectorButton = window_->findChild<QPushButton*>(QStringLiteral("WorkspaceVector"));
+        QVERIFY(vectorButton);
+        QCOMPARE(window_->workspace(), Workspace::Photo);
+        auto* appearance = window_->findChild<AppearancePanel*>();
+        QVERIFY(appearance && !appearance->isVisible());
+        const auto railButton = [&](Tool tool) -> QToolButton* {
+            for (QToolButton* button : window_->findChildren<QToolButton*>(QStringLiteral("ToolRailButton")))
+                if (button->property("tool").toInt() == int(tool) && button->window() == window_.get() && button->isVisibleTo(window_.get()))
+                    return button;
+            return nullptr;
+        };
+        QVERIFY(railButton(Tool::Brush) && !railButton(Tool::Pencil));
+        vectorButton->click();
+        QCOMPARE(window_->workspace(), Workspace::Vector);
+        QVERIFY(appearance->isVisible());
+        QVERIFY(!railButton(Tool::Brush) && railButton(Tool::Pencil) && railButton(Tool::Knife) && railButton(Tool::Pen));
+        // A filled path: one fill in the stack; add a stroke, widen it, then make the fill a gradient.
+        QPainterPath box;
+        box.addRect(40, 40, 200, 120);
+        session().addVectorLayer(VectorPath::fromPainterPath(box), VectorStyle::filled(QColor(255, 0, 0)), "Box");
+        QVERIFY(appearance->findChild<QWidget*>(QStringLiteral("AppearanceFill0")));
+        QVERIFY(!appearance->findChild<QWidget*>(QStringLiteral("AppearanceStroke0")));
+        appearance->findChild<QToolButton*>(QStringLiteral("AppearanceAddStroke"))->click();
+        QCOMPARE(liveVector(*session().activeLayer())->style.strokes.size(), 1);
+        QVERIFY(!appearance->editingFill());
+        auto* width = appearance->findChild<NumberControl*>(QStringLiteral("AppearanceStrokeWidth"));
+        width->setValue(8);
+        emit width->valueEdited(8);
+        QCOMPARE(liveVector(*session().activeLayer())->style.strokes.first().width, 8.0);
+        appearance->editEntry(true, 0);
+        auto* kind = appearance->findChild<SegmentedControl*>(QStringLiteral("AppearanceKind"));
+        emit kind->picked(int(PaintKind::Linear));
+        const VectorPaint fill = liveVector(*session().activeLayer())->style.fills.first();
+        QCOMPARE(fill.kind, PaintKind::Linear);
+        QCOMPARE(fill.stops.size(), 2);
+        QCOMPARE(fill.stops.first().second, QColor(255, 0, 0));
+        // The end color from the picker.
+        appearance->findChild<QToolButton*>(QStringLiteral("AppearanceEndColor"))->click();
+        QVERIFY(session().colorPicker());
+        session().colorPicker()->pick(QColor(0, 0, 255));
+        session().closeColorPicker(true);
+        QCOMPARE(liveVector(*session().activeLayer())->style.fills.first().stops.last().second, QColor(0, 0, 255));
+        const QImage flat = flattenDocument(*session().document());
+        QVERIFY(flat.pixelColor(60, 100).red() > 200 && flat.pixelColor(220, 100).blue() > 200);
+        shoot(window_.get(), "vector-workspace");
+        // A Photo tool's key goes back to Photo.
+        QTest::keyClick(window_->canvas(), Qt::Key_B);
+        QCOMPARE(window_->workspace(), Workspace::Photo);
+        QVERIFY(!appearance->isVisible());
     }
 
     void pencilKnifeAndPathOperations() {

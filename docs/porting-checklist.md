@@ -132,6 +132,8 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 ### Phase 2: vector tools
 - [x] Pencil (N): freehand lines fitted into a few smooth curves (Schneider's method), closed when they end at their start
 - [x] Knife (K): a straight cut splits the selected path into two path layers
+- [x] Photo | Vector workspaces (toolbar switch, View › Workspace, Ctrl+Alt+1/2): each shows its own tools; a tool's key from the other workspace switches to it
+- [x] Appearance panel (Vector workspace): the path's fills and strokes as a stack, shown or hidden, added, reordered and removed; each a color, a linear or radial gradient (two colors, angle) with opacity; strokes with width, alignment, caps, joins and dashes
 - [x] Layer › Path Operations: Unite, Subtract, Intersect, Exclude on the selected path layers (results fitted back into curves; corners stay corners), and Expand Stroke
 
 - [ ] Vectors drawn at screen resolution when zoomed in (now drawn at document resolution, like other layers)

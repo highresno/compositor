@@ -47,6 +47,22 @@ const QList<ToolInfo>& railTools() {
     return tools;
 }
 
+bool toolInWorkspace(Tool tool, Workspace workspace) {
+    switch (tool) {
+    case Tool::Move: case Tool::Pen: case Tool::Node: case Tool::Shape: case Tool::Type: case Tool::Eyedropper:
+    case Tool::Hand: case Tool::Zoom: case Tool::Idle:
+        return true;
+    case Tool::Pencil: case Tool::Knife:
+        return workspace == Workspace::Vector;
+    default:
+        return workspace == Workspace::Photo;
+    }
+}
+
+QString workspaceName(Workspace workspace) {
+    return workspace == Workspace::Vector ? QStringLiteral("Vector") : QStringLiteral("Photo");
+}
+
 const ToolInfo& toolInfo(Tool tool) {
     static const ToolInfo idle{Tool::Idle, Icon::ToolMove, QStringLiteral("Select a tool"), QString(), QKeySequence(),
                                QStringLiteral("No tool selected · Press a tool's key to pick one · Space to pan")};

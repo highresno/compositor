@@ -15,6 +15,7 @@
 #include "ui/ImageDialogs.h"
 #include "ui/Controls.h"
 #include "ui/LayersPanel.h"
+#include "ui/AppearancePanel.h"
 #include "ui/NewCanvasPanel.h"
 #include "ui/ProjectTabs.h"
 #include "ui/AdjustmentPanel.h"
@@ -140,6 +141,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     QSettings settings;
     if (!restoreGeometry(settings.value(QStringLiteral("window/geometry")).toByteArray())) resize(1180, 760);
+    if (settings.value(QStringLiteral("window/workspace")).toString() == QLatin1String("vector")) workspace_ = Workspace::Vector;
     showPage(createPage(untitledName()));
     buildToolbar();
     updater_ = new Updater(this, this);
@@ -242,8 +244,25 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
         selectTool(Tool::Type);
         session_->editActiveText();
     });
+    // The right column: the Vector workspace's Appearance panel over the Layers panel.
+    page->side = new QWidget(page->splitter);
+    page->side->setMinimumWidth(Theme::size(QStringLiteral("size.layersPanel.minWidth")));
+    page->side->setMaximumWidth(Theme::size(QStringLiteral("size.layersPanel.maxWidth")));
+    auto* sideColumn = new QVBoxLayout(page->side);
+    sideColumn->setContentsMargins(0, 0, 0, 0);
+    sideColumn->setSpacing(0);
+    page->appearance = new AppearancePanel(session, page->side);
+    sideColumn->addWidget(page->appearance);
+    page->appearanceDivider = divider(Qt::Horizontal);
+    page->appearanceDivider->setParent(page->side);
+    sideColumn->addWidget(page->appearanceDivider);
+    sideColumn->addWidget(page->layers, 1);
+    const bool vector = workspace_ == Workspace::Vector;
+    page->appearance->setVisible(vector);
+    page->appearanceDivider->setVisible(vector);
+    page->rail->setWorkspace(workspace_);
     page->splitter->addWidget(canvasArea);
-    page->splitter->addWidget(page->layers);
+    page->splitter->addWidget(page->side);
     page->splitter->setStretchFactor(0, 1);
     page->splitter->setStretchFactor(1, 0);
     row->addWidget(page->splitter, 1);
@@ -251,7 +270,7 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
 
     column->addWidget(divider(Qt::Horizontal));
     page->status = new StatusBar(root);
-    page->chrome = {page->header, headerDivider, page->rail, railDivider, page->status, page->layers};
+    page->chrome = {page->header, headerDivider, page->rail, railDivider, page->status, page->side};
     column->addWidget(page->status);
     pages_->addWidget(root);
 
@@ -603,6 +622,8 @@ void MainWindow::selectTool(Tool tool) {
         session_->finishText();
         if (tool == Tool::Shape) session_->adoptShapeKindFromSelection();
     }
+    // A tool's key from the other workspace goes there, as the tool needs it.
+    if (!toolInWorkspace(tool, workspace_)) setWorkspace(workspace_ == Workspace::Photo ? Workspace::Vector : Workspace::Photo);
     tool_ = tool;
     rail_->setCurrentTool(tool);
     header_->setTool(tool);
@@ -611,6 +632,24 @@ void MainWindow::selectTool(Tool tool) {
     refreshViewOptions();
     // The Magic tool's Object mode finds objects with the subject model, fetched the first time it's chosen.
     if (tool == Tool::Wand && session_ && session_->wandMode() == WandMode::Object) models_->ensure(ml::Model::Subject);
+}
+
+void MainWindow::setWorkspace(Workspace workspace) {
+    const bool changed = workspace != workspace_;
+    workspace_ = workspace;
+    const bool vector = workspace == Workspace::Vector;
+    for (Page* page : projects_) {
+        page->rail->setWorkspace(workspace);
+        page->appearance->setVisible(vector);
+        page->appearanceDivider->setVisible(vector);
+    }
+    for (int i = 0; i < workspaceButtons_.size(); ++i) workspaceButtons_[i]->setChecked(i == int(workspace));
+    for (int i = 0; i < workspaceActions_.size(); ++i) workspaceActions_[i]->setChecked(i == int(workspace));
+    if (!changed) return;
+    QSettings().setValue(QStringLiteral("window/workspace"), vector ? QStringLiteral("vector") : QStringLiteral("photo"));
+    // The tool in hand stays if the new workspace has it; otherwise Move, which both have.
+    if (!toolInWorkspace(tool_, workspace)) selectTool(Tool::Move);
+    else rail_->setCurrentTool(tool_);
 }
 
 // The status bar's hint for the tool in hand; the Blur tool's follows its mode.
@@ -1075,6 +1114,21 @@ void MainWindow::buildToolbar() {
     QPushButton* add = pill(QString(), tr("New canvas (Ctrl+N)"), Icon::Add);
     connect(add, &QPushButton::clicked, this, &MainWindow::newCanvas);
     bar->addWidget(add);
+    // The workspace switch, as Affinity's persona buttons: Photo and Vector.
+    for (Workspace workspace : {Workspace::Photo, Workspace::Vector}) {
+        const bool vector = workspace == Workspace::Vector;
+        QPushButton* button = pill(QString(), vector ? tr("Vector workspace: paths, Pencil, Knife and the Appearance panel")
+                                                     : tr("Photo workspace: painting, selections, retouching and adjustments"),
+                                   vector ? Icon::WorkspaceVector : Icon::WorkspacePhoto);
+        button->setObjectName(vector ? QStringLiteral("WorkspaceVector") : QStringLiteral("WorkspacePhoto"));
+        button->setProperty("workspacePill", true);
+        button->setCheckable(true);
+        button->setChecked(workspace == workspace_);
+        button->setAccessibleName(vector ? tr("Vector workspace") : tr("Photo workspace"));
+        connect(button, &QPushButton::clicked, this, [this, workspace] { setWorkspace(workspace); });
+        workspaceButtons_.append(button);
+        bar->addWidget(button);
+    }
     // The project tabs take the room between New and the zoom buttons; they never push those aside.
     tabs_ = new ProjectTabStrip(bar);
     connect(tabs_, &ProjectTabStrip::selectRequested, this, &MainWindow::selectProject);
@@ -1429,6 +1483,20 @@ void MainWindow::buildMenus() {
         const QSignalBlocker blocker(fullscreen);
         fullscreen->setChecked(canvasOnly_);
     });
+    view->addSeparator();
+    {
+        QMenu* workspaces = view->addMenu(tr("&Workspace"));
+        workspaces->setObjectName(QStringLiteral("view.workspace"));
+        for (Workspace workspace : {Workspace::Photo, Workspace::Vector}) {
+            QAction* action = add(workspaces, workspace == Workspace::Vector ? tr("&Vector") : tr("&Photo"),
+                                  {QKeySequence(Qt::CTRL | Qt::ALT | (workspace == Workspace::Vector ? Qt::Key_2 : Qt::Key_1))},
+                                  [this, workspace] { setWorkspace(workspace); }, false);
+            action->setCheckable(true);
+            action->setChecked(workspace == workspace_);
+            action->setObjectName(workspace == Workspace::Vector ? QStringLiteral("workspace.vector") : QStringLiteral("workspace.photo"));
+            workspaceActions_.append(action);
+        }
+    }
     view->addSeparator();
     add(view, tr("&Fit Canvas"), {QKeySequence(Qt::CTRL | Qt::Key_0)}, [this] { canvas_->fit(true); }, true);
     add(view, tr("&Actual Pixels"), {QKeySequence(Qt::CTRL | Qt::Key_1)}, [this] { canvas_->zoomToActualPixels(); }, true);

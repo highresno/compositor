@@ -54,6 +54,9 @@ public:
     ToolHeaderBar* toolHeader() const { return header_; }
     ColorPickerPanel* colorPickerPanel() const { return picker_; }
     void selectTool(Tool tool);
+    // Photo or Vector (View › Workspace, or the switch in the toolbar): the tools in the rail and the panels.
+    void setWorkspace(Workspace workspace);
+    Workspace workspace() const { return workspace_; }
     void refreshToolHint();
     // Opens a project folder or imports image files, as dropping them on the window does.
     void openPaths(const QStringList& paths);
@@ -159,6 +162,9 @@ private:
         class CanvasPills* pills = nullptr;
         NewCanvasPanel* welcome = nullptr;
         LayersPanel* layers = nullptr;
+        class AppearancePanel* appearance = nullptr; // Above the layers, in the Vector workspace.
+        QWidget* appearanceDivider = nullptr;
+        QWidget* side = nullptr;                     // The right column: Appearance and Layers.
         StatusBar* status = nullptr;
         QSplitter* splitter = nullptr;
         ColorPickerPanel* picker = nullptr;
@@ -175,6 +181,9 @@ private:
     QString pageTitle(const Page* page) const;
     bool canClose(const Page* page) const;
     bool canSwitch() const;
+    Workspace workspace_ = Workspace::Photo;
+    QList<QPushButton*> workspaceButtons_;
+    QList<QAction*> workspaceActions_;
     QList<Page*> projects_;
     Page* current_ = nullptr;
     QStackedWidget* pages_ = nullptr;

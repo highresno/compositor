@@ -24,6 +24,8 @@ public:
     void setPalette(QWidget* palette);
     // A tool whose button shows its current kind (the Marquee's ellipse, the Polygonal Lasso).
     void setToolIcon(Tool tool, Icon icon);
+    // Shows only the workspace's tools.
+    void setWorkspace(Workspace workspace);
 
 signals:
     void toolSelected(Tool tool);
@@ -41,6 +43,8 @@ private:
     QList<QToolButton*> buttons_;
     QHash<int, Icon> iconOverrides_;
     int columns_ = 0;
+    Workspace workspace_ = Workspace::Photo;
+    QList<QToolButton*> shown() const;
     QWidget* palette_ = nullptr;
     QVBoxLayout* outer_ = nullptr;
 };

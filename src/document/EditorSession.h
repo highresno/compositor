@@ -426,8 +426,9 @@ public:
     // A slider or scrub drag is one "Path Style" step.
     void beginVectorStyleEdit();
     void finishVectorStyleEdit();
-    // The Color Picker on the fill or the stroke; OK sets it (a fill or stroke that was off is turned on).
-    void openVectorColorPicker(bool fill);
+    // The Color Picker on the fill or the stroke; OK sets it (a fill or stroke that was off is turned on). `index`
+    // picks one of several fills or strokes (-1: the top one); `stop`, a gradient's color (-1: a solid color).
+    void openVectorColorPicker(bool fill, int index = -1, int stop = -1);
     bool pickerPreviewsVector() const { return pickerVector_.has_value(); }
 
     // Vector masks (Layer › Vector Mask): the active path clips the layer under it, sharp and editable with the Node
@@ -1003,11 +1004,12 @@ private:
     struct VectorPick {
         bool fill = true;
         QUuid layerID; // Null: the Pen's style.
+        int index = -1, stop = -1;
     };
     std::optional<VectorPick> pickerVector_;
     QUuid vectorStyleEditLayerID_;
     void closeVectorColorPicker(bool commit);
-    static void setVectorColor(VectorStyle& style, bool fill, const QColor& color);
+    static void setVectorColor(VectorStyle& style, const VectorPick& pick, const QColor& color);
     VectorStyle penStyle_ = [] {
         VectorStyle style;
         VectorStroke stroke;
