@@ -83,6 +83,8 @@
 #include <QSettings>
 #include <QMenuBar>
 #include <QtTest>
+#include <QStyleHints>
+#include <functional>
 
 using namespace pe;
 
@@ -501,6 +503,98 @@ private slots:
         // A click without a drag deselects.
         QTest::mouseClick(canvas, Qt::LeftButton, {}, at(110, 100));
         QVERIFY(!session().selection());
+    }
+
+    // Every selection tool's outline is drawn where the pointer is: the outline being dragged and the marching ants
+    // after, mapped to view coordinates as the overlay draws them, at several zooms and pans. CTest runs this again
+    // with QT_SCALE_FACTOR=1.5, as on a Windows display scaled to 150%, where outlines used to grow away from the
+    // pointer.
+    void selectionOutlinesFollowThePointer() {
+        addPixels(session(), "Square", QRectF(150, 100, 100, 100), QColor(30, 120, 200));
+        CanvasView* canvas = window_->canvas();
+        const double expectedScale = qEnvironmentVariableIsSet("QT_SCALE_FACTOR") ? qEnvironmentVariable("QT_SCALE_FACTOR").toDouble() : 0;
+        if (expectedScale > 0) QCOMPARE(canvas->devicePixelRatioF(), expectedScale);
+        QCOMPARE(canvas->viewport().backingScale(), std::max(1.0, canvas->devicePixelRatioF()));
+        const auto near = [](QPointF a, QPointF b, double tolerance) { return QLineF(a, b).length() <= tolerance; };
+        const auto text = [](QPointF p) { return QString("%1,%2").arg(p.x()).arg(p.y()); };
+        // A press and drag in view coordinates, starting from the document's middle.
+        const struct View {
+            const char* name;
+            std::function<void()> set;
+        } views[] = {
+            {"fit", [&] { canvas->fit(true); }},
+            {"100%", [&] { canvas->zoomToActualPixels(); }},
+            {"300% panned", [&] { canvas->zoomTo(3); canvas->centerOn(QPointF(180, 130)); }},
+            {"50% panned", [&] { canvas->zoomTo(0.5); canvas->centerOn(QPointF(260, 90)); }},
+        };
+        for (const View& view : views) {
+            view.set();
+            QTest::qWait(10);
+            const QTransform toView = canvas->documentToView();
+            const QPointF middle = canvas->viewPoint(QPointF(200, 150));
+            const QPoint a = (middle + QPointF(-30, -20)).toPoint(), b = (middle + QPointF(25, 18)).toPoint(),
+                         c = (middle + QPointF(-10, 30)).toPoint();
+            // The Marquee, both kinds: the box's corners sit under the press and the pointer.
+            window_->selectTool(Tool::Marquee);
+            for (const OutlineKind kind : {OutlineKind::Rectangle, OutlineKind::Ellipse}) {
+                session().deselect();
+                session().marqueeKind = kind;
+                QTest::mousePress(canvas, Qt::LeftButton, {}, a);
+                QTest::mouseMove(canvas, (QPointF(a + b) / 2).toPoint());
+                QTest::mouseMove(canvas, b);
+                QVERIFY(session().lassoDraft());
+                QRectF drawn;
+                for (const QPointF& p : session().lassoDraft()->points) drawn = drawn.united(QRectF(toView.map(p), QSizeF(0.001, 0.001)));
+                // Marquee corners snap to whole document pixels: up to one pixel's width on screen.
+                const double tolerance = 1.5 + toView.m11();
+                QVERIFY2(near(drawn.topLeft(), a, tolerance) && near(drawn.bottomRight(), b, tolerance),
+                         qPrintable(QString("%1: drawn %2 – %3, pointer %4 – %5").arg(view.name, text(drawn.topLeft()), text(drawn.bottomRight()),
+                                                                                       text(a), text(b))));
+                QTest::mouseRelease(canvas, Qt::LeftButton, {}, b);
+                QVERIFY(session().selection());
+                const QRectF ants = toView.map(session().selection()->path).boundingRect();
+                QVERIFY2(near(ants.topLeft(), a, tolerance) && near(ants.bottomRight(), b, tolerance),
+                         qPrintable(QString("%1: ants %2 – %3").arg(view.name, text(ants.topLeft()), text(ants.bottomRight()))));
+            }
+            // The freehand Lasso: each point of the line under where the pointer went.
+            window_->selectTool(Tool::Lasso);
+            session().deselect();
+            session().lassoKind = OutlineKind::Freehand;
+            QTest::mousePress(canvas, Qt::LeftButton, {}, a);
+            QTest::mouseMove(canvas, b);
+            QTest::mouseMove(canvas, c);
+            QVERIFY(session().lassoDraft());
+            QVERIFY2(near(toView.map(session().lassoDraft()->points.first()), a, 1.5) && near(toView.map(session().lassoDraft()->points.last()), c, 1.5),
+                     qPrintable(QString("%1: lasso ends at %2").arg(view.name, text(toView.map(session().lassoDraft()->points.last())))));
+            QTest::mouseRelease(canvas, Qt::LeftButton, {}, c);
+            // The Polygonal Lasso: corners and the rubber band to the pointer.
+            session().deselect();
+            session().lassoKind = OutlineKind::Polygonal;
+            // Clicks apart in time, so neither reads as the double-click that closes the outline.
+            const int apart = QGuiApplication::styleHints()->mouseDoubleClickInterval() + 30;
+            QTest::qWait(apart);
+            QTest::mouseClick(canvas, Qt::LeftButton, {}, a);
+            QTest::qWait(apart);
+            QTest::mouseClick(canvas, Qt::LeftButton, {}, b);
+            QTest::mouseMove(canvas, (QPointF(b + c) / 2).toPoint());
+            QTest::mouseMove(canvas, c);
+            QVERIFY(session().lassoDraft() && session().lassoDraft()->cursor);
+            QVERIFY2(near(toView.map(session().lassoDraft()->points.at(1)), b, 1.5) && near(toView.map(*session().lassoDraft()->cursor), c, 1.5),
+                     qPrintable(QString("%1: corner at %2, band to %3").arg(view.name, text(toView.map(session().lassoDraft()->points.at(1))),
+                                                                          text(toView.map(*session().lassoDraft()->cursor)))));
+            QTest::keyClick(canvas, Qt::Key_Escape);
+            // The Magic Wand: the square selected around the click, outlined around it on screen.
+            window_->selectTool(Tool::Wand);
+            session().deselect();
+            QTest::mouseClick(canvas, Qt::LeftButton, {}, middle.toPoint());
+            QVERIFY(session().selection());
+            const QRectF square = toView.map(session().selection()->path).boundingRect();
+            const QRectF expected(canvas->viewPoint(QPointF(150, 100)), canvas->viewPoint(QPointF(250, 200)));
+            QVERIFY2(near(square.topLeft(), expected.topLeft(), 1.5) && near(square.bottomRight(), expected.bottomRight(), 1.5),
+                     qPrintable(QString("%1: wand outline %2 – %3, square %4 – %5").arg(view.name, text(square.topLeft()), text(square.bottomRight()),
+                                                                                        text(expected.topLeft()), text(expected.bottomRight()))));
+            session().deselect();
+        }
     }
 
     void polygonalLassoAndSelectMenu() {
