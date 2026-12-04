@@ -46,11 +46,12 @@ jobs:
         shell: pwsh
         working-directory: build/release
         env:
-          QT_QPA_PLATFORM: offscreen
           QT_FFMPEG_DECODING_HW_DEVICE_TYPES: none
         run: |
-          # Each suite again, its log written to a file so nothing is lost if it ends abruptly.
+          # Each suite again, its log written to a file so nothing is lost if it ends abruptly; the interface offscreen,
+          # as ctest runs it.
           Get-ChildItem *Tests.exe | ForEach-Object {
+            if ($_.BaseName -eq 'InterfaceTests') { $env:QT_QPA_PLATFORM = 'offscreen' } else { Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue }
             & $_.FullName -o "$($_.BaseName).log,txt" 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) {
               "== $($_.Name) exited with $LASTEXITCODE"

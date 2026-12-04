@@ -32,6 +32,9 @@ public:
     void seek(double seconds);
     void grab();
     void relink();
+    // Lets go of the movie file (Windows keeps an open file from being moved or deleted); it's opened again as needed.
+    // Done whenever no movie layer is active.
+    void release();
     // For tests: answers Relink…'s file dialog.
     std::function<QString()> relinkPathHook;
     QSlider* slider() const { return slider_; }

@@ -98,6 +98,13 @@ MovieTimeline::MovieTimeline(EditorSession* session, QWidget* parent) : QWidget(
     refresh();
 }
 
+void MovieTimeline::release() {
+    if (!source_) return;
+    source_->pause();
+    source_->deleteLater();
+    source_ = nullptr;
+}
+
 bool MovieTimeline::isPlaying() const { return source_ && source_->isPlaying(); }
 
 QString MovieTimeline::failure() const { return failure_->isVisible() ? failure_->text() : QString(); }
@@ -231,7 +238,7 @@ void MovieTimeline::refresh() {
     const auto link = layer ? Movie::link(*layer) : std::nullopt;
     setVisible(link.has_value());
     if (!link) {
-        if (source_) source_->pause();
+        release();
         if (!layerID_.isNull()) session_->clearMoviePreview();
         layerID_ = {};
         committing_.reset();

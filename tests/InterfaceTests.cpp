@@ -2321,7 +2321,9 @@ private slots:
         QTRY_VERIFY2_WITH_TIMEOUT(Movie::link(*session().document()->layer(id))->seconds > 1.8, qPrintable(QString::number(Movie::link(*session().document()->layer(id))->seconds) + timeline->failure() + session().history().undoLabel()), 10000);
         // Moved away: it can't be followed, and Relink… finds it again.
         const QString moved = folder.filePath("Moved.mp4");
-        QVERIFY(QFile::rename(movie, moved));
+        timeline->release();
+        bool renamed = false;
+        QTRY_VERIFY(renamed || (renamed = QFile::rename(movie, moved)));
         timeline->seek(0.2);
         QTRY_VERIFY(timeline->failure().contains("relink"));
         timeline->relinkPathHook = [&] { return moved; };
