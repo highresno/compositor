@@ -814,6 +814,8 @@ QString MainWindow::importFile(const QString& path) {
     const bool begins = !session_->document() && session_->filePath().isEmpty();
     const QString error = session_->importImage(path);
     if (!error.isEmpty()) return error;
+    // A CMYK file: proofing and CMYK export go back to the inks it was made for.
+    if (const auto& profile = session_->lastImportCmykProfile()) session_->setProofProfile(Cmyk::adopt(*profile));
     // A camera RAW goes on to its develop step: Camera Raw on the new 16-bit layer.
     if (session_->lastImportWasRaw()) QTimer::singleShot(0, this, [this] { beginAdjustment(AdjustmentKind::CameraRaw); });
     // A document begun from an image is named after it until it's saved, as an opened project is.

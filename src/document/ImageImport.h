@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document/Cmyk.h"
+
 #include <QImage>
 #include <QList>
 #include <QSizeF>
@@ -22,6 +24,8 @@ struct Result {
     QList<Picture> pictures;           // Bottom to top as they're to be stacked; a PDF's page 1 last, on top.
     std::optional<double> resolution;  // A new canvas's pixels per inch, when the file says.
     bool isRaw = false;                // A camera RAW, which goes on to its develop step.
+    // A CMYK JPEG or TIFF came in through this profile (its own, or a generic one): proofing goes back to it.
+    std::optional<CmykProfile> cmykProfile;
     QString error;                     // Empty on success.
 };
 

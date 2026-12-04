@@ -223,6 +223,7 @@ QString EditorSession::importImage(const QString& path, std::optional<QPointF> c
     const ImageImport::Result imported = ImageImport::decode(path, fitting, DocumentLimits::remainingPixels(document_ ? &*document_ : nullptr));
     if (!imported.error.isEmpty()) return QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), imported.error);
     lastImportWasRaw_ = imported.isRaw;
+    lastImportCmyk_ = imported.cmykProfile;
 
     const auto makeLayer = [](const ImageImport::Picture& picture) {
         Layer layer;

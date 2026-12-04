@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QMap>
 #include <QPainter>
 #include <QSet>
 #include <QSvgRenderer>
@@ -42,6 +43,49 @@ const QSet<QString>& rawExtensions() {
 }
 
 QString suffix(const QString& path) { return QFileInfo(path).suffix().toLower(); }
+
+// The ICC profile a JPEG carries in its APP2 "ICC_PROFILE" chunks, joined in order; empty when there's none.
+QByteArray jpegProfile(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    const QByteArray data = file.read(16 * 1024 * 1024);
+    if (!data.startsWith("\xFF\xD8")) return {};
+    QMap<int, QByteArray> chunks;
+    qsizetype at = 2;
+    while (at + 4 <= data.size() && uchar(data[at]) == 0xFF) {
+        const uchar marker = uchar(data[at + 1]);
+        if (marker == 0xDA || marker == 0xD9) break; // The image data: no more markers worth reading.
+        const int length = (uchar(data[at + 2]) << 8) | uchar(data[at + 3]);
+        if (length < 2 || at + 2 + length > data.size()) break;
+        const QByteArray body = data.mid(at + 4, length - 2);
+        if (marker == 0xE2 && body.startsWith(QByteArray("ICC_PROFILE\0", 12)) && body.size() > 14) chunks.insert(uchar(body[12]), body.mid(14));
+        at += 2 + length;
+    }
+    QByteArray profile;
+    for (const QByteArray& chunk : chunks) profile += chunk;
+    return profile;
+}
+
+// A CMYK picture to screen color through its own profile, or a generic one (as Photoshop's Working CMYK stands in):
+// none when it isn't CMYK. Qt hands CMYK JPEGs and TIFFs over as ink from 6.8 on; older versions convert them itself.
+std::optional<std::pair<QImage, CmykProfile>> fromCmyk(const QImage& image, const QString& path) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    if (image.format() != QImage::Format_CMYK8888) return std::nullopt;
+    std::optional<CmykProfile> profile = Cmyk::embedded(image.colorSpace().iccProfile());
+    if (!profile && (suffix(path) == QLatin1String("jpg") || suffix(path) == QLatin1String("jpeg"))) profile = Cmyk::embedded(jpegProfile(path));
+    if (!profile) profile = Cmyk::chosen();
+    if (!profile) return std::nullopt;
+    QImage rgb = Cmyk::cmykToRgb(image.constBits(), image.width(), image.height(), image.bytesPerLine(), *profile, false);
+    if (rgb.isNull()) return std::nullopt;
+    rgb.setDotsPerMeterX(image.dotsPerMeterX());
+    rgb.setDotsPerMeterY(image.dotsPerMeterY());
+    return std::pair(rgb, *profile);
+#else
+    Q_UNUSED(image);
+    Q_UNUSED(path);
+    return std::nullopt;
+#endif
+}
 
 QString baseName(const QString& path) {
     const QString name = QFileInfo(path).completeBaseName();
@@ -336,6 +380,10 @@ Result decode(const QString& path, std::optional<QSizeF> fitting, qint64 remaini
                              : unreadable};
     if (!fits(image.size(), remainingPixels)) return {.error = tooLarge};
     Result result;
+    if (auto converted = fromCmyk(image, path)) {
+        image = converted->first;
+        result.cmykProfile = converted->second;
+    }
     if (image.dotsPerMeterX() > 0) {
         const double dpi = image.dotsPerMeterX() * 0.0254;
         if (dpi >= 1 && dpi <= 9600) result.resolution = std::round(dpi * 100) / 100;

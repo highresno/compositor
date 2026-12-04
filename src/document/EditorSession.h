@@ -87,6 +87,8 @@ public:
     void setGifTiming(bool uniform, double seconds);
     // Whether the last import was a camera RAW, whose develop step (Camera Raw) follows.
     bool lastImportWasRaw() const { return lastImportWasRaw_; }
+    // The profile the last imported CMYK JPEG or TIFF came in through, which proofing then goes back to.
+    const std::optional<CmykProfile>& lastImportCmykProfile() const { return lastImportCmyk_; }
     // The flattened document as PNG, with the document's resolution. Doesn't change the saved state.
     QString exportPng(const QString& path) const;
 
@@ -856,6 +858,7 @@ private:
     class ProjectWatcher* watcher_ = nullptr;
     Document savable() const;
     bool lastImportWasRaw_ = false;
+    std::optional<CmykProfile> lastImportCmyk_;
     History history_;
     QString filePath_;
     int savedPosition_ = 0;

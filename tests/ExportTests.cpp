@@ -5,6 +5,8 @@
 #include "document/Flatten.h"
 #include "document/Gif.h"
 #include "document/ImageExport.h"
+#include "document/ImageImport.h"
+#include "document/InkFiles.h"
 #include "document/PsdExport.h"
 #include "document/PsdImport.h"
 
@@ -81,6 +83,40 @@ private slots:
         const QImage marked = Cmyk::applyLookup(image, lookups->marked);
         QCOMPARE(marked.pixelColor(0, 0), QColor(128, 128, 128));
         QVERIFY(std::abs(marked.pixelColor(1, 0).red() - 128) <= 2);
+    }
+
+    void cmykFilesComeInThroughTheirProfile() {
+#if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
+        QSKIP("Qt hands CMYK pictures over as ink from 6.8 on.");
+#else
+        const auto profile = CmykProfile::make(QStringLiteral("Test CMYK"), testing::cmykProfile());
+        QVERIFY(profile);
+        QImage source(40, 30, QImage::Format_ARGB32_Premultiplied);
+        source.fill(QColor(128, 128, 128));
+        for (int y = 0; y < 30; ++y)
+            for (int x = 0; x < 20; ++x) source.setPixel(x, y, qRgb(200, 60, 60));
+        const Cmyk::InkImage ink = Cmyk::convert(source, *profile, Qt::white);
+        const QImage expected = Cmyk::toRgb(ink, *profile);
+        QTemporaryDir folder;
+        const QList<std::pair<QString, QByteArray>> files = {{folder.filePath("ink.jpg"), InkFiles::jpeg(ink, 1.0, profile->data)},
+                                                             {folder.filePath("ink.tif"), InkFiles::tiff(ink, profile->data, 300)}};
+        for (const auto& [path, data] : files) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(data);
+            file.close();
+            const ImageImport::Result result = ImageImport::decode(path, std::nullopt, 1'000'000'000);
+            QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+            QVERIFY2(result.cmykProfile.has_value(), qPrintable(path));
+            QCOMPARE(result.cmykProfile->name, QString("Test CMYK"));
+            const QImage picture = result.pictures.first().image.convertToFormat(QImage::Format_ARGB32);
+            for (const QPoint at : {QPoint(5, 5), QPoint(30, 20)}) {
+                const QColor got = picture.pixelColor(at), want = expected.pixelColor(at);
+                const int off = std::max({std::abs(got.red() - want.red()), std::abs(got.green() - want.green()), std::abs(got.blue() - want.blue())});
+                QVERIFY2(off <= 8, qPrintable(QStringLiteral("%1 at %2,%3: %4 for %5").arg(path).arg(at.x()).arg(at.y()).arg(got.name(), want.name())));
+            }
+        }
+#endif
     }
 
     void cmykExportsCarryTheirInks() {
