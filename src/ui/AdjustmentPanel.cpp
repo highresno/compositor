@@ -1320,6 +1320,20 @@ void AdjustmentPanel::addFooter() {
     ok_->setObjectName(QStringLiteral("PrimaryButton"));
     ok_->setDefault(true);
     buttons->addWidget(cancel);
+    // Beside RGB Split: the layer's own channels, unshifted, as layers for Export As › Channel Pack. Not on an RGB Split
+    // adjustment layer, which has no pixels of its own to split.
+    if (kind_ == AdjustmentKind::RGBSplit && edit && !edit->layerEdit) {
+        auto* split = new QPushButton(tr("Split to Layers"), this);
+        split->setObjectName(QStringLiteral("SplitToLayers"));
+        split->setToolTip(tr("Split the layer's original channels into four grayscale layers, Red, Green, Blue and Alpha, for "
+                             "Export As › Channel Pack. Color under fully transparent pixels can't be recovered"));
+        buttons->addWidget(split);
+        connect(split, &QPushButton::clicked, this, [this] {
+            EditorSession* session = session_;
+            reject();
+            session->splitChannels();
+        });
+    }
     buttons->addStretch(1);
     buttons->addWidget(ok_);
     body_->addLayout(buttons);

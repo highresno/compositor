@@ -809,6 +809,8 @@ void LayerListView::contextMenuEvent(QContextMenuEvent* event) {
     });
     item(!single ? (allHidden ? tr("Show Layers") : tr("Hide Layers")) : allHidden ? tr("Show Layer") : tr("Hide Layer"), editable,
          [session] { session->toggleSelectedLayersVisibility(); });
+    menu->addSeparator();
+    item(single ? tr("Export Layer as PNG…") : tr("Export Layers as PNGs…"), editable, [this] { emit exportLayersRequested(); });
     menu->popup(event->globalPos());
 }
 

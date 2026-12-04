@@ -112,6 +112,7 @@ signals:
     void editTextRequested(const QUuid& id);
     // A row dragged out of the list and let go there (global coordinates): onto another project's tab, it's copied.
     void layersDroppedOutside(const QList<QUuid>& ids, const QPoint& globalPoint);
+    void exportLayersRequested(); // Export Layer(s) as PNG… in the context menu.
 
 protected:
     void mousePressEvent(QMouseEvent* event) override;

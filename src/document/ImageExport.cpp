@@ -365,4 +365,38 @@ ExportResult ImageExport::encode(const Document& document, const QImage& flatten
     return result;
 }
 
+QByteArray ImageExport::layerPng(const Document& document, const QUuid& id) {
+    const QImage flat = flattenDocument(isolating(id, document)).convertToFormat(QImage::Format_RGBA8888);
+    int left = flat.width(), top = flat.height(), right = -1, bottom = -1;
+    for (int y = 0; y < flat.height(); ++y) {
+        const uchar* row = flat.constScanLine(y);
+        for (int x = 0; x < flat.width(); ++x)
+            if (row[x * 4 + 3]) {
+                left = std::min(left, x), right = std::max(right, x);
+                top = std::min(top, y), bottom = std::max(bottom, y);
+            }
+    }
+    if (right < 0) return {};
+    return straightPng(flat.copy(QRect(QPoint(left, top), QPoint(right, bottom))), document.resolution);
+}
+
+QList<QImage> ImageExport::splitChannels(const QImage& image) {
+    const QImage straight = image.convertToFormat(QImage::Format_RGBA8888);
+    QList<QImage> planes;
+    for (int channel = 0; channel < 4; ++channel) {
+        QImage plane(straight.size(), QImage::Format_RGBA8888_Premultiplied);
+        for (int y = 0; y < straight.height(); ++y) {
+            const uchar* in = straight.constScanLine(y);
+            uchar* out = plane.scanLine(y);
+            for (int x = 0; x < straight.width(); ++x) {
+                const uchar value = in[x * 4 + channel];
+                out[x * 4] = out[x * 4 + 1] = out[x * 4 + 2] = value;
+                out[x * 4 + 3] = 255;
+            }
+        }
+        planes.append(plane);
+    }
+    return planes;
+}
+
 } // namespace pe

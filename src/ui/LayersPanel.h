@@ -32,6 +32,7 @@ signals:
     void editAdjustmentRequested(const QUuid& id);
     void editTextRequested(const QUuid& id);
     void layersDroppedOutside(const QList<QUuid>& ids, const QPoint& globalPoint);
+    void exportLayersRequested();
 
 private:
     QWidget* buildHeader();

@@ -59,6 +59,12 @@ QByteArray tiff(const QImage& image, double resolution);
 // `document` with only `id` showing: it and the folders it's in shown, what's inside it as it is, every other layer
 // hidden (ChannelPack.isolating).
 Document isolating(const QUuid& id, const Document& document);
+// Export Layers as PNGs: the layer `id` alone, as it looks in the document, trimmed to its pixels. Empty when it has
+// none, as an empty layer or an adjustment.
+QByteArray layerPng(const Document& document, const QUuid& id);
+// A layer's red, green, blue and alpha as opaque gray images of its size; color is unpremultiplied first, so it's lost
+// where alpha is 0 (Split Channels).
+QList<QImage> splitChannels(const QImage& image);
 } // namespace ImageExport
 
 } // namespace pe

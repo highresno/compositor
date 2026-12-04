@@ -1861,8 +1861,27 @@ private slots:
         QTest::qWait(20);
         shoot(window_.get(), "rgb-split-window");
         shoot(panel, "rgbsplit-panel");
-        panel->reject();
+        // Split to Layers closes the panel and splits the layer it was on.
+        auto* split = panel->findChild<QPushButton*>(QStringLiteral("SplitToLayers"));
+        QVERIFY(split);
+        split->click();
         QTest::qWait(10);
+        QVERIFY(!session().adjustmentEdit());
+        QCOMPARE(session().history().undoLabel(), QString("Split Channels"));
+        QCOMPARE(session().activeLayer()->name, QString("Red"));
+    }
+
+    void layersExportAsTrimmedPngs() {
+        const QUuid a = addPixels(session(), "Left", QRectF(0, 0, 50, 40), Qt::red);
+        const QUuid b = addPixels(session(), "Left", QRectF(100, 100, 20, 30), Qt::blue);
+        QTemporaryDir folder;
+        window_->exportLayerPath_ = folder.path();
+        session().selectLayers({a, b}, b);
+        window_->exportLayers();
+        window_->exportLayerPath_.clear();
+        // Top first: the upper layer keeps the name; the lower is numbered.
+        QCOMPARE(QImage(folder.filePath("Left.png")).size(), QSize(20, 30));
+        QCOMPARE(QImage(folder.filePath("Left 2.png")).size(), QSize(50, 40));
     }
 
     void exportAsPreviewsAndWrites() {

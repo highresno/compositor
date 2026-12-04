@@ -90,6 +90,9 @@ public:
     // For tests: Export As's dialog while it's open, and where its file goes instead of asking.
     class ExportDialog* exportDialog() const { return exportDialog_; }
     std::function<QString(ExportFormat)> exportPathChooser_;
+    // The layer list's Export Layer(s) as PNG…; for tests, exportLayerPath_ is the folder used instead of asking.
+    void exportLayers();
+    QString exportLayerPath_;
     // Image › Adjustments: opens the adjustment's panel beside the canvas (Ctrl+M Curves, Ctrl+L Levels, Ctrl+U Hue/Saturation).
     void beginAdjustment(AdjustmentKind kind);
     void selectSubject(); // Select › Subject, once the subject model is here.

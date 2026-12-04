@@ -150,6 +150,51 @@ private slots:
         QCOMPARE(int(row[1]), 54);
         QCOMPARE(int(row[3]), 0);
     }
+
+    void splitChannelsMakesFourGrayLayers() {
+        EditorSession session;
+        session.newDocument(40, 30, 72, std::nullopt);
+        const QUuid id = addLayer(session, "Texture", QRect(0, 0, 40, 30), QColor(200, 100, 50, 128));
+        session.selectLayers({id}, id);
+        QVERIFY(session.canSplitChannels());
+        session.splitChannels();
+        QCOMPARE(session.history().undoLabel(), QString("Split Channels"));
+        const Document& doc = *session.document();
+        const Layer* group = nullptr;
+        for (const Layer& layer : doc.layers) if (layer.isGroup && layer.name == "Texture") group = &layer;
+        QVERIFY(group);
+        QVERIFY(!doc.layer(id));
+        QStringList names;
+        QList<int> values;
+        for (const Layer& layer : doc.layers)
+            if (layer.parentID == group->id) {
+                names << layer.name;
+                values << qRed(layer.image.pixel(5, 5));
+                QCOMPARE(qAlpha(layer.image.pixel(5, 5)), 255);
+            }
+        // Bottom to top in the list: Alpha, Blue, Green, Red.
+        QCOMPARE(names, QStringList({"Alpha", "Blue", "Green", "Red"}));
+        QCOMPARE(values.at(0), 128);
+        QVERIFY(std::abs(values.at(1) - 50) <= 2 && std::abs(values.at(2) - 100) <= 2 && std::abs(values.at(3) - 200) <= 2);
+        QCOMPARE(doc.layer(doc.activeLayerID)->name, QString("Red"));
+        // Channel Pack finds them by name.
+        QCOMPARE(ImageExport::defaultChannelSource(0, doc).layer, doc.activeLayerID);
+        session.selectLayers({group->id}, group->id);
+        QVERIFY(!session.canSplitChannels());
+    }
+
+    void layerPngIsTrimmedToItsPixels() {
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        const QUuid id = addLayer(session, "Box", QRect(10, 20, 30, 15), Qt::red);
+        const QByteArray png = ImageExport::layerPng(*session.document(), id);
+        QImage image;
+        QVERIFY(image.loadFromData(png, "PNG"));
+        QCOMPARE(image.size(), QSize(30, 15));
+        QCOMPARE(image.pixelColor(3, 3), QColor(Qt::red));
+        session.addBlankLayer();
+        QVERIFY(ImageExport::layerPng(*session.document(), session.activeLayer()->id).isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(ExportTests)

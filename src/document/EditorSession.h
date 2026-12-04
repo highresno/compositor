@@ -391,6 +391,10 @@ public:
     bool canEditMask() const;
     // The mask is the target of painting and inverting, instead of the layer's pixels.
     bool isMaskSelected() const;
+    // Image › Split Channels (and RGB Split's Split to Layers): the active layer becomes a folder of four gray layers,
+    // Red, Green, Blue and Alpha, Red on top, for Export As › Channel Pack. Its mask and effects aren't carried over.
+    bool canSplitChannels() const;
+    void splitChannels();
     void selectLayerTarget(const QUuid& id, bool mask);
     void addLayerMask(bool revealing = true); // "Add Reveal-All Mask" / "Add Hide-All Mask"
     void toggleLayerMask();                    // Enable / Disable

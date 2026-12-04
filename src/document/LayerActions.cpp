@@ -3,6 +3,7 @@
 // LiveLayerMask.swift).
 
 #include "document/EditorSession.h"
+#include "document/ImageExport.h"
 
 #include <QHash>
 #include <algorithm>
@@ -186,6 +187,48 @@ void EditorSession::addGroup() {
     edit(QStringLiteral("New Folder"), [&](Document& doc) {
         doc.layers = layers;
         doc.activeLayerID = group.id;
+    });
+}
+
+bool EditorSession::canSplitChannels() const {
+    const Layer* layer = activeLayer();
+    return canEditLayers() && !isMaskSelected() && selectedLayerIDs().size() <= 1 && layer && !layer->isGroup &&
+           !layer->hasAdjustment() && !layer->image.isNull();
+}
+
+void EditorSession::splitChannels() {
+    if (!canSplitChannels()) return;
+    commitTransform();
+    finishOpacityEdit();
+    const Layer layer = *activeLayer();
+    const int index = document_->indexOf(layer.id);
+    Layer group;
+    group.id = QUuid::createUuid();
+    group.name = layer.name;
+    group.isGroup = true;
+    group.parentID = layer.parentID;
+    group.transform.size = QSizeF(document_->width, document_->height);
+    const QList<QImage> planes = ImageExport::splitChannels(layer.image);
+    static const char* const names[] = {"Red", "Green", "Blue", "Alpha"};
+    QList<Layer> children;
+    // Bottom to top: Alpha, Blue, Green, then Red, so the panel reads R, G, B, A from the top.
+    for (int channel = 3; channel >= 0; --channel) {
+        Layer child;
+        child.id = QUuid::createUuid();
+        child.name = QString::fromLatin1(names[channel]);
+        child.image = planes[channel];
+        child.transform = layer.transform;
+        child.parentID = group.id;
+        children.append(child);
+    }
+    QList<Layer> layers = document_->layers;
+    layers[index] = group;
+    for (int i = 0; i < children.size(); ++i) layers.insert(index + 1 + i, children[i]);
+    if (!hierarchyIsValid(layers)) return;
+    collapsed_.remove(group.id);
+    edit(QStringLiteral("Split Channels"), [&](Document& doc) {
+        doc.layers = layers;
+        doc.activeLayerID = children.last().id;
     });
 }
 

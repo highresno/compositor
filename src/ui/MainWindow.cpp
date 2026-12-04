@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include "document/ImageExport.h"
 
 #include "app/Brand.h"
 #include "document/EditorSession.h"
@@ -40,6 +41,7 @@
 #include <QMimeData>
 #include <QPushButton>
 #include <QSettings>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QSplitter>
@@ -166,6 +168,7 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
         if (adjustmentMenu_ && adjustmentMenu_->menuAction()->isEnabled()) adjustmentMenu_->popup(at);
     });
     connect(page->layers, &LayersPanel::editAdjustmentRequested, this, &MainWindow::editLayerAdjustment);
+    connect(page->layers, &LayersPanel::exportLayersRequested, this, &MainWindow::exportLayers);
     // Layers dragged onto another project's tab are copied there, and that project shows.
     connect(page->layers, &LayersPanel::layersDroppedOutside, this, [this, session](const QList<QUuid>& ids, const QPoint& global) {
         const auto id = tabs_->tabAt(tabs_->mapFromGlobal(global));
@@ -718,6 +721,75 @@ void MainWindow::exportPng() {
     if (!error.isEmpty()) showError(tr("Export couldn’t finish"), error);
 }
 
+// The layer list's Export Layers as PNGs…: each selected layer alone, trimmed to its pixels and named after it. One
+// layer goes to a save dialog; several to a folder, replacing files of the same names there once asked.
+void MainWindow::exportLayers() {
+    const auto& document = session_->document();
+    if (!document) return;
+    QSet<QUuid> selected = session_->selectedLayerIDs();
+    if (selected.isEmpty() && !document->activeLayerID.isNull()) selected.insert(document->activeLayerID);
+    // Top first, as the panel lists them, so the upper of two layers of the same name keeps it.
+    QList<const Layer*> layers;
+    for (auto it = document->layers.crbegin(); it != document->layers.crend(); ++it)
+        if (selected.contains(it->id)) layers.append(&*it);
+    if (layers.isEmpty()) return;
+    QSet<QString> used;
+    QStringList names;
+    for (const Layer* layer : layers) {
+        QString base = layer->name;
+        base.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")), QStringLiteral("-"));
+        base = base.trimmed();
+        if (base.isEmpty()) base = QStringLiteral("Layer");
+        QString name = base;
+        for (int number = 2; used.contains(name.toLower()); ++number) name = QStringLiteral("%1 %2").arg(base).arg(number);
+        used.insert(name.toLower());
+        names.append(name + QStringLiteral(".png"));
+    }
+    QStringList paths;
+    if (layers.size() == 1) {
+        QString path = exportLayerPath_.isEmpty()
+            ? QFileDialog::getSaveFileName(this, tr("Export Layer as PNG"), QDir(lastFolder()).filePath(names.first()), tr("PNG image (*.png)"))
+            : QDir(exportLayerPath_).filePath(names.first());
+        if (path.isEmpty()) return;
+        if (!path.endsWith(QLatin1String(".png"), Qt::CaseInsensitive)) path += QStringLiteral(".png");
+        rememberFolder(path);
+        paths << path;
+    } else {
+        const QString folder = exportLayerPath_.isEmpty()
+            ? QFileDialog::getExistingDirectory(this, tr("Export %1 Layers as PNGs").arg(layers.size()), lastFolder())
+            : exportLayerPath_;
+        if (folder.isEmpty()) return;
+        QSettings().setValue(QStringLiteral("files/lastFolder"), folder);
+        for (const QString& name : names) paths << QDir(folder).filePath(name);
+        const QStringList existing = [&] {
+            QStringList found;
+            for (const QString& path : paths) if (QFileInfo::exists(path)) found << path;
+            return found;
+        }();
+        if (!existing.isEmpty() && exportLayerPath_.isEmpty()) {
+            const QString question = existing.size() == 1
+                ? tr("“%1” already exists. Replace it?").arg(QFileInfo(existing.first()).fileName())
+                : tr("%1 of these files already exist in “%2”. Replace them?").arg(existing.size()).arg(QDir(folder).dirName());
+            if (QMessageBox::question(this, tr("Export Layers as PNGs"), question, QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes)
+                return;
+        }
+    }
+    QStringList empty, failed;
+    for (int i = 0; i < layers.size(); ++i) {
+        const QByteArray png = ImageExport::layerPng(*document, layers[i]->id);
+        if (png.isEmpty()) {
+            empty << layers[i]->name;
+            continue;
+        }
+        QSaveFile file(paths[i]);
+        if (!file.open(QIODevice::WriteOnly) || file.write(png) != png.size() || !file.commit()) failed << paths[i];
+    }
+    if (!failed.isEmpty()) showError(tr("Export couldn’t finish"), tr("Couldn’t write %1.").arg(failed.join(QStringLiteral(", "))));
+    else if (!empty.isEmpty())
+        showError(tr("Nothing to export"), empty.size() == 1 ? tr("“%1” has no pixels to export.").arg(empty.first())
+                                                             : tr("These layers have no pixels to export: %1.").arg(empty.join(QStringLiteral(", "))));
+}
+
 // File › Close Project: the tab showing; the last one leaves a blank tab behind.
 // File › Export As…: the dialog previews and encodes; the file is written where the person chooses.
 void MainWindow::exportAs() {
@@ -894,6 +966,8 @@ void MainWindow::buildMenus() {
         layerActions_.append({imageSize, [this] { return session_->canEditLayers(); }});
         QAction* trim = add(image, tr("&Trim…"), {}, [this] { showTrimDialog(this, session_); }, false);
         layerActions_.append({trim, [this] { return session_->canEditLayers(); }});
+        QAction* split = add(image, tr("Split C&hannels"), {}, [this] { session_->splitChannels(); }, false);
+        layerActions_.append({split, [this] { return session_->canSplitChannels(); }});
         image->addSeparator();
         const auto canvasAction = [&](const QString& text, auto slot) {
             QAction* action = add(image, text, {}, slot, false);
