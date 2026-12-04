@@ -32,6 +32,7 @@
 #include "ui/ColorRangePanel.h"
 #include "ui/EditorAutomation.h"
 #include "ui/McpConnect.h"
+#include "document/ProjectStore.h"
 #include "ui/SettingsDialog.h"
 #include "automation/AutomationProtocol.h"
 #include "document/Flatten.h"
@@ -1728,6 +1729,66 @@ private slots:
         session().dragNodes(inside + QPointF(10, 5), false);
         session().endNodeDrag();
         QVERIFY(QLineF(session().nodePath().contours[0].nodes[0].point, first + QPointF(10, 5)).length() < 1);
+        // Saved and opened again, the path is still a path.
+        {
+            QTemporaryDir folder;
+            const QString file = folder.filePath("Paths.comp");
+            QCOMPARE(ProjectStore::save(*session().document(), file), QString());
+            const ProjectStore::LoadResult loaded = ProjectStore::load(file);
+            QVERIFY2(loaded.error.isEmpty(), qPrintable(loaded.error));
+            const Layer* opened = loaded.document->layer(id);
+            QVERIFY(opened && liveVector(*opened));
+            QCOMPARE(documentPath(*opened).nodeCount(), 3);
+        }
+        // Ctrl+Enter selects the path; the selection becomes a path again.
+        QTest::keyClick(window_.get(), Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(session().selection());
+        QVERIFY(session().selection()->path.boundingRect().contains(session().nodePath().painterPath().boundingRect().center()));
+        const int withPath = int(session().document()->layers.size());
+        session().pathFromSelection();
+        QCOMPARE(int(session().document()->layers.size()), withPath + 1);
+        QVERIFY(liveVector(*session().activeLayer()));
+        session().undo();
+        session().deselect();
+
+        // The path masks the layer under it, live: outside it the layer is gone, inside it shows; the Node tool then
+        // edits the mask; released, it is a path again; rasterized, a pixel mask.
+        const QUuid photo = addPixels(session(), "Photo", QRectF(0, 0, 400, 300), QColor(20, 140, 220));
+        session().moveActiveLayer(-1); // Under the path.
+        QVERIFY(session().document()->indexOf(photo) < session().document()->indexOf(id));
+        session().setActiveLayer(id);
+        QVERIFY(session().canUsePathAsMask());
+        const QPointF centre = session().nodePath().painterPath().boundingRect().center();
+        session().usePathAsVectorMask();
+        QCOMPARE(session().activeLayer()->id, photo);
+        QVERIFY(session().hasVectorMask());
+        QVERIFY(!session().document()->layer(id));
+        const QImage flat = flattenDocument(*session().document());
+        QCOMPARE(flat.pixelColor(centre.toPoint()), QColor(20, 140, 220));
+        QCOMPARE(flat.pixelColor(QPoint(380, 280)), QColor(Qt::white));
+        shoot(window_.get(), "vector-mask");
+        window_->selectTool(Tool::Node);
+        QCOMPARE(session().nodePath().nodeCount(), 3);
+        const QPointF corner = session().nodePath().contours[0].nodes[0].point;
+        QVERIFY(session().beginNodeDrag(corner, 3, false));
+        session().dragNodes(corner + QPointF(-20, 0), false);
+        session().endNodeDrag();
+        QVERIFY(QLineF(vectorMask(*session().activeLayer())->contours[0].nodes[0].point, corner + QPointF(-20, 0)).length() < 0.5);
+        session().setVectorMaskEnabled(false);
+        QCOMPARE(flattenDocument(*session().document()).pixelColor(QPoint(380, 280)), QColor(20, 140, 220));
+        session().setVectorMaskEnabled(true);
+        session().releaseVectorMask();
+        QVERIFY(liveVector(*session().activeLayer()));
+        QVERIFY(!vectorMask(*session().document()->layer(photo)));
+        session().undo();
+        session().rasterizeVectorMask();
+        QVERIFY(!session().hasVectorMask());
+        QVERIFY(session().activeLayer()->mask);
+        QCOMPARE(flattenDocument(*session().document()).pixelColor(QPoint(380, 280)), QColor(Qt::white));
+        session().undo();
+        session().undo();
+        session().undo();
+
         // Escape drops a path being drawn.
         window_->selectTool(Tool::Pen);
         QTest::mouseClick(canvas, Qt::LeftButton, {}, at(QPointF(20, 20)));

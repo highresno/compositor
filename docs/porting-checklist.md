@@ -119,3 +119,14 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] AI apps that speak MCP (ChatGPT, Claude, Claude Code) work in the open editor through `photoeditor-mcp`: projects, layers, text, shapes, painting, adjustments, masks, selections, GIF frames, menu commands, preview, export and save, in each project's normal undo history (docs/mcp.md)
 - [x] Edit › Settings… (Ctrl+K, as Photoshop's Preferences): General (appearance, Allow MCP control, Connect for ChatGPT and Claude, Copy Setup for Claude Code), Shortcuts and Updates
 
+
+## Beyond the original: vector work (plan: https://claude.ai/artifact/58WMATSnypHuFZs4MDGUup)
+
+### Phase 1: paths and vector layers
+- [x] Vector layers: Bézier paths with fills (solid, linear, radial) and strokes (width, caps, joins, dashes, inside/center/outside), drawn again sharp when scaled; saved in the manifest ("vector") beside their pixels, so older copies open them as pixels
+- [x] Pen tool (P): click for corners, drag for curves, Alt breaks the handle, Shift 45°, click the first point to close, Enter finish, Escape cancel; adds to the selected path layer
+- [x] Node tool (A): drag points, handles or the whole path; Shift adds to the selection; double-click a segment adds a point; Alt-click toggles corner and curve; Delete removes points
+- [x] Vector masks (Layer › Vector Mask): a path masks the layer below, live and sharp, editable with the Node tool; enable/disable, release back to a path, rasterize into the pixel mask, delete
+- [x] Select › Path (Ctrl+Enter) and Layer › New Path from Selection
+- [ ] Vectors drawn at screen resolution when zoomed in (now drawn at document resolution, like other layers)
+- [ ] Paths panel, a vector-mask thumbnail in the Layers panel

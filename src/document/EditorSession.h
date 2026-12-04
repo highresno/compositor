@@ -417,6 +417,20 @@ public:
     void deleteSelectedNodes();                  // "Delete Points"; a contour left with fewer than 2 goes.
     void setSelectedNodeKind(NodeKind kind);     // "Corner" drops the handles; "Smooth" and "Symmetric" pull them out.
     void toggleNodeKindAt(const NodeRef& node);  // Alt-click: a corner becomes smooth, a curve a corner.
+    // Vector masks (Layer › Vector Mask): the active path clips the layer under it, sharp and editable with the Node
+    // tool; released, it becomes a path layer again; rasterized, a pixel mask to paint on.
+    bool canUsePathAsMask() const;
+    void usePathAsVectorMask(); // "Vector Mask"
+    bool hasVectorMask() const; // The active layer has one.
+    void releaseVectorMask();   // "Release Vector Mask"
+    void rasterizeVectorMask(); // "Rasterize Vector Mask"
+    void deleteVectorMask();    // "Delete Vector Mask"
+    void setVectorMaskEnabled(bool on); // "Disable Vector Mask" / "Enable Vector Mask"
+    // A path to a selection and back (Ctrl+Enter, as in Photoshop): the active path's outline (or the vector mask's)
+    // combined with the selection by `mode`; and the selection's outline as a new path layer.
+    bool canSelectPath() const;
+    void selectPath(SelectionMode mode); // "Selection from Path"
+    void pathFromSelection();           // "Path from Selection"
     // Makes a vector layer of `path` (document pixels) with `style`, above the active layer. Returns its id.
     QUuid addVectorLayer(const VectorPath& path, const VectorStyle& style, const QString& name);
 

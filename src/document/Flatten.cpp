@@ -1,4 +1,5 @@
 #include "document/Flatten.h"
+#include "document/Vector.h"
 
 #include "document/AdjustmentJson.h"
 #include "document/Adjustments.h"
@@ -157,7 +158,20 @@ private:
         QHash<QUuid, Surface>& placed = effects.isEmpty() ? placed_ : styled_;
         if (auto it = placed.constFind(layer.id); it != placed.constEnd()) return *it;
         if (!effects.isEmpty()) {
-            const QImage mask = layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull() ? maskOnLayerGrid(layer, layer.image.size()) : QImage();
+            QImage mask = layer.mask && layer.mask->enabled && !layer.mask->pixels.isNull() ? maskOnLayerGrid(layer, layer.image.size()) : QImage();
+            // A vector mask shapes the effects too (a shadow of what shows), on the layer's own grid.
+            if (vectorMaskEnabled(layer)) {
+                const QImage shape = vectorMaskPixels(layer);
+                if (mask.isNull()) mask = shape;
+                else {
+                    mask = mask.convertToFormat(QImage::Format_Grayscale8).scaled(shape.size());
+                    for (int y = 0; y < mask.height(); ++y) {
+                        uchar* m = mask.scanLine(y);
+                        const uchar* v = shape.constScanLine(y);
+                        for (int x = 0; x < mask.width(); ++x) m[x] = uchar((m[x] * v[x] + 127) / 255);
+                    }
+                }
+            }
             const auto rendered = LayerEffectsRenderer::cached(layer.image, mask, effects);
             if (!rendered.image.isNull()) {
                 const LayerTransform grown = LayerEffectsRenderer::placed(layer.transform, layer.image.size(), rendered.inset);
@@ -191,8 +205,26 @@ private:
         QPainter p(&surface);
         drawPlaced(p, pixels, QTransform::fromTranslate(crop.x(), crop.y()) * toDocument, layer.transform, region_.topLeft());
         p.end();
+        clipToVectorMask(layer, surface);
         placed_.insert(layer.id, surface);
         return surface;
+    }
+
+    // A vector mask clips the placed layer to its path, drawn sharp at the region's resolution.
+    void clipToVectorMask(const Layer& layer, Surface& surface) const {
+        if (!vectorMaskEnabled(layer)) return;
+        const auto path = vectorMask(layer);
+        if (!path) return;
+        QImage coverage(surface.size(), QImage::Format_ARGB32_Premultiplied);
+        coverage.fill(Qt::transparent);
+        QPainter c(&coverage);
+        c.setRenderHint(QPainter::Antialiasing);
+        c.translate(-region_.x(), -region_.y());
+        c.fillPath(path->painterPath(), Qt::black);
+        c.end();
+        QPainter p(&surface);
+        p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        p.drawImage(0, 0, coverage);
     }
 
     // What a clipping base contributes as alpha: its own coverage, itself clipped to its base in turn.

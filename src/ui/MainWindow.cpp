@@ -1296,6 +1296,31 @@ void MainWindow::buildMenus() {
     addLayerAction(tr("Flip Layer &Horizontal"), {}, [this] { session_->flipLayers(true); }, [this] { return session_->canTransform(); });
     addLayerAction(tr("Flip Layer &Vertical"), {}, [this] { session_->flipLayers(false); }, [this] { return session_->canTransform(); });
     {
+        // Vector masks: a path clipping the layer under it, live; and paths from and to selections.
+        QMenu* vectorMenu = layer->addMenu(tr("&Vector Mask"));
+        vectorMenu->setObjectName(QStringLiteral("layer.vectorMask"));
+        const auto addVector = [&](const QString& text, auto slot, std::function<bool()> enabled) {
+            QAction* action = add(vectorMenu, text, {}, slot, false);
+            layerActions_.append({action, std::move(enabled)});
+            return action;
+        };
+        addVector(tr("&Mask Layer Below with Path"), [this] { session_->usePathAsVectorMask(); }, [this] { return session_->canUsePathAsMask(); })
+            ->setObjectName(QStringLiteral("vectorMask.use"));
+        addVector(tr("&Release Vector Mask"), [this] { session_->releaseVectorMask(); }, [this] { return session_->hasVectorMask(); });
+        addVector(tr("Ra&sterize Vector Mask"), [this] { session_->rasterizeVectorMask(); }, [this] { return session_->hasVectorMask(); });
+        QAction* toggle = addVector(tr("&Disable Vector Mask"), [this] {
+            const Layer* active = session_->activeLayer();
+            session_->setVectorMaskEnabled(!(active && vectorMaskEnabled(*active)));
+        }, [this] { return session_->hasVectorMask(); });
+        addVector(tr("D&elete Vector Mask"), [this] { session_->deleteVectorMask(); }, [this] { return session_->hasVectorMask(); });
+        connect(vectorMenu, &QMenu::aboutToShow, this, [this, toggle] {
+            const Layer* active = session_ ? session_->activeLayer() : nullptr;
+            toggle->setText(active && !vectorMaskEnabled(*active) && session_->hasVectorMask() ? tr("&Enable Vector Mask") : tr("&Disable Vector Mask"));
+        });
+        addLayerAction(tr("New &Path from Selection"), {}, [this] { session_->pathFromSelection(); },
+                       [this] { return session_->canEditLayers() && session_->selection(); });
+    }
+    {
         QMenu* alignMenu = layer->addMenu(tr("&Align"));
         layerActions_.append({alignMenu->menuAction(), [this] { return session_->canAlignLayers(); }});
         for (LayerAlignment alignment : {LayerAlignment::Left, LayerAlignment::HorizontalCenter, LayerAlignment::Right, LayerAlignment::Top,
@@ -1345,6 +1370,10 @@ void MainWindow::buildMenus() {
             ->setObjectName(QStringLiteral("select.colorRange"));
         addSelectAction(tr("&Mask's Black Areas"), {}, [this] { session_->loadMaskSelection(session_->activeLayer()->id); },
                         [this] { return session_->canLoadMaskSelection(); });
+        // Ctrl+Enter, as Photoshop loads a path as a selection.
+        addSelectAction(tr("&Path"), {QKeySequence(Qt::CTRL | Qt::Key_Return), QKeySequence(Qt::CTRL | Qt::Key_Enter)},
+                        [this] { session_->selectPath(SelectionMode::Replace); }, [this] { return session_->canSelectPath(); })
+            ->setObjectName(QStringLiteral("select.path"));
         select->addSeparator();
         addSelectAction(tr("&Expand…"), {}, [this] { askSelectionAmount(SelectionAmount::Expand); },
                         [this] { return session_->canModifySelection(); });

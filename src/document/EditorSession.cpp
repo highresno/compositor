@@ -493,6 +493,7 @@ Document EditorSession::displayDocument() const {
     if (nodeDrag_)
         if (Layer* layer = shown.layer(nodeDrag_->layerID))
             if (const auto object = liveVector(*layer)) placeVector(*layer, nodeDrag_->path, object->style, layer->transform);
+            else if (vectorMask(*layer)) setVectorMask(*layer, nodeDrag_->path, vectorMaskEnabled(*layer));
     if (brush_)
         if (Layer* layer = shown.layer(brush_->layerID())) {
             if (brush_->isMask()) {

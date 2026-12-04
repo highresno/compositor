@@ -131,4 +131,15 @@ bool placeVector(Layer& layer, const VectorPath& path, const VectorStyle& style,
 // Draws the layer's object again at its current size (after scaling).
 void redrawVector(Layer& layer);
 
+// A vector mask: a path that clips its layer, sharp at any size and editable with the Node tool. Kept in the layer's
+// unit square ("vectorMask" in the manifest), so it moves, scales and turns with the layer.
+std::optional<VectorPath> vectorMask(const Layer& layer); // Document pixels; none when the layer has none.
+bool vectorMaskEnabled(const Layer& layer);
+// Sets the mask from a path in document pixels; none removes it.
+void setVectorMask(Layer& layer, const std::optional<VectorPath>& path, bool enabled = true);
+// The mask as 8-bit coverage over the layer's own pixel grid (white shows), for turning it into a pixel mask.
+QImage vectorMaskPixels(const Layer& layer);
+// The path the Node tool edits on a layer: a vector layer's own, else its vector mask's.
+VectorPath editablePath(const Layer& layer);
+
 } // namespace pe

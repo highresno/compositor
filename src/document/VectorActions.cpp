@@ -1,4 +1,5 @@
 #include "document/EditorSession.h"
+#include "document/Flatten.h"
 
 #include <QLineF>
 #include <QSet>
@@ -209,14 +210,14 @@ QUuid EditorSession::addVectorLayer(const VectorPath& path, const VectorStyle& s
 
 const Layer* EditorSession::nodeLayer() const {
     const Layer* layer = activeLayer();
-    return layer && liveVector(*layer) ? layer : nullptr;
+    return layer && (liveVector(*layer) || vectorMask(*layer)) ? layer : nullptr;
 }
 
 VectorPath EditorSession::nodePath() const {
     const Layer* layer = nodeLayer();
     if (!layer) return {};
     if (nodeDrag_ && nodeDrag_->layerID == layer->id) return nodeDrag_->path;
-    return documentPath(*layer);
+    return editablePath(*layer);
 }
 
 void EditorSession::setSelectedNodes(const QList<NodeRef>& nodes) {
@@ -251,7 +252,7 @@ std::optional<EditorSession::NodeRef> EditorSession::nodeAt(QPointF point, doubl
 bool EditorSession::beginNodeDrag(QPointF point, double tolerance, bool add) {
     const Layer* layer = nodeLayer();
     if (!layer) return false;
-    const VectorPath path = documentPath(*layer);
+    const VectorPath path = editablePath(*layer);
     NodeDrag drag{layer->id, path, path, point, std::nullopt, false};
     if (const auto hit = nodeAt(point, tolerance)) {
         if (hit->part != Part::Anchor) drag.handle = hit;
@@ -310,7 +311,17 @@ void EditorSession::endNodeDrag() {
 
 void EditorSession::storeNodePath(const QUuid& layerID, const VectorPath& path, const QString& label) {
     const Layer* layer = document_ ? document_->layer(layerID) : nullptr;
-    const auto object = layer ? liveVector(*layer) : std::nullopt;
+    if (!layer) return;
+    // A vector mask's path: the mask changes, the layer's pixels stay.
+    if (!liveVector(*layer) && vectorMask(*layer)) {
+        const bool enabled = vectorMaskEnabled(*layer);
+        edit(label, [&](Document& doc) {
+            if (Layer* target = doc.layer(layerID)) setVectorMask(*target, path.isEmpty() ? std::nullopt : std::optional(path), enabled);
+        });
+        if (path.isEmpty()) selectedNodes_.clear();
+        return;
+    }
+    const auto object = liveVector(*layer);
     if (!object) return;
     if (path.isEmpty()) {
         // No points left: the layer goes, as an empty path would draw nothing.
@@ -334,7 +345,7 @@ void EditorSession::storeNodePath(const QUuid& layerID, const VectorPath& path, 
 bool EditorSession::insertNodeAt(QPointF point, double tolerance) {
     const Layer* layer = nodeLayer();
     if (!layer) return false;
-    VectorPath path = documentPath(*layer);
+    VectorPath path = editablePath(*layer);
     const Nearest near = nearestOnPath(path, point);
     if (near.contour < 0 || near.distance > tolerance) return false;
     VectorContour& contour = path.contours[near.contour];
@@ -360,7 +371,7 @@ bool EditorSession::insertNodeAt(QPointF point, double tolerance) {
 void EditorSession::deleteSelectedNodes() {
     const Layer* layer = nodeLayer();
     if (!layer || selectedNodes_.isEmpty()) return;
-    VectorPath path = documentPath(*layer);
+    VectorPath path = editablePath(*layer);
     for (int c = int(path.contours.size()) - 1; c >= 0; --c) {
         QList<VectorNode>& nodes = path.contours[c].nodes;
         for (int i = int(nodes.size()) - 1; i >= 0; --i)
@@ -376,7 +387,7 @@ void EditorSession::deleteSelectedNodes() {
 void EditorSession::setSelectedNodeKind(NodeKind kind) {
     const Layer* layer = nodeLayer();
     if (!layer || selectedNodes_.isEmpty()) return;
-    VectorPath path = documentPath(*layer);
+    VectorPath path = editablePath(*layer);
     for (const NodeRef& ref : selectedNodes_) {
         if (ref.part != Part::Anchor || ref.contour >= path.contours.size()) continue;
         VectorContour& contour = path.contours[ref.contour];
@@ -413,6 +424,145 @@ void EditorSession::toggleNodeKindAt(const NodeRef& ref) {
     setSelectedNodeKind(node.hasIn() || node.hasOut() ? NodeKind::Sharp : NodeKind::Smooth);
     selectedNodes_ = before.contains(selectedNodes_.first()) ? before : selectedNodes_;
     emit vectorChanged();
+}
+
+// MARK: Vector masks
+
+namespace {
+// The pixel layer right under `index` in the same folder, which a path above it would mask.
+int layerBelow(const Document& doc, int index) {
+    const Layer& above = doc.layers[index];
+    for (int i = index - 1; i >= 0; --i) {
+        const Layer& candidate = doc.layers[i];
+        if (candidate.parentID != above.parentID) continue;
+        if (candidate.isGroup || candidate.hasAdjustment() || candidate.image.isNull()) return -1;
+        return i;
+    }
+    return -1;
+}
+
+VectorStyle releasedStyle() {
+    VectorStyle style;
+    VectorStroke stroke;
+    stroke.paint = VectorPaint::solid(Qt::black);
+    stroke.width = 1;
+    style.strokes.append(stroke);
+    return style;
+}
+} // namespace
+
+bool EditorSession::canUsePathAsMask() const {
+    if (!document_ || !canEditLayers()) return false;
+    const int index = document_->indexOf(document_->activeLayerID);
+    return index > 0 && liveVector(document_->layers[index]) && layerBelow(*document_, index) >= 0;
+}
+
+void EditorSession::usePathAsVectorMask() {
+    if (!canUsePathAsMask()) return;
+    const int index = document_->indexOf(document_->activeLayerID);
+    const QUuid pathID = document_->layers[index].id, targetID = document_->layers[layerBelow(*document_, index)].id;
+    const VectorPath path = documentPath(document_->layers[index]);
+    edit(QStringLiteral("Vector Mask"), [&](Document& doc) {
+        if (Layer* target = doc.layer(targetID)) setVectorMask(*target, path);
+        doc.layers.removeAt(doc.indexOf(pathID));
+        doc.activeLayerID = targetID;
+    });
+    emit activeLayerChanged();
+}
+
+bool EditorSession::hasVectorMask() const {
+    const Layer* layer = activeLayer();
+    return layer && vectorMask(*layer).has_value();
+}
+
+void EditorSession::releaseVectorMask() {
+    const Layer* layer = activeLayer();
+    if (!layer || !canEditLayers()) return;
+    const auto path = vectorMask(*layer);
+    if (!path) return;
+    Layer made;
+    if (!placeVector(made, *path, releasedStyle())) return;
+    const QUuid id = layer->id, madeID = QUuid::createUuid();
+    edit(QStringLiteral("Release Vector Mask"), [&](Document& doc) {
+        const int index = doc.indexOf(id);
+        Layer& target = doc.layers[index];
+        setVectorMask(target, std::nullopt);
+        made.id = madeID;
+        made.name = nextName(doc, QStringLiteral("Path"));
+        made.parentID = target.parentID;
+        doc.layers.insert(index + 1, made);
+        doc.activeLayerID = madeID;
+    });
+    emit activeLayerChanged();
+}
+
+void EditorSession::rasterizeVectorMask() {
+    const Layer* layer = activeLayer();
+    if (!layer || !vectorMask(*layer) || !canEditLayers()) return;
+    const QUuid id = layer->id;
+    edit(QStringLiteral("Rasterize Vector Mask"), [&](Document& doc) {
+        Layer& target = *doc.layer(id);
+        QImage shape = vectorMaskPixels(target);
+        if (target.mask && !target.mask->pixels.isNull()) {
+            // Both masks at once: what each lets through.
+            QImage pixels = maskOnLayerGrid(target, shape.size()).convertToFormat(QImage::Format_Grayscale8);
+            for (int y = 0; y < pixels.height(); ++y) {
+                uchar* m = pixels.scanLine(y);
+                const uchar* v = shape.constScanLine(y);
+                for (int x = 0; x < pixels.width(); ++x) m[x] = uchar((m[x] * v[x] + 127) / 255);
+            }
+            target.mask->pixels = pixels;
+            target.mask->placement.reset();
+        } else {
+            LayerMask mask;
+            mask.pixels = shape;
+            target.mask = mask;
+        }
+        setVectorMask(target, std::nullopt);
+    });
+}
+
+void EditorSession::deleteVectorMask() {
+    const Layer* layer = activeLayer();
+    if (!layer || !vectorMask(*layer)) return;
+    const QUuid id = layer->id;
+    edit(QStringLiteral("Delete Vector Mask"), [&](Document& doc) { setVectorMask(*doc.layer(id), std::nullopt); });
+}
+
+void EditorSession::setVectorMaskEnabled(bool on) {
+    const Layer* layer = activeLayer();
+    if (!layer) return;
+    const auto path = vectorMask(*layer);
+    if (!path || vectorMaskEnabled(*layer) == on) return;
+    const QUuid id = layer->id;
+    edit(on ? QStringLiteral("Enable Vector Mask") : QStringLiteral("Disable Vector Mask"),
+         [&](Document& doc) { setVectorMask(*doc.layer(id), path, on); });
+}
+
+// MARK: Paths and selections
+
+bool EditorSession::canSelectPath() const {
+    const Layer* layer = activeLayer();
+    return layer && !editablePath(*layer).isEmpty();
+}
+
+void EditorSession::selectPath(SelectionMode mode) {
+    if (penDraft_) finishPen();
+    const Layer* layer = activeLayer();
+    if (!layer) return;
+    const VectorPath path = editablePath(*layer);
+    if (path.isEmpty()) return;
+    QPainterPath outline = path.painterPath();
+    outline.closeSubpath();
+    applySelection(outline, mode, QStringLiteral("Selection from Path"));
+}
+
+void EditorSession::pathFromSelection() {
+    if (!document_ || !document_->selection || document_->selection->isEmpty()) return;
+    QPainterPath outline = document_->selection->path.simplified();
+    VectorPath path = VectorPath::fromPainterPath(outline);
+    for (VectorContour& contour : path.contours) contour.closed = true;
+    addVectorLayer(path, releasedStyle(), nextName(*document_, QStringLiteral("Path")));
 }
 
 } // namespace pe

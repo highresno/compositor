@@ -468,4 +468,53 @@ void redrawVector(Layer& layer) {
     setLayerVector(layer, object);
 }
 
+std::optional<VectorPath> vectorMask(const Layer& layer) {
+    const QJsonObject json = layer.extra.value(QStringLiteral("vectorMask")).toObject();
+    if (json.isEmpty() || !(layer.transform.size.width() > 0) || !(layer.transform.size.height() > 0)) return std::nullopt;
+    const auto path = VectorPath::fromJson(json.value(QStringLiteral("path")).toObject());
+    if (!path) return std::nullopt;
+    return path->mapped(TransformMath::unitToDocument(layer.transform));
+}
+
+bool vectorMaskEnabled(const Layer& layer) {
+    const QJsonObject json = layer.extra.value(QStringLiteral("vectorMask")).toObject();
+    return !json.isEmpty() && json.value(QStringLiteral("enabled")).toBool(true);
+}
+
+void setVectorMask(Layer& layer, const std::optional<VectorPath>& path, bool enabled) {
+    if (!path || path->isEmpty() || !(layer.transform.size.width() > 0) || !(layer.transform.size.height() > 0)) {
+        layer.extra.remove(QStringLiteral("vectorMask"));
+        return;
+    }
+    const VectorPath unit = path->mapped(TransformMath::unitToDocument(layer.transform).inverted());
+    QJsonObject json{{QStringLiteral("path"), unit.toJson()}};
+    if (!enabled) json.insert(QStringLiteral("enabled"), false);
+    layer.extra.insert(QStringLiteral("vectorMask"), json);
+}
+
+QImage vectorMaskPixels(const Layer& layer) {
+    QImage coverage(layer.image.size().expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
+    coverage.fill(Qt::transparent);
+    const QJsonObject json = layer.extra.value(QStringLiteral("vectorMask")).toObject();
+    const auto unit = VectorPath::fromJson(json.value(QStringLiteral("path")).toObject());
+    if (unit) {
+        QPainter p(&coverage);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(coverage.width(), coverage.height());
+        p.fillPath(unit->painterPath(), Qt::black);
+    }
+    QImage gray(coverage.size(), QImage::Format_Grayscale8);
+    for (int y = 0; y < coverage.height(); ++y) {
+        const auto* in = reinterpret_cast<const QRgb*>(coverage.constScanLine(y));
+        uchar* out = gray.scanLine(y);
+        for (int x = 0; x < coverage.width(); ++x) out[x] = uchar(qAlpha(in[x]));
+    }
+    return gray;
+}
+
+VectorPath editablePath(const Layer& layer) {
+    if (liveVector(layer)) return documentPath(layer);
+    return vectorMask(layer).value_or(VectorPath());
+}
+
 } // namespace pe

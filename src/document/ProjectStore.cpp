@@ -385,7 +385,8 @@ LoadResult load(const QString& packagePath) {
         for (auto it = record.begin(); it != record.end(); ++it)
             if (!kLayerKeys.contains(it.key())) layer.extra.insert(it.key(), it.value());
         // A saved shape or text is what its pixels show.
-        if ((layer.hasShape() || layer.hasText()) && !layer.image.isNull()) layer.liveImageKey = layer.image.cacheKey();
+        if ((layer.hasShape() || layer.hasText() || layer.extra.contains(QStringLiteral("vector"))) && !layer.image.isNull())
+            layer.liveImageKey = layer.image.cacheKey();
         for (const QString& name : extraFileNames(layer.extra)) {
             const auto data = readAsset(images, name, result.error);
             if (!data) return result;
@@ -440,9 +441,12 @@ QString save(const Document& doc, const QString& packagePath) {
     for (const Layer& layer : doc.layers) {
         QJsonObject record = layer.extra;
         // A shape or text whose pixels were since changed some other way is saved as the pixels alone.
-        if ((layer.hasShape() || layer.hasText()) && (layer.image.isNull() || layer.image.cacheKey() != layer.liveImageKey)) {
+        // A vector layer is saved with its path beside the pixels it was drawn as, which older copies open.
+        if ((layer.hasShape() || layer.hasText() || layer.extra.contains(QStringLiteral("vector"))) &&
+            (layer.image.isNull() || layer.image.cacheKey() != layer.liveImageKey)) {
             record.remove(QStringLiteral("shape"));
             record.remove(QStringLiteral("text"));
+            record.remove(QStringLiteral("vector"));
         }
         const QString idText = uuidString(layer.id);
         record.insert(QStringLiteral("id"), idText);
