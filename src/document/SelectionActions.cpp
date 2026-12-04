@@ -382,4 +382,21 @@ std::optional<Selection> EditorSession::displayedSelection() const {
     return document_->selection;
 }
 
+std::optional<QSize> EditorSession::selectionSize() const {
+    if (lassoDraft_ && lassoDraft_->anchor && lassoDraft_->points.size() == 4) {
+        const QRectF box = QPolygonF(lassoDraft_->points).boundingRect();
+        return QSize(qRound(box.width()), qRound(box.height()));
+    }
+    const auto& current = selection();
+    if (!document_ || !current || current->isEmpty()) return std::nullopt;
+    const QRect box = current->path.boundingRect().intersected(QRectF(QPointF(0, 0), QSizeF(document_->size()))).toAlignedRect();
+    return box.isEmpty() ? std::nullopt : std::optional(box.size());
+}
+
+std::optional<int> EditorSession::selectionFeather() const {
+    const auto& current = selection();
+    if (lassoDraft_ || !current || current->isEmpty() || current->feather <= 0) return std::nullopt;
+    return std::max(1, int(std::lround(current->feather)));
+}
+
 } // namespace pe

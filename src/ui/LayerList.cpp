@@ -468,6 +468,16 @@ void LayerListView::mousePressEvent(QMouseEvent* event) {
         QListView::mousePressEvent(event);
         return;
     }
+    // Alt-click along the bottom edge of a row clips it to the layer below, or releases it (a fixed strip, so a row
+    // listing effects keeps the rest of itself for Alt-dragging them).
+    if ((event->modifiers() & Qt::AltModifier) && !(event->modifiers() & Qt::ControlModifier) && !layer->isGroup) {
+        const QRect row = visualRect(index);
+        if (event->position().y() >= row.bottom() - std::min(10, row.height() / 3)) {
+            session_->selectLayers({layer->id}, layer->id);
+            if (session_->canToggleSelectedClipping()) session_->toggleSelectedClipping();
+            return;
+        }
+    }
     // An effect row: its eye shows or hides it; a click selects it; Alt-drag copies it onto another layer.
     bool onEye = false;
     if (const auto effect = effectAt(event->position().toPoint(), &onEye)) {

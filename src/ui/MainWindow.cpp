@@ -296,6 +296,9 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
         if (!error.isEmpty()) showError(tr("The project couldn’t be saved"), error);
     });
     connect(page->canvas, &CanvasView::viewportChanged, this, [this, showing] { if (showing()) refreshStatus(); });
+    // The selection's or shape's size as it's drawn.
+    for (auto signal : {&EditorSession::selectionDraftChanged, &EditorSession::shapeChanged})
+        connect(session, signal, this, [this, showing] { if (showing()) refreshStatus(); });
     connect(page->welcome, &NewCanvasPanel::createRequested, this,
             [session](int w, int h, double resolution, std::optional<QColor> background) { session->newDocument(w, h, resolution, background); });
     connect(page->welcome, &NewCanvasPanel::openRequested, this, &MainWindow::openProject);
@@ -630,6 +633,18 @@ void MainWindow::refreshStatus() {
     const QString zoom = std::abs(percent - std::round(percent)) < 0.05 ? QStringLiteral("%1%").arg(qRound(percent))
                                                                        : QStringLiteral("%1%").arg(percent, 0, 'f', 1);
     status_->setDocumentInfo(zoom, tr("%1 × %2 px").arg(document->width).arg(document->height));
+    // A shape being dragged out, or else the selection: its size, and its feather (ContentView.swift statusBar).
+    QString measure;
+    if (const auto& draft = session_->shapeDraft()) {
+        if (draft->style.kind == ShapeKind::Line && draft->end)
+            measure = tr("Line %1 px").arg(qRound(QLineF(draft->anchor, *draft->end).length()));
+        else if (draft->style.kind != ShapeKind::Line)
+            measure = tr("Shape %1 × %2 px").arg(qRound(draft->rect.width())).arg(qRound(draft->rect.height()));
+    } else if (const auto size = session_->selectionSize()) {
+        measure = tr("Selection %1 × %2 px").arg(size->width()).arg(size->height());
+        if (const auto feather = session_->selectionFeather()) measure += tr(" · Feather %1 px").arg(*feather);
+    }
+    status_->setMeasure(measure);
 }
 
 void MainWindow::showError(const QString& title, const QString& message) {

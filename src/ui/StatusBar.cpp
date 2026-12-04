@@ -17,12 +17,16 @@ StatusBar::StatusBar(QWidget* parent) : QWidget(parent) {
     zoom_ = new QLabel(this);
     size_ = new QLabel(this);
     mode_ = new QLabel(this);
+    measure_ = new QLabel(this);
+    measure_->setObjectName(QStringLiteral("StatusMeasure"));
+    measure_->hide();
     hint_ = new QLabel(this);
     hint_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     hint_->setMinimumWidth(0);
     hint_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     layout->addWidget(zoom_);
     layout->addWidget(size_);
+    layout->addWidget(measure_);
     layout->addWidget(mode_);
     layout->addWidget(hint_, 1);
     setDocumentInfo({}, {});
@@ -36,6 +40,13 @@ void StatusBar::setDocumentInfo(const QString& zoom, const QString& size) {
     size_->setText(size);
     mode_->setText(tr("sRGB · Transparent"));
 }
+
+void StatusBar::setMeasure(const QString& text) {
+    measure_->setText(text);
+    measure_->setVisible(!text.isEmpty());
+}
+
+QString StatusBar::measure() const { return measure_->text(); }
 
 void StatusBar::setHint(const QString& hint) {
     hint_->setText(hint);

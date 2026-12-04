@@ -238,6 +238,13 @@ private:     // Dragging the pending gradient's line: true for its end, false fo
     };
     std::optional<MarqueeMove> marqueeMoveStart_; // Space held mid-drag: the box follows the pointer.
     QTimer antsTimer_;
+    // A Marquee drawn or a selection dragged past the view's edge scrolls the document along (EditorCanvas.swift).
+    QTimer autoscroll_;
+    QPointF autoscrollPoint_;
+    Qt::KeyboardModifiers autoscrollModifiers_;
+    QPointF autoscrollDelta(QPointF viewPoint) const;
+    void updateAutoscroll(QPointF viewPoint, Qt::KeyboardModifiers modifiers);
+    void stepAutoscroll();
     int antsPhase_ = 0;
 };
 

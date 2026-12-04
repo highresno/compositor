@@ -1124,6 +1124,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
     }
     if (selectionDragStart_ || pixelMoveStart_) {
         dragSelection(event->position(), event->modifiers());
+        updateAutoscroll(event->position(), event->modifiers());
         return;
     }
     if (cropDrag_) {
@@ -1139,7 +1140,10 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         case OutlineKind::Polygonal: session_->moveLassoCursor(pixel); break;
         case OutlineKind::Rectangle:
         case OutlineKind::Ellipse:
-            if (selectionDragging_) dragMarqueeDraft(pixel, event->modifiers());
+            if (selectionDragging_) {
+                dragMarqueeDraft(pixel, event->modifiers());
+                updateAutoscroll(event->position(), event->modifiers());
+            }
             break;
         }
     }
@@ -1147,7 +1151,49 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
     updateCursor();
 }
 
+QPointF CanvasView::autoscrollDelta(QPointF point) const {
+    const QRectF visible = rect();
+    const double margin = 12;
+    const auto speed = [](double past) { return past <= 0 ? 0.0 : std::min(40.0, 2 + past * 0.4); };
+    const double left = speed(visible.left() + margin - point.x()), right = speed(point.x() - (visible.right() - margin));
+    const double top = speed(visible.top() + margin - point.y()), bottom = speed(point.y() - (visible.bottom() - margin));
+    // Past the right edge: the document slides left, bringing what's beyond into view.
+    return QPointF(left - right, top - bottom);
+}
+
+void CanvasView::updateAutoscroll(QPointF point, Qt::KeyboardModifiers modifiers) {
+    autoscrollPoint_ = point;
+    autoscrollModifiers_ = modifiers;
+    if (autoscrollDelta(point).isNull()) {
+        autoscroll_.stop();
+        return;
+    }
+    if (!autoscroll_.isActive()) {
+        autoscroll_.setInterval(16);
+        autoscroll_.callOnTimeout(this, &CanvasView::stepAutoscroll, Qt::UniqueConnection);
+        autoscroll_.start();
+    }
+}
+
+void CanvasView::stepAutoscroll() {
+    const bool marquee = session_ && session_->lassoDraft() && selectionDragging_ &&
+                         (session_->lassoDraft()->kind == OutlineKind::Rectangle || session_->lassoDraft()->kind == OutlineKind::Ellipse);
+    const bool moving = selectionDragStart_ || pixelMoveStart_;
+    const QPointF delta = autoscrollDelta(autoscrollPoint_);
+    if (!(marquee || moving) || delta.isNull()) {
+        autoscroll_.stop();
+        return;
+    }
+    viewport_.translate(delta);
+    // The pointer stays put while the document moves under it: the box's corner, or the moved selection, follows.
+    if (moving) dragSelection(autoscrollPoint_, autoscrollModifiers_);
+    else dragMarqueeDraft(documentPoint(autoscrollPoint_), autoscrollModifiers_);
+    refreshView();
+    emit viewportChanged();
+}
+
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    autoscroll_.stop();
     if (textResize_ && event->button() == Qt::LeftButton) {
         textResize_.reset();
         if (textEditor_) textEditor_->setFocus(Qt::MouseFocusReason);

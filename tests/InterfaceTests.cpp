@@ -13,6 +13,7 @@
 #include "ui/CommandPalette.h"
 #include "ui/LayersPanel.h"
 #include "ui/MainWindow.h"
+#include "ui/StatusBar.h"
 #include "app/Updater.h"
 #include "ui/ToolRail.h"
 #include "ui/GifTimeline.h"
@@ -215,6 +216,19 @@ private slots:
             if (layer.name == QLatin1String("Inside")) inside = &layer;
         QVERIFY(inside);
         QCOMPARE(inside->parentID, folder);
+    }
+
+    void altClickingARowsBottomEdgeClipsIt() {
+        addPixels(session(), "Base", QRectF(0, 0, 50, 50), Qt::red);
+        const QUuid top = addPixels(session(), "Top", QRectF(0, 0, 50, 50), Qt::blue);
+        auto* list = window_->layersPanel()->findChild<LayerListView*>();
+        auto* model = static_cast<LayerListModel*>(list->model());
+        QCOMPARE(model->layerAt(0)->name, QString("Top"));
+        const QRect row = list->visualRect(model->index(0));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::AltModifier, QPoint(row.center().x(), row.bottom() - 2));
+        QVERIFY(!session().document()->layer(top)->maskSourceID.isNull());
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::AltModifier, QPoint(row.center().x(), row.bottom() - 2));
+        QVERIFY(session().document()->layer(top)->maskSourceID.isNull());
     }
 
     void altDraggingARowDuplicatesIt() {
@@ -1615,6 +1629,25 @@ private slots:
         QCOMPARE(session().history().undoLabel(), QStringLiteral("Gradient"));
     }
 
+    void marqueeScrollsPastTheViewsEdge() {
+        addPixels(session(), "Wide", QRectF(0, 0, 2000, 1500), QColor(200, 200, 200));
+        CanvasView* canvas = window_->canvas();
+        canvas->zoomToActualPixels();
+        window_->selectTool(Tool::Marquee);
+        const QPoint start(canvas->width() / 2, canvas->height() / 2);
+        QTest::mousePress(canvas, Qt::LeftButton, {}, start);
+        QTest::mouseMove(canvas, QPoint(canvas->width() - 40, canvas->height() / 2 + 20));
+        const QPointF before = canvas->documentPoint(QPointF(start));
+        // Past the right edge: the document slides along while the pointer holds still.
+        QTest::mouseMove(canvas, QPoint(canvas->width() + 30, canvas->height() / 2 + 20));
+        QTest::qWait(250);
+        const QPointF after = canvas->documentPoint(QPointF(start));
+        QVERIFY2(after.x() > before.x() + 20, qPrintable(QString("%1 → %2").arg(before.x()).arg(after.x())));
+        const double width = session().lassoDraft() ? QPolygonF(session().lassoDraft()->points).boundingRect().width() : 0;
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, QPoint(canvas->width() + 30, canvas->height() / 2 + 20));
+        QVERIFY2(width > canvas->width() / 2, qPrintable(QString::number(width)));
+    }
+
     void ctrlDragMovesSelectedPixels() {
         addPixels(session(), "Square", QRectF(40, 40, 60, 60), QColor(30, 120, 200));
         window_->canvas()->fit(true);
@@ -2026,6 +2059,20 @@ private slots:
             QVERIFY(notice.contains("aren’t set up"));
             updater->notice_ = nullptr;
         }
+    }
+
+    void statusBarShowsTheSelectionsSize() {
+        auto* status = window_->findChild<StatusBar*>();
+        QVERIFY(status);
+        Selection selection;
+        selection.path.addRect(QRectF(10, 20, 50, 30));
+        session().setSelection(selection, "Select");
+        QApplication::processEvents();
+        QCOMPARE(status->measure(), QString("Selection 50 × 30 px"));
+        session().featherSelection(4);
+        QVERIFY(status->measure().contains("Feather"));
+        session().setSelection(std::nullopt, "Deselect");
+        QVERIFY(status->measure().isEmpty());
     }
 
     void layersExportAsTrimmedPngs() {

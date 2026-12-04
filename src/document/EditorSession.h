@@ -544,6 +544,9 @@ public:
         std::optional<QPointF> anchor; // The Marquee's starting corner (or center), whole pixels.
     };
     const std::optional<LassoDraft>& lassoDraft() const { return lassoDraft_; }
+    // The status bar's "Selection W × H px": the Marquee being dragged, or the selection's box on the canvas.
+    std::optional<QSize> selectionSize() const;
+    std::optional<int> selectionFeather() const; // Whole pixels, when the selection is feathered.
     // The options bar's choices; the Marquee and Lasso remember their shapes while the app runs.
     SelectionMode selectionModeChoice = SelectionMode::Replace;
     OutlineKind marqueeKind = OutlineKind::Rectangle;

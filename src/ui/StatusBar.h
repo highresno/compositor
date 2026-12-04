@@ -15,11 +15,14 @@ public:
 
     void setDocumentInfo(const QString& zoom, const QString& size); // Empty: no document open.
     void setHint(const QString& hint);
+    void setMeasure(const QString& text); // A selection's or shape's size; empty hides it.
+    QString measure() const;
 
 private:
     QLabel* zoom_ = nullptr;
     QLabel* size_ = nullptr;
     QLabel* mode_ = nullptr;
+    QLabel* measure_ = nullptr;
     QLabel* hint_ = nullptr;
 };
 
