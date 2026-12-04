@@ -36,6 +36,8 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\PhotoEditor.exe
+; The same icon as the program's (resources/brand/icon).
+SetupIconFile={#SourcePath}..\..\resources\brand\icon\app.ico
 ; An update closes the running copy and opens it again afterwards.
 CloseApplications=yes
 RestartApplications=yes

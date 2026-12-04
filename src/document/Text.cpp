@@ -1,6 +1,8 @@
 // Text drawn with the Type tool (TypeTool.swift, from Compositor, MIT).
 
 #include "document/Text.h"
+#include <QRawFont>
+#include <QGlyphRun>
 
 #include "document/Document.h"
 
@@ -360,24 +362,153 @@ QSizeF textBoxSize(const TextStyle& style) {
                   std::max(16.0, std::ceil(std::max(height, std::ceil(style.lineHeight())) + padding * 2)));
 }
 
-QImage textImage(const TextStyle& style) {
-    if (!style.isValid()) return {};
+QSize textImageSize(const TextStyle& style) {
     const QSizeF size = textBoxSize(style);
-    const int width = int(std::ceil(size.width())), height = int(std::ceil(size.height()));
+    return QSize(int(std::ceil(size.width())), int(std::ceil(size.height())));
+}
+
+QImage textImage(const TextStyle& style, QSizeF scale) {
+    if (!style.isValid() || !(scale.width() > 0) || !(scale.height() > 0)) return {};
+    const QSize base = textImageSize(style);
+    const int width = int(std::ceil(base.width() * scale.width() - 1e-6)), height = int(std::ceil(base.height() * scale.height() - 1e-6));
     if (width < 1 || height < 1 || width > DocumentLimits::maxSide || height > DocumentLimits::maxSide) return {};
     QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull()) return {};
     image.fill(Qt::transparent);
     QTextDocument document;
     layoutText(document, style);
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::TextAntialiasing);
+    painter.scale(scale.width(), scale.height());
     painter.translate(TextStyle::padding, TextStyle::padding + textTopOffset(document, style));
     // A box clips what doesn't fit.
-    const QRectF clip(0, -TextStyle::padding - textTopOffset(document, style), width - TextStyle::padding, height);
+    const QRectF clip(0, -TextStyle::padding - textTopOffset(document, style), base.width() - TextStyle::padding, base.height());
     document.drawContents(&painter, style.boxSize ? clip : QRectF());
     painter.end();
     return image;
+}
+
+QSizeF textScale(const Layer& layer) {
+    const auto style = liveText(layer);
+    if (!style) return {1, 1};
+    const QSize base = textImageSize(*style);
+    return QSizeF(layer.transform.size.width() / std::max(1, base.width()), layer.transform.size.height() / std::max(1, base.height()));
+}
+
+void redrawText(Layer& layer) {
+    const auto style = liveText(layer);
+    if (!style) return;
+    const QSizeF scale = textScale(layer);
+    const QSize want(int(std::ceil(textImageSize(*style).width() * scale.width() - 1e-6)),
+                     int(std::ceil(textImageSize(*style).height() * scale.height() - 1e-6)));
+    if (want == layer.image.size()) return;
+    // Drawn again at the size it's shown: as sharp scaled up as at its own size (within the canvas's limits).
+    const QImage image = textImage(*style, scale);
+    if (image.isNull()) return;
+    layer.image = image;
+    setLayerText(layer, style);
+}
+
+QList<TextGlyph> textGlyphs(const TextStyle& style) {
+    QList<TextGlyph> result;
+    if (!style.isValid()) return result;
+    QTextDocument document;
+    layoutText(document, style);
+    document.size(); // Lays it out.
+    const QPointF offset(TextStyle::padding, TextStyle::padding + textTopOffset(document, style));
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        const QPointF origin = block.layout()->position() + offset;
+        const QTextLayout* layout = block.layout();
+        const QTextBlockFormat format = block.blockFormat();
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (!fragment.isValid()) continue;
+            const QColor color = fragment.charFormat().foreground().color();
+            const int start = fragment.position() - block.position(), end = start + fragment.length();
+            for (int l = 0; l < layout->lineCount(); ++l) {
+                const QTextLine line = layout->lineAt(l);
+                const int from = std::max(start, line.textStart()), to = std::min(end, line.textStart() + line.textLength());
+                if (to <= from) continue;
+                // A fixed line height draws each line lower, by the space it adds above the face, than its glyph runs
+                // say (measured against QTextDocument::drawContents).
+                const QPointF shift(0, format.lineHeightType() == QTextBlockFormat::FixedHeight ? line.y() - l * format.lineHeight() : 0);
+                for (const QGlyphRun& run : line.glyphRuns(from, to - from)) {
+                    const QRawFont font = run.rawFont();
+                    const QList<quint32> glyphs = run.glyphIndexes();
+                    const QList<QPointF> positions = run.positions();
+                    const QList<QPointF> advances = font.advancesForGlyphIndexes(glyphs);
+                    for (qsizetype i = 0; i < glyphs.size() && i < positions.size(); ++i)
+                        result.append({font.pathForGlyph(glyphs[i]), origin + positions[i] + shift, i < advances.size() ? advances[i].x() : 0.0, color, l});
+                }
+            }
+        }
+    }
+    return result;
+}
+
+QList<std::pair<QColor, QPainterPath>> textOutlines(const TextStyle& style) {
+    QList<std::pair<QColor, QPainterPath>> result;
+    for (const TextGlyph& glyph : textGlyphs(style)) {
+        auto it = std::find_if(result.begin(), result.end(), [&](const auto& entry) { return entry.first == glyph.color; });
+        if (it == result.end()) {
+            QPainterPath path;
+            path.setFillRule(Qt::WindingFill);
+            result.append({glyph.color, path});
+            it = result.end() - 1;
+        }
+        it->second.addPath(glyph.outline.translated(glyph.baseline));
+    }
+    // A box clips what doesn't fit, as textImage does.
+    if (style.boxSize) {
+        QPainterPath box;
+        box.addRect(QRectF(QPointF(0, 0), textBoxSize(style)));
+        for (auto& [color, path] : result)
+            if (!box.boundingRect().contains(path.boundingRect())) path = path.intersected(box);
+    }
+    result.removeIf([](const auto& entry) { return entry.second.isEmpty(); });
+    return result;
+}
+
+QPainterPath textAlongPath(const TextStyle& style, const QPainterPath& along, double scale, QList<std::pair<QColor, QPainterPath>>* colored) {
+    TextStyle line = style;
+    line.content.replace(QLatin1Char('\n'), QLatin1Char(' '));
+    line.boxSize.reset();
+    line.alignment = TextAlignment::Left;
+    const QList<TextGlyph> glyphs = textGlyphs(line);
+    QPainterPath all;
+    all.setFillRule(Qt::WindingFill);
+    const double length = along.length();
+    if (glyphs.isEmpty() || length <= 0 || scale <= 0) return all;
+    const double first = glyphs.first().baseline.x();
+    const double width = (glyphs.last().baseline.x() + glyphs.last().advance - first) * scale;
+    // Where the text starts along the path: its alignment over the path's length.
+    const double start = style.alignment == TextAlignment::Center ? (length - width) / 2 : style.alignment == TextAlignment::Right ? length - width : 0;
+    for (const TextGlyph& glyph : glyphs) {
+        const double middle = start + (glyph.baseline.x() - first + glyph.advance / 2) * scale;
+        if (middle < 0 || middle > length) continue; // Past the path's ends.
+        const double t = along.percentAtLength(middle);
+        const QPointF at = along.pointAtPercent(t);
+        const double angle = along.angleAtPercent(t);
+        QTransform place;
+        place.translate(at.x(), at.y());
+        place.rotate(-angle);
+        place.scale(scale, scale);
+        place.translate(-glyph.advance / 2, 0);
+        const QPainterPath outline = place.map(glyph.outline);
+        all.addPath(outline);
+        if (colored) {
+            auto it = std::find_if(colored->begin(), colored->end(), [&](const auto& entry) { return entry.first == glyph.color; });
+            if (it == colored->end()) {
+                QPainterPath path;
+                path.setFillRule(Qt::WindingFill);
+                colored->append({glyph.color, path});
+                it = colored->end() - 1;
+            }
+            it->second.addPath(outline);
+        }
+    }
+    return all;
 }
 
 QString textLayerName(const QString& content) {

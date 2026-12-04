@@ -31,7 +31,7 @@ QList<CommandEntry> rank(const QList<CommandEntry>& entries, const QString& quer
 QList<CommandEntry> menuEntries(QMenuBar* bar, const QStringList& skipping);
 } // namespace CommandSearch
 
-// Search Commands (Ctrl+F): a search field over the ranked commands. Up and Down choose, Return runs, Esc closes; a
+// Search Commands (Ctrl+Space): a search field over the ranked commands. Up and Down choose, Return runs, Esc closes; a
 // click elsewhere puts it away.
 class CommandPalette : public QFrame {
     Q_OBJECT

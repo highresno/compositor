@@ -1,0 +1,2 @@
+// Windows resources for the editor's .exe: its icon. CMake fills in the path (configure_file).
+IDI_ICON1 ICON "@PE_APP_ICON@"

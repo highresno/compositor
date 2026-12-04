@@ -235,6 +235,68 @@ private slots:
         QVERIFY(!VectorExport::hasPaths(withBlend));
     }
 
+    void variableWidthStrokes() {
+        // Taper Both: nothing at the ends, the full width in the middle.
+        QPainterPath line(QPointF(0, 50));
+        line.lineTo(200, 50);
+        VectorStroke stroke;
+        stroke.width = 20;
+        stroke.paint = VectorPaint::solid(QColor(0, 0, 0));
+        stroke.profile = widthProfiles()[1].second;
+        QCOMPARE(widthProfiles()[1].first, QStringLiteral("Taper Both"));
+        QVERIFY(std::abs(stroke.widthAt(0.5) - 20) < 1e-6 && stroke.widthAt(0) < 1e-6);
+        const QPainterPath outline = variableStrokeOutline(line, stroke);
+        QVERIFY(outline.contains(QPointF(100, 58)));
+        QVERIFY(!outline.contains(QPointF(10, 56)));
+        QVERIFY(outline.contains(QPointF(10, 50.5)));
+        // It is kept with the document.
+        const VectorStroke back = VectorStroke::fromJson(stroke.toJson());
+        QCOMPARE(back.profile, stroke.profile);
+        QCOMPARE(back, stroke);
+        // Exported as a filled outline, not an even stroke.
+        Document doc = exportDocument();
+        doc.layers.removeAt(1);
+        VectorStyle style;
+        style.strokes.append(stroke);
+        Layer curve;
+        curve.id = QUuid::createUuid();
+        curve.name = QStringLiteral("Taper");
+        VectorPath path;
+        path.contours.append(VectorContour{{{{20, 50}, {20, 50}, {20, 50}}, {{180, 50}, {180, 50}, {180, 50}}}, false});
+        QVERIFY(placeVector(curve, path, style));
+        doc.layers.append(curve);
+        const QImage flat = flattenDocument(doc).convertToFormat(QImage::Format_ARGB32);
+        QVERIFY(qGray(flat.pixel(100, 57)) < 60);
+        QVERIFY(qGray(flat.pixel(25, 57)) > 200);
+        const QByteArray svg = VectorExport::svg(doc);
+        QSvgRenderer renderer(svg);
+        QVERIFY(renderer.isValid());
+        QImage drawn(200, 100, QImage::Format_ARGB32);
+        drawn.fill(Qt::white);
+        QPainter painter(&drawn);
+        renderer.render(&painter);
+        painter.end();
+        QVERIFY(qGray(drawn.pixel(100, 57)) < 60);
+        QVERIFY(qGray(drawn.pixel(25, 57)) > 200);
+        // Pen pressure draws its own profile with the Pencil.
+        EditorSession session;
+        session.newDocument(300, 200, 72, QColor(255, 255, 255));
+        QList<QPointF> points;
+        QList<double> pressures;
+        for (int i = 0; i <= 40; ++i) {
+            points.append(QPointF(20 + i * 6, 100));
+            pressures.append(0.2 + 0.8 * std::sin(M_PI * i / 40));
+        }
+        session.addPencilPath(points, 1.5, pressures);
+        const auto made = liveVector(session.document()->layers.last());
+        QVERIFY(made && !made->style.strokes.isEmpty());
+        QCOMPARE(made->style.strokes.last().profile.size(), 13);
+        QVERIFY(made->style.strokes.last().widthAt(0.5) > 0.9 * made->style.strokes.last().width && made->style.strokes.last().widthAt(0) < 0.4 * made->style.strokes.last().width);
+        // Even pressure leaves an even stroke.
+        session.addPencilPath(points, 1.5, QList<double>(points.size(), 0.7));
+        QVERIFY(liveVector(session.document()->layers.last())->style.strokes.last().profile.isEmpty());
+    }
+
     void artboardsClipMoveAndExport() {
         EditorSession session;
         session.newDocument(300, 200, 72, QColor(40, 40, 40));

@@ -2,6 +2,7 @@
 #include "document/Artboard.h"
 
 #include "document/Flatten.h"
+#include "document/Text.h"
 #include "document/LayerEffects.h"
 
 #include <QBuffer>
@@ -24,7 +25,7 @@ bool clippedTo(const Document& document, const QUuid& id) {
 }
 
 bool keepsPath(const Document& document, const Layer& layer) {
-    return layer.visible && !layer.isGroup && liveVector(layer) && layer.blendMode == BlendMode::Normal &&
+    return layer.visible && !layer.isGroup && (liveVector(layer) || liveText(layer)) && layer.blendMode == BlendMode::Normal &&
            layerEffects(layer).kinds().isEmpty() && (!layer.mask || !layer.mask->enabled) && layer.maskSourceID.isNull() &&
            !clippedTo(document, layer.id);
 }
@@ -98,7 +99,29 @@ void collect(const Document& document, const QUuid& parent, QList<SceneItem>& it
     for (int index : document.childIndexes(parent)) {
         const Layer& layer = document.layers[index];
         if (!layer.visible) continue;
-        if (keepsPath(document, layer)) {
+        if (keepsPath(document, layer) && liveText(layer)) {
+            // Text as its letters' outlines, one path for each color, so it looks the same anywhere.
+            flushRaster(document, run, items);
+            const auto style = liveText(layer);
+            const QSize base = textImageSize(*style);
+            const QTransform toDocument = layerToDocument(layer.transform, base);
+            const auto outlines = textOutlines(*style);
+            if (outlines.size() > 1) items.append(SceneItem{SceneItem::BeginGroup, layer.name});
+            for (const auto& [color, outline] : outlines) {
+                SceneItem item;
+                item.kind = SceneItem::Path;
+                item.name = layer.name;
+                item.object.path = VectorPath::fromPainterPath(outline);
+                item.object.path.fillRule = Qt::WindingFill;
+                item.object.style = VectorStyle::filled(color);
+                item.object.frame = QSizeF(base);
+                item.toDocument = toDocument;
+                item.opacity = layer.opacity;
+                item.clip = bothClips(vectorMaskEnabled(layer) ? vectorMask(layer) : std::nullopt, clip);
+                items.append(item);
+            }
+            if (outlines.size() > 1) items.append(SceneItem{SceneItem::EndGroup, layer.name});
+        } else if (keepsPath(document, layer)) {
             flushRaster(document, run, items);
             SceneItem item;
             item.kind = SceneItem::Path;
@@ -107,7 +130,28 @@ void collect(const Document& document, const QUuid& parent, QList<SceneItem>& it
             item.toDocument = frameToDocument(item.object, layer.transform);
             item.opacity = layer.opacity;
             item.clip = bothClips(vectorMaskEnabled(layer) ? vectorMask(layer) : std::nullopt, clip);
-            items.append(item);
+            // Varying strokes go out as filled outlines over the rest (every format draws those the same).
+            QList<VectorStroke> varying;
+            QList<VectorStroke> even;
+            for (const VectorStroke& stroke : item.object.style.strokes) (stroke.profile.isEmpty() ? even : varying).append(stroke);
+            if (varying.isEmpty()) {
+                items.append(item);
+            } else {
+                const QPainterPath shape = item.object.path.painterPath();
+                // The even strokes stay on the path; the varying ones follow it.
+                item.object.style.strokes = even;
+                if (!item.object.style.fills.isEmpty() || !even.isEmpty()) items.append(item);
+                for (const VectorStroke& stroke : varying) {
+                    if (!stroke.paint.isVisible() || stroke.width <= 0) continue;
+                    SceneItem outline = item;
+                    outline.name = layer.name + QStringLiteral(" Stroke");
+                    outline.object.path = VectorPath::fromPainterPath(variableStrokeOutline(shape, stroke));
+                    outline.object.path.fillRule = Qt::WindingFill;
+                    outline.object.style = VectorStyle();
+                    outline.object.style.fills.append(stroke.paint);
+                    items.append(outline);
+                }
+            }
         } else if (passesThrough(document, layer) && holdsPaths(document, layer)) {
             flushRaster(document, run, items);
             items.append(SceneItem{SceneItem::BeginGroup, layer.name});

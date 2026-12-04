@@ -84,6 +84,10 @@ struct VectorStroke {
     double miterLimit = 4;
     QList<double> dashes; // In multiples of the width; empty for solid.
     StrokeAlign align = StrokeAlign::Center;
+    // A variable width (Illustrator's width profile): positions along each line from 0 to 1 with the width's multiplier
+    // there, sorted; empty for the same width all along. A varying stroke is centered and solid.
+    QList<QPointF> profile;
+    double widthAt(double position) const;
     QJsonObject toJson() const;
     static VectorStroke fromJson(const QJsonObject& json);
     friend bool operator==(const VectorStroke&, const VectorStroke&) = default;
@@ -111,6 +115,11 @@ struct VectorObject {
     static std::optional<VectorObject> fromJson(const QJsonObject& json);
     friend bool operator==(const VectorObject&, const VectorObject&) = default;
 };
+
+// A varying stroke's shape as a filled outline, `scale` multiplying its width.
+QPainterPath variableStrokeOutline(const QPainterPath& path, const VectorStroke& stroke, double scale = 1);
+// The width profiles the Appearance panel offers, by name ("Uniform", "Taper Both", ...), in order.
+QList<std::pair<QString, QList<QPointF>>> widthProfiles();
 
 // Draws the path with its style; `scale` multiplies stroke widths (view pixels per document pixel).
 void paintVector(QPainter& painter, const VectorPath& path, const VectorStyle& style, double scale = 1);
