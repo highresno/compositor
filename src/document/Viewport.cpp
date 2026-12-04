@@ -26,6 +26,12 @@ QPointF Viewport::viewPoint(QPointF point, QSizeF documentSize) const {
     return documentRect(documentSize).topLeft() + point * pointsPerPixel();
 }
 
+QTransform Viewport::documentToView(QSizeF documentSize) const {
+    const QPointF origin = documentRect(documentSize).topLeft();
+    const double scale = pointsPerPixel();
+    return QTransform(scale, 0, 0, scale, origin.x(), origin.y());
+}
+
 void Viewport::fit(QSizeF documentSize, bool enlarging, double margin) {
     fitEnlarges_ = enlarging;
     if (viewSize_.width() <= 0 || viewSize_.height() <= 0 || documentSize.isEmpty()) {

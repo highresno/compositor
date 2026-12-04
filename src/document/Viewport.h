@@ -4,6 +4,7 @@
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
+#include <QTransform>
 
 namespace pe {
 
@@ -26,6 +27,9 @@ public:
     QRectF documentRect(QSizeF documentSize) const;
     QPointF documentPoint(QPointF viewPoint, QSizeF documentSize) const;
     QPointF viewPoint(QPointF documentPoint, QSizeF documentSize) const;
+    // Document pixels to view coordinates, the same mapping as viewPoint: scaled by pointsPerPixel(), not zoom(),
+    // which counts screen pixels and differs from view pixels whenever Windows scales the display.
+    QTransform documentToView(QSizeF documentSize) const;
 
     // Fits the document with `margin` view pixels around it; stops at 100% unless `enlarging`.
     void fit(QSizeF documentSize, bool enlarging = false, double margin = 96);

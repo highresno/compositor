@@ -369,6 +369,9 @@ if(MSVC)
     target_compile_options(InterfaceTests PRIVATE /utf-8)
 endif()
 add_test(NAME InterfaceTests COMMAND InterfaceTests)
+# The canvas again on a display scaled to 150%, as Windows often is: outlines must still land under the pointer.
+add_test(NAME InterfaceTestsScaled COMMAND InterfaceTests selectionOutlinesFollowThePointer)
+set_tests_properties(InterfaceTestsScaled PROPERTIES ENVIRONMENT "QT_SCALE_FACTOR=1.5")
 
 # The runtime beside each program that loads it, as the installer puts it beside the app.
 if(PE_ONNXRUNTIME_RUNTIME AND WIN32)

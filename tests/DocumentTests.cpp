@@ -116,6 +116,32 @@ private slots:
         QVERIFY(!viewport.followsFit());
     }
 
+    // documentToView, viewPoint and documentPoint agree at every zoom, pan and Windows display scale: outlines drawn
+    // through the transform land under the pointer that made them.
+    void viewportMapsTheSameWayAtEveryScale() {
+        const QSizeF document(1200, 800);
+        for (const double scale : {1.0, 1.25, 1.5, 1.75, 2.0, 3.0})
+            for (const double zoom : {0.1, 0.5, 1.0, 2.0, 8.0})
+                for (const QPointF pan : {QPointF(0, 0), QPointF(37.5, -120), QPointF(-400, 260)}) {
+                    Viewport viewport;
+                    viewport.resize(QSizeF(1000, 700), scale, nullptr);
+                    viewport.setZoom(zoom, viewport.center(), document);
+                    viewport.translate(pan);
+                    const QTransform toView = viewport.documentToView(document);
+                    for (const QPointF pixel : {QPointF(0, 0), QPointF(600, 400), QPointF(1200, 800), QPointF(-30, 913.25)}) {
+                        const QPointF mapped = toView.map(pixel), expected = viewport.viewPoint(pixel, document);
+                        QVERIFY2(QLineF(mapped, expected).length() < 1e-6,
+                                 qPrintable(QString("scale %1 zoom %2: %3,%4 vs %5,%6").arg(scale).arg(zoom).arg(mapped.x())
+                                                .arg(mapped.y()).arg(expected.x()).arg(expected.y())));
+                        const QPointF back = viewport.documentPoint(mapped, document);
+                        QVERIFY(QLineF(back, pixel).length() < 1e-6);
+                    }
+                    // One document pixel spans zoom screen pixels: zoom / scale view pixels.
+                    QVERIFY(std::abs(toView.m11() - zoom / scale) < 1e-12 && std::abs(toView.m22() - zoom / scale) < 1e-12);
+                    QVERIFY(std::abs(viewport.documentRect(document).width() - document.width() * zoom / scale) < 1e-6);
+                }
+    }
+
     void blendModeNamesRoundTrip() {
         for (const auto& group : blendModeGroups())
             for (BlendMode mode : group) QCOMPARE(blendModeFromName(blendModeName(mode)), std::optional<BlendMode>(mode));

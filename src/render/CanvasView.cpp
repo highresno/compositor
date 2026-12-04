@@ -337,7 +337,7 @@ private:
         if (!draft) return;
         const bool line = draft->style.kind == ShapeKind::Line;
         if (line ? (draft->rect.width() <= 0 && draft->rect.height() <= 0) : draft->rect.isEmpty()) return;
-        const double scale = canvas_->viewport().zoom();
+        const double scale = canvas_->viewport().pointsPerPixel();
         if (line) {
             const auto ends = session->shapeLineEnds();
             if (!ends) return;
@@ -399,8 +399,7 @@ private:
         const QColor halo = Theme::color(QStringLiteral("color.overlay.haloSoft"));
         const QColor fillColor = Theme::color(QStringLiteral("color.overlay.handleFill"));
         const double side = token("size.vector.node");
-        const QTransform toView = QTransform::fromScale(canvas_->viewport().zoom(), canvas_->viewport().zoom()) *
-                                  QTransform::fromTranslate(canvas_->viewPoint(QPointF(0, 0)).x(), canvas_->viewPoint(QPointF(0, 0)).y());
+        const QTransform toView = canvas_->documentToView();
         const auto outline = [&](const QPainterPath& path) {
             painter.setBrush(Qt::NoBrush);
             painter.setPen(QPen(halo, 3));
@@ -964,11 +963,25 @@ void CanvasView::resizeEvent(QResizeEvent* event) {
     if (gpu_) gpu_->setGeometry(rect());
     overlay_->setGeometry(rect());
     overlay_->raise();
+    updateViewportSize();
+}
+
+void CanvasView::updateViewportSize() {
     const QSizeF doc = documentSize();
     viewport_.resize(QSizeF(size()), devicePixelRatioF(), doc.isEmpty() ? nullptr : &doc,
                      Theme::size(QStringLiteral("size.canvas.fitMargin")));
     refreshView();
     emit viewportChanged();
+}
+
+bool CanvasView::event(QEvent* event) {
+    const bool handled = QWidget::event(event);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    // Dragged to a screen with another Windows scale, the window may keep its size; the view still has to rescale,
+    // or outlines drawn over the picture land beside the pointer.
+    if (event->type() == QEvent::DevicePixelRatioChange && devicePixelRatioF() != viewport_.backingScale()) updateViewportSize();
+#endif
+    return handled;
 }
 
 void CanvasView::paintShadow(QPainter& painter, const QRectF& rect) const {
@@ -1203,8 +1216,8 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
         const auto& draft = session_->penDraft();
         if ((event->modifiers() & Qt::ShiftModifier) && draft && !draft->path.contours.last().nodes.isEmpty())
             point = constrainedTo45(draft->path.contours.last().nodes.last().point, point);
-        else point = session_->snappedVectorPoint(point, token("size.vector.snap") / viewport().zoom());
-        session_->penPress(point, token("size.vector.hit") / viewport().zoom());
+        else point = session_->snappedVectorPoint(point, token("size.vector.snap") / viewport().pointsPerPixel());
+        session_->penPress(point, token("size.vector.hit") / viewport().pointsPerPixel());
         penDragging_ = session_->penDraft().has_value();
         overlay_->update();
     }
@@ -1228,7 +1241,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
     }
     if (event->button() == Qt::LeftButton && tool_ == Tool::Node && session_) {
         const QPointF point = documentPoint(event->position());
-        const double tolerance = token("size.vector.hit") / viewport().zoom();
+        const double tolerance = token("size.vector.hit") / viewport().pointsPerPixel();
         // Alt-click on a point turns a corner into a curve and back.
         if (event->modifiers() & Qt::AltModifier)
             if (const auto hit = session_->nodeAt(point, tolerance); hit && hit->part == EditorSession::NodeRef::Part::Anchor) {
@@ -1278,7 +1291,7 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent* event) {
     // The Node tool: a double-click on a segment adds a point there.
     if (event->button() == Qt::LeftButton && tool_ == Tool::Node && session_) {
         if (nodeDragging_) session_->endNodeDrag(), nodeDragging_ = false;
-        if (session_->insertNodeAt(documentPoint(event->position()), token("size.vector.hit") / viewport().zoom())) {
+        if (session_->insertNodeAt(documentPoint(event->position()), token("size.vector.hit") / viewport().pointsPerPixel())) {
             overlay_->update();
             return;
         }
@@ -1367,7 +1380,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         } else {
             if ((event->modifiers() & Qt::ShiftModifier) && !draft->path.contours.last().nodes.isEmpty())
                 point = constrainedTo45(draft->path.contours.last().nodes.last().point, point);
-            else point = session_->snappedVectorPoint(point, token("size.vector.snap") / viewport().zoom());
+            else point = session_->snappedVectorPoint(point, token("size.vector.snap") / viewport().pointsPerPixel());
             session_->penHover(point);
         }
         overlay_->update();
@@ -1402,7 +1415,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
     }
     if (nodeDragging_ && session_ && (event->buttons() & Qt::LeftButton)) {
         session_->dragNodes(documentPoint(event->position()), event->modifiers() & Qt::AltModifier,
-                            token("size.vector.snap") / viewport().zoom());
+                            token("size.vector.snap") / viewport().pointsPerPixel());
         overlay_->update();
         return;
     }
@@ -1587,7 +1600,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
     if (!pencilPoints_.isEmpty() && event->button() == Qt::LeftButton) {
         const QList<QPointF> points = std::exchange(pencilPoints_, {});
         // Within a screen pixel or so of the line, whatever the zoom.
-        if (session_) session_->addPencilPath(points, 1.5 / viewport().zoom());
+        if (session_) session_->addPencilPath(points, 1.5 / viewport().pointsPerPixel());
         overlay_->update();
         return;
     }
@@ -1595,14 +1608,14 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
         if (session_->artboardDragging()) session_->endArtboardDrag();
         if (const auto draft = artboardDraft()) {
             artboardDraft_.reset();
-            if (draft->width() * viewport().zoom() > 4 && draft->height() * viewport().zoom() > 4) session_->addArtboard(*draft);
+            if (draft->width() * viewport().pointsPerPixel() > 4 && draft->height() * viewport().pointsPerPixel() > 4) session_->addArtboard(*draft);
         }
         overlay_->update();
         return;
     }
     if (knifeLine_ && event->button() == Qt::LeftButton) {
         const auto line = *std::exchange(knifeLine_, std::nullopt);
-        if (session_ && QLineF(line.first, line.second).length() * viewport().zoom() > 3 && !session_->knifeCut(line.first, line.second))
+        if (session_ && QLineF(line.first, line.second).length() * viewport().pointsPerPixel() > 3 && !session_->knifeCut(line.first, line.second))
             emit session_->paintRefused(tr("Drag the knife across the selected path."));
         overlay_->update();
         return;
@@ -2261,9 +2274,7 @@ void CanvasView::updateCursor() {
 // MARK: - Marquee and Lasso (EditorCanvas.swift, lasso parts)
 
 QTransform CanvasView::documentToView() const {
-    const QPointF origin = viewPoint(QPointF(0, 0));
-    const double scale = viewport_.zoom();
-    return QTransform(scale, 0, 0, scale, origin.x(), origin.y());
+    return viewport_.documentToView(documentSize());
 }
 
 void CanvasView::updateAntsTimer() {
@@ -2475,7 +2486,7 @@ std::optional<QRectF> CanvasView::brushCircle() const {
     if (!session_ || session_->colorPicker() || !isBrushTool() || documentSize().isEmpty() || spaceHeld_ || panning_) return std::nullopt;
     const QPointF center = tipDrag_ ? tipDrag_->start : hoverPoint_;
     if (!tipDrag_ && !rect().contains(center.toPoint())) return std::nullopt;
-    const double diameter = std::max(1.0, session_->brushSettings().diameter * viewport_.zoom());
+    const double diameter = std::max(1.0, session_->brushSettings().diameter * viewport_.pointsPerPixel());
     return QRectF(center.x() - diameter / 2, center.y() - diameter / 2, diameter, diameter);
 }
 
@@ -2496,15 +2507,15 @@ void CanvasView::beginBrush(QPointF point, Qt::KeyboardModifiers modifiers, doub
     const QPointF at = documentPoint(point);
     // Shift-click paints a straight line from where the last stroke ended.
     const auto from = (modifiers & Qt::ShiftModifier) ? session_->shiftLineStart() : std::nullopt;
-    painting_ = session_->beginBrushStroke(from ? *from : at, pressure, viewport_.zoom(), paintTool());
-    if (painting_ && from) session_->continueBrushStroke(at, pressure, viewport_.zoom());
+    painting_ = session_->beginBrushStroke(from ? *from : at, pressure, viewport_.pointsPerPixel(), paintTool());
+    if (painting_ && from) session_->continueBrushStroke(at, pressure, viewport_.pointsPerPixel());
     hoverPoint_ = point;
     overlay_->update();
 }
 
 void CanvasView::continueBrush(QPointF point, double pressure) {
     hoverPoint_ = point;
-    if (session_) session_->continueBrushStroke(documentPoint(point), pressure, viewport_.zoom());
+    if (session_) session_->continueBrushStroke(documentPoint(point), pressure, viewport_.pointsPerPixel());
     overlay_->update();
 }
 
@@ -2560,7 +2571,7 @@ void CanvasView::dragTip(QPointF point, Qt::KeyboardModifiers modifiers) {
         settings.diameter = tipDrag_->diameter;
     } else {
         // The circle's edge follows the pointer.
-        settings.diameter = std::clamp(std::round(tipDrag_->diameter + 2 * dx / std::max(0.0001, viewport_.zoom())), 1.0, 2000.0);
+        settings.diameter = std::clamp(std::round(tipDrag_->diameter + 2 * dx / std::max(0.0001, viewport_.pointsPerPixel())), 1.0, 2000.0);
         settings.hardness = tipDrag_->hardness;
     }
     session_->setBrushSettings(settings);
@@ -2639,7 +2650,7 @@ bool CanvasView::isOverRuler(QPointF point) const {
 std::optional<QRectF> CanvasView::cropViewRect() const {
     if (tool_ != Tool::Crop || !session_ || !session_->document()) return std::nullopt;
     const QRectF rect = session_->visibleCropRect();
-    return QRectF(viewPoint(rect.topLeft()), rect.size() * viewport_.zoom());
+    return QRectF(viewPoint(rect.topLeft()), rect.size() * viewport_.pointsPerPixel());
 }
 
 QList<QPointF> CanvasView::cropHandles() const {
