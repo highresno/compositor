@@ -1566,6 +1566,8 @@ void CanvasView::beginTransformDrag(QPointF point, Qt::KeyboardModifiers modifie
         }
         return;
     }
+    // The floating pixels of Transform Selection stay the target wherever the press is.
+    if (!hit && session_->transformEdit() && session_->transformEdit()->floating) hit = Hit{TransformMath::Drag::Mode::Move, 0};
     if (!hit) {
         bool picked = false;
         const auto target = pressLayer(pixel, modifiers, picked);
@@ -1574,7 +1576,8 @@ void CanvasView::beginTransformDrag(QPointF point, Qt::KeyboardModifiers modifie
         else if (picked) session_->selectLayers({*target}, *target);
         hit = Hit{TransformMath::Drag::Mode::Move, 0};
     }
-    duplicateOnDrag_ = hit->mode == TransformMath::Drag::Mode::Move && (modifiers & Qt::AltModifier);
+    duplicateOnDrag_ = hit->mode == TransformMath::Drag::Mode::Move && (modifiers & Qt::AltModifier) &&
+                      !(session_->transformEdit() && session_->transformEdit()->floating);
     session_->beginTransform();
     if (!session_->transformEdit()) return;
     drag_ = TransformMath::Drag{session_->transformEdit()->draft, pixel, hit->mode, hit->handle};
@@ -1634,6 +1637,17 @@ void CanvasView::updateHoverDistances(Qt::KeyboardModifiers modifiers) {
 }
 
 void CanvasView::finishTransformDrag(bool commit) {
+    // Transforming a selection waits for Apply (Enter); a drag only moves the draft, and Escape takes back the drag.
+    if (session_ && session_->transformEdit() && session_->transformEdit()->floating) {
+        if (!commit && drag_) session_->previewTransform(drag_->original);
+        drag_.reset();
+        duplicateOnDrag_ = false;
+        dragLabel_.clear();
+        session_->setDistanceLines({});
+        overlay_->update();
+        updateCursor();
+        return;
+    }
     drag_.reset();
     duplicateOnDrag_ = false;
     dragLabel_.clear();

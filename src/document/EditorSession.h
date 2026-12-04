@@ -170,7 +170,21 @@ public:
         bool persistent = false;
         // An unlinked mask selected: the edit places the mask alone (its placement), not the layer.
         bool mask = false;
+        // Ctrl+T with a selection (FloatingSelection.swift): the selected pixels lifted onto a temporary layer (the
+        // edited one), merged back into their layer on Apply; Escape restores the document as it was.
+        struct Floating {
+            QUuid sourceID;
+            std::shared_ptr<const Document> before;
+            QSet<QUuid> beforeSelected;
+            LayerTransform original;
+            QSize pixelSize;
+        };
+        std::optional<Floating> floating;
     };
+    // Ctrl+T: the selected pixels when there's a selection on a pixel layer ("Transform Selection"), else the layer.
+    bool canTransformSelection() const;
+    void transformCommand();
+    bool beginSelectionTransform();
     // The Move tool places the active layer's mask on its own: it's selected in the Layers panel and unlinked.
     bool transformTargetsMask() const;
     // Several selected layers, or a folder, transform together.
@@ -617,6 +631,9 @@ public:
     void clearSelectedPixels();
     // The selection's coverage for an edit; nullopt with no selection.
     std::optional<SelectionClip> currentSelectionClip() const;
+    // `layer` with the selected pixels taken out, as Delete would leave it.
+    std::optional<Layer> withoutSelectedPixels(const Layer& layer) const;
+    void mergeFloating(const TransformEdit& edit);
 
     // MARK: Edit, Image and Layer menu commands (SelectionEdits.swift, SelectionClipboard.swift, MaskTracing.swift,
     // LayerMerge.swift, LayerFlip.swift, CanvasRotation.swift)

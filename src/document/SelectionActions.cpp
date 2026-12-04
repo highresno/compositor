@@ -284,25 +284,32 @@ bool EditorSession::canMovePixels() const {
     return layer && !layer->image.isNull();
 }
 
+std::optional<Layer> EditorSession::withoutSelectedPixels(const Layer& layer) const {
+    BrushSettings settings;
+    settings.diameter = 1;
+    settings.erasing = true;
+    Layer cleared = layer;
+    BrushStroke stroke(cleared, document_->size(), settings);
+    if (!stroke.isValid()) return std::nullopt;
+    if (auto clip = currentSelectionClip()) stroke.setSelectionClip(std::move(*clip));
+    stroke.fillCanvas();
+    const BrushStroke::Result result = stroke.result(cleared.mask);
+    if (!result.transform.isValid()) return std::nullopt;
+    cleared.image = result.image;
+    cleared.transform = result.transform;
+    if (result.grownMask && cleared.mask) cleared.mask->pixels = *result.grownMask;
+    return cleared;
+}
+
 bool EditorSession::beginPixelMove(bool duplicate) {
     if (!canMovePixels()) return false;
     const auto lifted = renderSelectedPixels();
     if (!lifted || lifted->image.isNull()) return false;
     Layer cleared = *activeLayer();
     if (!duplicate) {
-        // The layer with the selected pixels taken out, as Delete would leave it.
-        BrushSettings settings;
-        settings.diameter = 1;
-        settings.erasing = true;
-        BrushStroke stroke(cleared, document_->size(), settings);
-        if (!stroke.isValid()) return false;
-        if (auto clip = currentSelectionClip()) stroke.setSelectionClip(std::move(*clip));
-        stroke.fillCanvas();
-        const BrushStroke::Result result = stroke.result(cleared.mask);
-        if (!result.transform.isValid()) return false;
-        cleared.image = result.image;
-        cleared.transform = result.transform;
-        if (result.grownMask && cleared.mask) cleared.mask->pixels = *result.grownMask;
+        auto without = withoutSelectedPixels(cleared);
+        if (!without) return false;
+        cleared = std::move(*without);
     }
     finishOpacityEdit();
     pixelMove_ = PixelMove{cleared.id, QUuid::createUuid(), lifted->image, lifted->origin, cleared, *document_->selection, QPoint(), duplicate};

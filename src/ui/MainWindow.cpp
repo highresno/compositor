@@ -1212,6 +1212,15 @@ void MainWindow::buildMenus() {
         layerActions_.append({action, std::move(enabled)});
         return action;
     };
+    // Ctrl+T: with a selection, its pixels float with transform handles until Apply; else the layer's handles.
+    QAction* transform = addLayerAction(tr("&Transform Layer"), {QKeySequence(Qt::CTRL | Qt::Key_T)},
+                                        [this] {
+                                            selectTool(Tool::Move);
+                                            session_->transformCommand();
+                                        },
+                                        [this] { return session_->canTransform() || session_->canTransformSelection(); });
+    transform->setObjectName(QStringLiteral("layer.transform"));
+    titledActions_.append({transform, [this] { return session_->canTransformSelection() ? tr("&Transform Selection") : tr("&Transform Layer"); }});
     QAction* duplicate = addLayerAction(tr("D&uplicate Layer"), {QKeySequence(Qt::CTRL | Qt::Key_J)}, [this] { session_->layerViaCopy(); },
                                         [this] {
                                             return session_->selection() ? session_->canCopyPixels()

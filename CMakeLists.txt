@@ -68,6 +68,7 @@ add_library(pe_core STATIC
     src/document/PsdExport.cpp
     src/document/Cmyk.cpp
     src/document/Movie.cpp
+    src/document/FloatingSelection.cpp
     src/document/MovieActions.cpp
     src/document/ColorRangeActions.cpp
     src/document/AutomationActions.cpp

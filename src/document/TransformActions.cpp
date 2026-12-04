@@ -114,7 +114,10 @@ void EditorSession::commitTransform() {
     if (!transform_) return;
     const TransformEdit edit = *transform_;
     transform_.reset();
-    if (edit.corners) {
+    if (edit.floating) {
+        distortPreviews_.clear();
+        mergeFloating(edit);
+    } else if (edit.corners) {
         commitDistort(edit);
     } else if (edit.draft.isValid()) {
         if (edit.group) {
@@ -152,8 +155,15 @@ void EditorSession::commitTransform() {
 void EditorSession::cancelTransform() {
     clearSnapGuides();
     if (!transform_) return;
+    const auto floating = transform_->floating;
     transform_.reset();
     distortPreviews_.clear();
+    if (floating) {
+        // The document exactly as it was before the pixels were lifted.
+        edit(QStringLiteral("Transform Selection"), [&](Document& doc) { doc = *floating->before; });
+        selectLayers(floating->beforeSelected, floating->before->activeLayerID);
+        endEdit();
+    }
     if (transformDuplicate_) {
         // Take the copies away again, and whatever else the step did.
         transformDuplicate_ = false;

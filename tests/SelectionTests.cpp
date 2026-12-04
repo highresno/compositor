@@ -252,6 +252,58 @@ private slots:
         QVERIFY(!session.canMovePixels());
     }
 
+    void transformingTheSelectedPixels() {
+        EditorSession session;
+        session.newDocument(100, 100, 72, QColor(Qt::white));
+        const QUuid id = addPixels(session, QRectF(10, 10, 40, 20), Qt::red);
+        marquee(session, QPointF(10, 10), QPointF(30, 30));
+        QVERIFY(session.canTransformSelection());
+        const int steps = session.history().position();
+        session.transformCommand();
+        // Floating on a layer of its own above the source, the source cleared under it, nothing recorded yet.
+        QVERIFY(session.transformEdit() && session.transformEdit()->floating);
+        QCOMPARE(session.document()->layers.size(), 3);
+        QCOMPARE(session.activeLayer()->name, QString("Floating Selection"));
+        QCOMPARE(session.history().position(), steps);
+        // Moved past the right edge of the canvas and made twice as tall: Apply merges it into the layer, which grows.
+        LayerTransform draft = session.transformEdit()->draft;
+        draft.origin = QPointF(85, 10);
+        draft.size = QSizeF(20, 40);
+        session.previewTransform(draft);
+        session.commitTransform();
+        QCOMPARE(session.history().undoLabel(), QString("Transform Selection"));
+        QCOMPARE(session.history().position(), steps + 1);
+        QCOMPARE(session.document()->layers.size(), 2);
+        QCOMPARE(session.document()->activeLayerID, id);
+        const QImage flat = flattenDocument(*session.document());
+        QCOMPARE(flat.pixel(20, 20), qRgb(255, 255, 255));
+        QCOMPARE(flat.pixel(40, 20), qRgb(255, 0, 0));
+        QCOMPARE(flat.pixel(90, 45), qRgb(255, 0, 0));
+        const Layer* layer = session.document()->layer(id);
+        QCOMPARE(layer->transform.origin, QPointF(30, 10));
+        QCOMPARE(layer->transform.size, QSizeF(75, 40));
+        QCOMPARE(selectedBox(session), QRectF(85, 10, 20, 40));
+        session.undo();
+        QCOMPARE(flattenDocument(*session.document()).pixel(20, 20), qRgb(255, 0, 0));
+        QCOMPARE(selectedBox(session), QRectF(10, 10, 20, 20));
+        // Escape puts everything back as it was, with no step.
+        session.transformCommand();
+        draft = session.transformEdit()->draft;
+        draft.origin += QPointF(30, 30);
+        session.previewTransform(draft);
+        session.cancelTransform();
+        QCOMPARE(session.history().position(), steps);
+        QCOMPARE(session.document()->layers.size(), 2);
+        QCOMPARE(session.document()->activeLayerID, id);
+        QCOMPARE(flattenDocument(*session.document()).pixel(20, 20), qRgb(255, 0, 0));
+        // Without a selection, Ctrl+T transforms the layer.
+        session.deselect();
+        QVERIFY(!session.canTransformSelection());
+        session.transformCommand();
+        QVERIFY(session.transformEdit() && !session.transformEdit()->floating);
+        session.cancelTransform();
+    }
+
     void magicWandMatchesTheClickedColor() {
         // Two red squares on a blue field, and a dark red one: contiguous takes the clicked square only, Tolerance
         // reaches the dark one, and Contiguous off takes both reds.

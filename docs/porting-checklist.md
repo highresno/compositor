@@ -43,6 +43,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Non-destructive move, scale, rotate and flip — images keep their full resolution however small you make them
 - [x] Free distort (Ctrl-drag a handle), with Shift to lock to an axis
 - [x] Transform several layers, or a whole folder, together
+- [x] Transform Selection (Ctrl+T with a selection): the selected pixels float with transform handles (distort too) and merge back into their layer on Apply, as one undo step
 - [x] Snapping to canvas and layer edges and centers, with guides
 - [x] Distances (View › Show › Distances): pixel gaps to the canvas edges and nearby layers while moving a layer, and to the layer under the pointer with Ctrl+ held
 - [x] Exact values for position, size, scale and angle, stepped with the arrow keys
