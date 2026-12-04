@@ -15,7 +15,7 @@ jobs:
       - name: Install build tools and a software Vulkan driver
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers libxkbcommon-dev pkg-config libheif-dev libraw-dev liblcms2-dev libtinyexr-dev ghostscript
+          sudo apt-get install -y ninja-build libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers libxkbcommon-dev pkg-config libheif-dev libraw-dev liblcms2-dev libtinyexr-dev
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -42,6 +42,15 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure
+
+      # Ghostscript draws the EPS export to check it; it comes after the other tests, as its fonts change how text
+      # measures.
+      - name: Check EPS export with Ghostscript
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          sudo apt-get install -y --no-install-recommends ghostscript
+          build/VectorTests exportsKeepPaths
 
       - name: Screenshot
         env:
