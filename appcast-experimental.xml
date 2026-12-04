@@ -2,6 +2,15 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 126)</title>
+      <sparkle:version>0.1.0.126</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 126)</sparkle:shortVersionString>
+      <changes>Merge pull request #1 from highresno/claude/project-thread-682jat
+Merge remote-tracking branch 'origin/main' into claude/project-thread-682jat
+Blender-style canvas navigation preset; F frames the canvas</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.126/Compositor-0.1.0.126-setup.exe" length="54411965" sparkle:os="windows" sparkle:sha256="b9a7f95a5749a8ba7a0f2d05b7a5ceba34a80af54aab8a4a676f44cf2444cada" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 124)</title>
       <sparkle:version>0.1.0.124</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 124)</sparkle:shortVersionString>
