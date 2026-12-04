@@ -49,6 +49,7 @@ add_library(pe_core STATIC
     src/document/ShapeActions.cpp
     src/document/VectorActions.cpp
     src/document/VectorGeometry.cpp
+    src/document/VectorExport.cpp
     src/document/Text.cpp
     src/document/TypeActions.cpp
     src/document/LayerEffects.cpp

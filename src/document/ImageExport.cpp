@@ -1,4 +1,5 @@
 #include "document/ImageExport.h"
+#include "document/VectorExport.h"
 #include "document/InkFiles.h"
 #include "document/PsdExport.h"
 
@@ -28,6 +29,9 @@ QString exportFormatName(ExportFormat format) {
     case ExportFormat::GIF: return QStringLiteral("GIF");
     case ExportFormat::EXR: return QStringLiteral("EXR");
     case ExportFormat::PSD: return QStringLiteral("PSD");
+    case ExportFormat::SVG: return QStringLiteral("SVG");
+    case ExportFormat::AI: return QStringLiteral("Illustrator");
+    case ExportFormat::EPS: return QStringLiteral("EPS");
     }
     return {};
 }
@@ -42,13 +46,20 @@ QString exportFormatExtension(ExportFormat format) {
     case ExportFormat::GIF: return QStringLiteral("gif");
     case ExportFormat::EXR: return QStringLiteral("exr");
     case ExportFormat::PSD: return QStringLiteral("psd");
+    case ExportFormat::SVG: return QStringLiteral("svg");
+    case ExportFormat::AI: return QStringLiteral("ai");
+    case ExportFormat::EPS: return QStringLiteral("eps");
     }
     return {};
 }
 
 QList<ExportFormat> exportFormats() {
     return {ExportFormat::JPEG, ExportFormat::PNG, ExportFormat::TIFF, ExportFormat::PDF, ExportFormat::GIF, ExportFormat::EXR, ExportFormat::ChannelPack,
-            ExportFormat::PSD};
+            ExportFormat::PSD, ExportFormat::SVG, ExportFormat::AI, ExportFormat::EPS};
+}
+
+bool keepsPaths(ExportFormat format) {
+    return format == ExportFormat::SVG || format == ExportFormat::AI || format == ExportFormat::EPS || format == ExportFormat::PDF;
 }
 
 bool takesCmyk(ExportFormat format) {
@@ -403,7 +414,25 @@ ExportResult ImageExport::encode(const Document& document, const QImage& flatten
         result.data = tiff(sized, resolution);
         result.preview = sized;
         break;
+    case ExportFormat::SVG:
+        result.data = VectorExport::svg(document, QSize(width, height));
+        result.preview = sized;
+        break;
+    case ExportFormat::EPS:
+        result.data = VectorExport::eps(document);
+        result.preview = sized;
+        break;
+    case ExportFormat::AI:
+        // Illustrator opens a PDF saved as .ai as its own file (its PDF-compatible form): paths stay paths.
+        result.data = VectorExport::pdf(document, QSize(width, height), std::nullopt);
+        result.preview = sized;
+        break;
     case ExportFormat::PDF: {
+        if (VectorExport::hasPaths(document)) {
+            result.data = VectorExport::pdf(document, QSize(width, height), settings.background);
+            result.preview = over(sized, settings.background);
+            break;
+        }
         // The page is the picture at the document's resolution, filled with the background under it.
         QBuffer buffer(&result.data);
         buffer.open(QIODevice::WriteOnly);

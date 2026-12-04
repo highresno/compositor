@@ -138,6 +138,9 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Smart snapping for the Pen and Node tools: onto other points (any path, or the same path's), then each axis onto guides, the grid, the canvas and layers; a marker shows the snap (View › Snap turns it off)
 - [x] View › Outline (Ctrl+Alt+Y): paths as thin lines over the rest
 
+### Phase 3: vector files
+- [x] Export As SVG, Illustrator (.ai, PDF-compatible), EPS (PostScript 3) and PDF with paths kept as paths: fills, gradients, strokes (inside/outside too), dashes, opacity and vector masks; everything else merged into embedded images in drawing order
+
 - [ ] Vectors drawn at screen resolution when zoomed in (now drawn at document resolution, like other layers)
 - [x] Pen and Node bar: fill and stroke on or off and their colors, stroke width, inside/center/outside, caps, joins, dashes; selected points' kind
 - [x] Vector-mask thumbnail in the Layers panel (crossed out when disabled). Paths live as layers, as in Affinity, so there is no separate Paths panel

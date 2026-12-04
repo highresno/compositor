@@ -1,5 +1,7 @@
 #include "ui/ExportDialog.h"
 
+#include "document/VectorExport.h"
+
 #include "document/PsdExport.h"
 
 #include "document/Flatten.h"
@@ -624,7 +626,7 @@ void ExportDialog::sync() {
     }
     pageRow_->setVisible(format == ExportFormat::PDF);
     // A Photoshop file keeps every layer as it is, at the document's size.
-    sizeRow_->setVisible(format != ExportFormat::PSD);
+    sizeRow_->setVisible(format != ExportFormat::PSD && format != ExportFormat::EPS);
     changesRow_->setVisible(format == ExportFormat::PSD && !changes_->text().isEmpty());
     const double dpi = document_.resolution > 0 ? document_.resolution : 72;
     const auto inches = [&](int pixels) { return QLocale().toString(std::round(pixels / dpi * 100) / 100, 'g', 6); };
@@ -649,6 +651,10 @@ void ExportDialog::sync() {
                       : format == ExportFormat::ChannelPack ? tr("Each channel from a layer, read as grayscale · PNG")
                       : format == ExportFormat::GIF         ? tr("Up to 256 colors · sRGB")
                       : format == ExportFormat::EXR         ? tr("Brighter than white kept · Transparency kept")
+                      : format == ExportFormat::SVG         ? tr("Paths stay editable · Pixels embedded · Transparency kept")
+                      : format == ExportFormat::AI          ? tr("Paths stay editable · PDF-compatible Illustrator file")
+                      : format == ExportFormat::EPS         ? tr("Paths stay editable · PostScript 3 · Partly clear pixels become fully clear or solid")
+                      : format == ExportFormat::PDF && !inks && VectorExport::hasPaths(document_) ? tr("Paths stay editable · sRGB")
                       : inks ? tr("CMYK – %1").arg(profile_ ? profile_->name : tr("No profile"))
                       : format == ExportFormat::PNG || format == ExportFormat::TIFF ? tr("Transparency kept · sRGB")
                                                                                      : tr("sRGB"));

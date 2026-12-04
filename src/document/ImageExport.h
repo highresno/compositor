@@ -14,13 +14,15 @@ namespace pe {
 
 // File › Export As (ExportAsSheet.swift, ImageExporter.swift): the flattened canvas written as an image file, at any
 // size, previewed as it's written.
-enum class ExportFormat { PNG, JPEG, TIFF, PDF, ChannelPack, GIF, PSD, EXR };
+enum class ExportFormat { PNG, JPEG, TIFF, PDF, ChannelPack, GIF, PSD, EXR, SVG, AI, EPS };
 
 QString exportFormatName(ExportFormat format);    // "PNG", "Channel Pack", …
 QString exportFormatExtension(ExportFormat format); // "png", "jpg", …
 std::optional<ExportFormat> exportFormatNamed(const QString& name);
 // The formats Export As offers, in its order: JPEG and PNG side by side, the rest in a menu.
 QList<ExportFormat> exportFormats();
+// SVG, Illustrator and EPS keep paths as paths (VectorExport.h); so does a PDF of a document with paths.
+bool keepsPaths(ExportFormat format);
 // The formats that can be written in CMYK.
 bool takesCmyk(ExportFormat format);
 // A GIF layer animates the export (the top one plays); without one it's a single frame of the canvas.

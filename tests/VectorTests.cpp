@@ -2,6 +2,14 @@
 
 #include "document/Vector.h"
 #include "document/VectorGeometry.h"
+#include "document/VectorExport.h"
+#include "document/Flatten.h"
+
+#include <QPainter>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QSvgRenderer>
+#include <QTemporaryDir>
 
 #include <QPainterPath>
 #include <QtTest>
@@ -46,6 +54,39 @@ double distanceBetween(const VectorPath& a, const QPainterPath& b) {
 }
 
 } // namespace
+
+namespace {
+
+Document exportDocument() {
+    Document doc;
+    doc.width = 200;
+    doc.height = 100;
+    Layer background;
+    background.id = QUuid::createUuid();
+    background.name = QStringLiteral("Background");
+    background.image = QImage(200, 100, QImage::Format_ARGB32_Premultiplied);
+    background.image.fill(QColor(250, 250, 250));
+    background.transform.size = QSizeF(200, 100);
+    doc.layers.append(background);
+    Layer shape;
+    shape.id = QUuid::createUuid();
+    shape.name = QStringLiteral("Shape");
+    VectorStyle style;
+    VectorPaint gradient;
+    gradient.kind = PaintKind::Linear;
+    gradient.stops = {{0, QColor(255, 0, 0)}, {1, QColor(0, 0, 255)}};
+    style.fills.append(gradient);
+    VectorStroke stroke;
+    stroke.width = 4;
+    stroke.paint = VectorPaint::solid(QColor(0, 0, 0));
+    style.strokes.append(stroke);
+    placeVector(shape, rectangle({20, 20, 160, 60}), style);
+    doc.layers.append(shape);
+    doc.activeLayerID = shape.id;
+    return doc;
+}
+
+} // namespace (helpers)
 
 class VectorTests : public QObject {
     Q_OBJECT
@@ -120,6 +161,69 @@ private slots:
         const QRectF one = halves->first.bounds(), two = halves->second.bounds();
         QVERIFY(std::abs(one.width() - 50) < 0.5 && std::abs(two.width() - 50) < 0.5);
         QVERIFY(!cutPath(rectangle({0, 0, 100, 100}), {200, 0}, {200, 100}));
+    }
+
+    void exportsKeepPaths() {
+        const Document doc = exportDocument();
+        const QList<SceneItem> scene = VectorExport::scene(doc);
+        QCOMPARE(scene.size(), 2);
+        QCOMPARE(scene[0].kind, SceneItem::Raster);
+        QCOMPARE(scene[1].kind, SceneItem::Path);
+        // The SVG draws as the canvas does.
+        const QByteArray svg = VectorExport::svg(doc);
+        QVERIFY(svg.contains("<path") && svg.contains("linearGradient") && svg.contains("<image"));
+        QSvgRenderer renderer(svg);
+        QVERIFY(renderer.isValid());
+        QImage drawn(200, 100, QImage::Format_ARGB32_Premultiplied);
+        drawn.fill(Qt::transparent);
+        QPainter painter(&drawn);
+        renderer.render(&painter);
+        painter.end();
+        const QImage flat = flattenDocument(doc).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        for (QPoint p : {QPoint(5, 5), QPoint(30, 50), QPoint(100, 50), QPoint(170, 50), QPoint(20, 50), QPoint(100, 20)}) {
+            const QColor a = drawn.pixelColor(p), b = flat.pixelColor(p);
+            QVERIFY2(std::abs(a.red() - b.red()) < 24 && std::abs(a.green() - b.green()) < 24 && std::abs(a.blue() - b.blue()) < 24,
+                     qPrintable(QStringLiteral("%1,%2: %3 vs %4").arg(p.x()).arg(p.y()).arg(a.name(), b.name())));
+        }
+        // PDF and Illustrator: paths stay paths.
+        const QByteArray pdf = VectorExport::pdf(doc, {}, QColor(Qt::white));
+        QVERIFY(pdf.startsWith("%PDF"));
+        // EPS: PostScript paths, a shading for the gradient, the background as an image.
+        const QByteArray eps = VectorExport::eps(doc);
+        QVERIFY(eps.startsWith("%!PS-Adobe-3.0 EPSF-3.0"));
+        QVERIFY(eps.contains("shfill") && eps.contains("lineto") && eps.contains("/ImageType 3"));
+        if (const QString shots = qEnvironmentVariable("PE_TEST_SHOTS"); !shots.isEmpty())
+            for (const auto& [name, data] : {std::pair{"export.svg", svg}, std::pair{"export.pdf", pdf}, std::pair{"export.eps", eps}}) {
+                QFile file(shots + QLatin1Char('/') + QLatin1String(name));
+                if (file.open(QIODevice::WriteOnly)) file.write(data);
+            }
+        // Where Ghostscript is installed (the Linux CI), the EPS draws as the canvas does too.
+        if (const QString gs = QStandardPaths::findExecutable(QStringLiteral("gs")); !gs.isEmpty()) {
+            QTemporaryDir dir;
+            QFile file(dir.filePath(QStringLiteral("in.eps")));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(eps);
+            file.close();
+            const QString png = dir.filePath(QStringLiteral("out.png"));
+            QProcess process;
+            process.start(gs, {QStringLiteral("-q"), QStringLiteral("-dNOPAUSE"), QStringLiteral("-dBATCH"), QStringLiteral("-dSAFER"),
+                               QStringLiteral("-dEPSCrop"), QStringLiteral("-sDEVICE=png16m"), QStringLiteral("-r72"),
+                               QStringLiteral("-sOutputFile=") + png, file.fileName()});
+            QVERIFY(process.waitForFinished(60000));
+            QCOMPARE(process.exitCode(), 0);
+            const QImage printed(png);
+            QCOMPARE(printed.size(), QSize(200, 100));
+            for (QPoint p : {QPoint(5, 5), QPoint(30, 50), QPoint(170, 50), QPoint(20, 50)}) {
+                const QColor a = printed.pixelColor(p), b = flat.pixelColor(p);
+                QVERIFY2(std::abs(a.red() - b.red()) < 40 && std::abs(a.blue() - b.blue()) < 40,
+                         qPrintable(QStringLiteral("EPS %1,%2: %3 vs %4").arg(p.x()).arg(p.y()).arg(a.name(), b.name())));
+            }
+        }
+        // A path with an effect is merged into pixels instead.
+        Document withBlend = doc;
+        withBlend.layers[1].blendMode = BlendMode::Multiply;
+        QCOMPARE(VectorExport::scene(withBlend).size(), 1);
+        QVERIFY(!VectorExport::hasPaths(withBlend));
     }
 };
 
