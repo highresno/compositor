@@ -120,6 +120,7 @@ public:
     std::optional<bool> psdReportAnswer_;
     std::optional<bool> externalChangeAnswer_; // For tests: answers "changed on disk" (true reverts).
     QStringList lastPsdReport_;
+    QStringList lastImportNotes_; // What a PDF or Illustrator import changed, as its note said.
     QString exportLayerPath_;
     // Edit › Keyboard Shortcuts…; for tests, shortcutsDialogHook_ gets the dialog instead of it opening.
     void editShortcuts();

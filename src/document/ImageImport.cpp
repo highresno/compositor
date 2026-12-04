@@ -287,6 +287,8 @@ QStringList filePatterns() {
     QSet<QString> patterns;
     for (const QByteArray& format : QImageReader::supportedImageFormats()) patterns.insert(QStringLiteral("*.") + QString::fromLatin1(format));
     patterns.insert(QStringLiteral("*.svg"));
+    patterns.insert(QStringLiteral("*.ai"));
+    patterns.insert(QStringLiteral("*.pdf"));
     patterns.insert(QStringLiteral("*.psd"));
     patterns.insert(QStringLiteral("*.psb"));
     if (canReadPdf()) patterns.insert(QStringLiteral("*.pdf"));

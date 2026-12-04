@@ -144,6 +144,9 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Photoshop files keep paths: a filled path layer goes out as a shape layer (solid color fill with its path) and comes back as a path layer; vector masks go both ways (disabled ones too). Shape strokes from Photoshop are left out, as the report says
 - [x] Artboards (Artboard tool O, Layer › Artboard): drag one out and the layers wholly inside it move in; drag it to move it with its content, drag its edges to resize; white or transparent background; named above its frame; New Artboard beside the last, Fit Canvas to Artboards; File › Export Artboards… writes each as its own PNG, JPEG, TIFF, PDF, SVG, Illustrator or EPS file (paths kept). Saved as folders with a frame, so older copies open them as folders
 
+### Phase 4: more vector files and tools
+- [x] PDF and Illustrator (.ai with its PDF part) open as paths: each page an artboard side by side; fills, strokes (caps, joins, dashes), opacity, RGB/gray/CMYK/Lab/ICC/spot colors, axial and radial shadings and shading patterns as gradients, clipping paths as vector masks, Illustrator layers (optional content) as folders (hidden ones hidden), images (JPEG, Flate, inline, soft masks) as pixel layers. Paths painted alike and apart are kept in one layer. Text isn't read as paths yet: each page with text keeps a hidden pixel copy under its paths, as the note after opening says. Old PostScript-only .ai files are refused with a reason
+
 - [ ] Vectors drawn at screen resolution when zoomed in (now drawn at document resolution, like other layers)
 - [x] Pen and Node bar: fill and stroke on or off and their colors, stroke width, inside/center/outside, caps, joins, dashes; selected points' kind
 - [x] Vector-mask thumbnail in the Layers panel (crossed out when disabled). Paths live as layers, as in Affinity, so there is no separate Paths panel

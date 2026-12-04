@@ -19,6 +19,7 @@
 #include "ui/LayersPanel.h"
 #include "ui/AppearancePanel.h"
 #include "document/SvgImport.h"
+#include "document/PdfImport.h"
 #include "ui/NewCanvasPanel.h"
 #include "ui/ProjectTabs.h"
 #include "ui/AdjustmentPanel.h"
@@ -868,6 +869,34 @@ QString MainWindow::importFile(const QString& path, bool interactive) {
             }
             return {};
         }
+    }
+    // A PDF or Illustrator file comes in as paths, each page an artboard; one with nothing readable is drawn into pixels
+    // as before (PDF), or refused (.ai without a PDF part).
+    if (PdfImport::matches(path)) {
+        const PdfImport::Result read = PdfImport::readFile(path);
+        const bool any = std::any_of(read.document.layers.begin(), read.document.layers.end(), [](const Layer& layer) { return !layer.isGroup; });
+        if (read.error.isEmpty() && any) {
+            session_->importDocument(read.document, QFileInfo(path).completeBaseName(), std::nullopt,
+                                     ImageImport::isPdf(path) ? tr("Import PDF") : tr("Import Illustrator File"));
+            if (begins && session_->document()) {
+                current_->defaultName = QFileInfo(path).completeBaseName();
+                refreshTabs();
+                setWorkspace(Workspace::Vector);
+            }
+            lastImportNotes_ = read.skipped;
+            if (interactive && !read.skipped.isEmpty()) {
+                auto* box = new QMessageBox(QMessageBox::Information, tr("Opened with changes"),
+                                            tr("%1 opened as paths. Some things changed on the way in:").arg(QFileInfo(path).fileName()),
+                                            QMessageBox::Ok, this);
+                box->setInformativeText(QStringLiteral("• ") + read.skipped.join(QStringLiteral("\n• ")));
+                box->setAttribute(Qt::WA_DeleteOnClose);
+                box->setWindowModality(Qt::WindowModal);
+                box->open();
+            }
+            return {};
+        }
+        if (!ImageImport::isPdf(path))
+            return QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), read.error.isEmpty() ? tr("Nothing in the file could be read.") : read.error);
     }
     // A camera RAW is developed first: what to keep of its range is chosen, not assumed.
     std::optional<RawDevelop::Settings> developed;

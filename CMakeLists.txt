@@ -45,6 +45,7 @@ add_library(pe_core STATIC
     src/document/GradientActions.cpp
     src/document/Shape.cpp
     src/document/Artboard.cpp
+    src/document/PdfImport.cpp
     src/document/ArtboardActions.cpp
     src/document/Vector.cpp
     src/document/Retouch.cpp

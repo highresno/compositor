@@ -1674,6 +1674,29 @@ private slots:
         QCOMPARE(int(session().document()->layers.size()), before);
     }
 
+    void pdfFilesOpenAsPathsOnArtboards() {
+        // Into the open canvas: a folder holding a page artboard each, moved with it.
+        window_->importFile(QStringLiteral(PE_TEST_DATA "/vector-sample.pdf"), false);
+        QCOMPARE(session().history().undoLabel(), QString("Import PDF"));
+        const QList<const Layer*> boards = artboards(*session().document());
+        QCOMPARE(boards.size(), 2);
+        // The 640 × 400 file centered on the 400 × 300 canvas.
+        QCOMPARE(artboard(*boards.first())->rect, QRectF(-120, -50, 400, 400));
+        QVERIFY(window_->lastImportNotes_.join(' ').contains("Text"));
+        int paths = 0;
+        for (const Layer& layer : session().document()->layers) paths += liveVector(layer).has_value();
+        QVERIFY(paths >= 8);
+        session().undo();
+        // Opened on its own: the canvas is the pages, in the Vector workspace.
+        session().close();
+        window_->importFile(QStringLiteral(PE_TEST_DATA "/vector-sample.pdf"), false);
+        QCOMPARE(session().document()->size(), QSize(640, 400));
+        QCOMPARE(window_->workspace(), Workspace::Vector);
+        window_->canvas()->fit(true);
+        QTest::qWait(20);
+        shoot(window_.get(), "pdf-import");
+    }
+
     void vectorWorkspaceAndAppearance() {
         window_->canvas()->fit(true);
         auto* vectorButton = window_->findChild<QPushButton*>(QStringLiteral("WorkspaceVector"));
