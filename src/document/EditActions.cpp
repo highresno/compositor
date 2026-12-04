@@ -544,17 +544,101 @@ std::optional<EditorSession::CopiedLayers>& EditorSession::layerClipboard() {
     return clipboard;
 }
 
+// Layers (folders with all they hold) from another project, as one step here (ProjectWorkspace.copyLayers): on top,
+// keeping where they sit relative to each other, centered on the canvas. With no canvas here yet, one is made the size
+// of the pixels dragged in.
 void EditorSession::receiveLayers(const EditorSession& source, const QList<QUuid>& ids) {
-    if (!document_ || !canEditLayers() || !source.document_ || &source == this || ids.isEmpty()) return;
+    if (!source.document_ || &source == this || ids.isEmpty()) return;
+    const Document& from = *source.document_;
     QSet<QUuid> included;
     for (const QUuid& id : ids) {
         included.insert(id);
-        included.unite(source.document_->descendantIDs(id));
+        included.unite(from.descendantIDs(id));
     }
-    CopiedLayers copied{source.document_->id, ids, {}};
-    for (const Layer& layer : source.document_->layers)
-        if (included.contains(layer.id)) copied.layers.append(layer);
-    pasteLayers(copied);
+    QList<Layer> copied;
+    qint64 added = 0;
+    for (const Layer& layer : from.layers)
+        if (included.contains(layer.id)) {
+            copied.append(layer);
+            added += qint64(layer.image.width()) * layer.image.height();
+        }
+    if (copied.isEmpty()) return;
+    if ((document_ ? document_->layers.size() : 0) + copied.size() > DocumentLimits::maxLayers) return;
+    if (added > DocumentLimits::remainingPixels(document_ ? &*document_ : nullptr)) {
+        emit paintRefused(tr("The copied layers exceed this project\u2019s %1-megapixel limit.")
+                              .arg(DocumentLimits::documentPixelBudget() / 1'000'000));
+        return;
+    }
+    // A new canvas fits what's drawn (layers with pixels or text of their own), turned as it's shown.
+    std::optional<QRectF> drawn;
+    QList<QRectF> pictured;
+    for (const Layer& layer : copied) {
+        if (layer.isGroup) continue;
+        const QRectF box = TransformMath::bounds(layer.transform);
+        pictured.append(QRectF(layer.transform.origin, layer.transform.size));
+        if (!layer.hasAdjustment() && (!layer.image.isNull() || layer.hasText())) drawn = drawn ? drawn->united(box) : box;
+    }
+    const bool fresh = !document_;
+    std::optional<QRect> fitted;
+    if (fresh && drawn) fitted = drawn->toAlignedRect();
+    const QSize size = document_ ? QSize(document_->width, document_->height)
+                       : fitted ? QSize(std::min(fitted->width(), DocumentLimits::maxSide), std::min(fitted->height(), DocumentLimits::maxSide))
+                                : QSize(from.width, from.height);
+    QPointF anchor;
+    if (fitted) anchor = QRectF(*fitted).center();
+    else if (ids.size() == 1 || pictured.isEmpty()) {
+        anchor = QPointF(from.width / 2.0, from.height / 2.0);
+        for (const Layer& layer : copied)
+            if (layer.id == ids.first()) anchor = layer.transform.center();
+    } else {
+        QRectF all = pictured.first();
+        for (const QRectF& box : pictured) all = all.united(box);
+        anchor = all.center();
+    }
+    const QPointF shift = QPointF(size.width() / 2.0, size.height() / 2.0) - anchor;
+
+    QHash<QUuid, QUuid> mapping;
+    for (const Layer& layer : copied) mapping.insert(layer.id, QUuid::createUuid());
+    QList<Layer> layers;
+    for (Layer layer : copied) {
+        layer.id = mapping.value(layer.id);
+        layer.parentID = mapping.value(layer.parentID);
+        // Clipped to a layer left behind: it stands on its own here.
+        layer.maskSourceID = mapping.value(layer.maskSourceID);
+        layer.transform.origin += shift;
+        if (layer.mask && layer.mask->placement) layer.mask->placement->origin += shift;
+        layers.append(std::move(layer));
+    }
+    QSet<QUuid> selected;
+    for (const QUuid& id : ids) selected.insert(mapping.value(id));
+    const QUuid active = mapping.value(ids.first());
+
+    if (fresh) {
+        Document doc;
+        doc.width = size.width();
+        doc.height = size.height();
+        doc.resolution = from.resolution;
+        doc.layers = layers;
+        doc.activeLayerID = active;
+        releaseDetachedClipping(doc.layers);
+        resetEditing();
+        collapsed_.clear();
+        document_ = std::move(doc);
+        history_ = History();
+        savedPosition_ = -1; // New and unsaved.
+        filePath_.clear();
+        emit fileChanged();
+        emit documentChanged();
+    } else {
+        commitTransform();
+        finishOpacityEdit();
+        edit(tr("Copy Layers from Project"), [&](Document& doc) {
+            doc.layers.append(layers);
+            doc.activeLayerID = active;
+            releaseDetachedClipping(doc.layers);
+        });
+    }
+    selectLayers(selected, active);
 }
 
 void EditorSession::copyLayersWhole(const QList<QUuid>& ids) {

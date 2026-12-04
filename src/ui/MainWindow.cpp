@@ -179,16 +179,22 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
     });
     connect(page->layers, &LayersPanel::editAdjustmentRequested, this, &MainWindow::editLayerAdjustment);
     connect(page->layers, &LayersPanel::exportLayersRequested, this, &MainWindow::exportLayers);
-    // Layers dragged onto another project's tab are copied there, and that project shows.
+    // Layers dragged onto another project's tab are copied there, and that project shows; anywhere else on the strip,
+    // into a new project. Alt-dragging duplicates within the panel, so it's never a drag to another project.
     connect(page->layers, &LayersPanel::layersDroppedOutside, this, [this, session](const QList<QUuid>& ids, const QPoint& global) {
-        const auto id = tabs_->tabAt(tabs_->mapFromGlobal(global));
-        if (!id || !canSwitch()) return;
-        for (Page* target : projects_)
-            if (target->id == *id && target->session != session && target->session->document()) {
-                target->session->receiveLayers(*session, ids);
-                showPage(target);
-                return;
-            }
+        if ((QGuiApplication::keyboardModifiers() & Qt::AltModifier) || !canSwitch() || !tabs_->isVisible()) return;
+        const QPoint onStrip = tabs_->mapFromGlobal(global);
+        if (!tabs_->rect().contains(onStrip)) return;
+        Page* target = nullptr;
+        if (const auto id = tabs_->tabAt(onStrip)) {
+            for (Page* page : projects_)
+                if (page->id == *id) target = page;
+            if (!target || target->session == session) return;
+        } else {
+            target = addProject(false);
+        }
+        target->session->receiveLayers(*session, ids);
+        showPage(target);
     });
     connect(page->layers, &LayersPanel::editTextRequested, this, [this] {
         selectTool(Tool::Type);

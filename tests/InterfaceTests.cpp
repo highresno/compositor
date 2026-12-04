@@ -1111,8 +1111,31 @@ private slots:
         QCOMPARE(window_->session(), second);
         QCOMPARE(second->document()->layers.size(), 2);
         QCOMPARE(second->document()->layers.last().name, QString("Red"));
-        QCOMPARE(second->history().undoLabel(), QString("Paste"));
+        QCOMPARE(second->history().undoLabel(), QString("Copy Layers from Project"));
+        // Centered on the canvas there.
+        QCOMPARE(second->document()->layers.last().transform.origin, QPointF(75, 25));
         QCOMPARE(first->document()->layers.size(), 2);
+        // Onto the strip past the tabs: a new project the size of the layer.
+        QTest::mouseClick(strip, Qt::LeftButton, {}, strip->tabRect(strip->tabs()[0].id)->center().toPoint());
+        QCOMPARE(window_->session(), first);
+        QTest::qWait(10);
+        const QPoint empty(strip->width() - 4, strip->height() / 2);
+        QVERIFY(!strip->tabAt(empty));
+        const QPoint past = list->viewport()->mapFromGlobal(strip->mapToGlobal(empty));
+        QTest::mousePress(list->viewport(), Qt::LeftButton, {}, from);
+        QTest::mouseMove(list->viewport(), from + QPoint(0, 12));
+        QTest::mouseMove(list->viewport(), past);
+        QTest::mouseRelease(list->viewport(), Qt::LeftButton, {}, past);
+        QCOMPARE(strip->tabs().size(), 3);
+        EditorSession* third = window_->session();
+        QVERIFY(third != first && third != second);
+        QVERIFY(third->document());
+        QCOMPARE(third->document()->width, 50);
+        QCOMPARE(third->document()->height, 50);
+        QCOMPARE(third->document()->layers.size(), 1);
+        QCOMPARE(third->document()->layers.first().transform.origin, QPointF(0, 0));
+        third->close();
+        QVERIFY(window_->closeProjectTab(strip->tabs()[2].id));
         second->close();
         QVERIFY(window_->closeProjectTab(secondID));
         QCOMPARE(window_->session(), first);
