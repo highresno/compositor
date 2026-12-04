@@ -260,6 +260,29 @@ private:
                                                              .arg(number(m.m11()), number(m.m12()), number(m.m21()), number(m.m22()),
                                                                   number(m.dx()), number(m.dy())));
         const QString rule = path.fillRule == Qt::OddEvenFill ? QStringLiteral("evenodd") : QStringLiteral("nonzero");
+        const bool closed = allClosed(path);
+        // One fill under one centered stroke: a single element, as other apps write it (and read it back as one).
+        QList<VectorPaint> fills;
+        for (const VectorPaint& fill : item.object.style.fills)
+            if (fill.isVisible()) fills.append(fill);
+        QList<VectorStroke> strokes;
+        for (const VectorStroke& stroke : item.object.style.strokes)
+            if (stroke.paint.isVisible() && stroke.width > 0) strokes.append(stroke);
+        if (fills.size() <= 1 && strokes.size() == 1 && (!closed || strokes.first().align == StrokeAlign::Center)) {
+            double fillAlpha = 1, strokeAlpha = 1;
+            const QString fillRef = fills.isEmpty() ? QStringLiteral("none") : paintRef(fills.first(), box, &fillAlpha);
+            const QString strokeRef = paintRef(strokes.first().paint, box, &strokeAlpha);
+            xml_.writeStartElement(QStringLiteral("path"));
+            xml_.writeAttribute(QStringLiteral("d"), d);
+            xml_.writeAttribute(QStringLiteral("fill"), fillRef);
+            if (!fills.isEmpty()) xml_.writeAttribute(QStringLiteral("fill-rule"), rule);
+            if (fillAlpha < 1) xml_.writeAttribute(QStringLiteral("fill-opacity"), number(fillAlpha));
+            writeStrokeAttributes(strokes.first(), strokes.first().width, strokeRef, strokeAlpha);
+            xml_.writeEndElement();
+            xml_.writeEndElement();
+            xml_.writeEndElement();
+            return;
+        }
         for (const VectorPaint& fill : item.object.style.fills) {
             if (!fill.isVisible()) continue;
             double alpha = 1;
@@ -271,7 +294,6 @@ private:
             if (alpha < 1) xml_.writeAttribute(QStringLiteral("fill-opacity"), number(alpha));
             xml_.writeEndElement();
         }
-        const bool closed = allClosed(path);
         for (const VectorStroke& stroke : item.object.style.strokes) {
             if (!stroke.paint.isVisible() || stroke.width <= 0) continue;
             const StrokeAlign align = closed ? stroke.align : StrokeAlign::Center;
@@ -321,26 +343,30 @@ private:
             xml_.writeStartElement(QStringLiteral("path"));
             xml_.writeAttribute(QStringLiteral("d"), d);
             xml_.writeAttribute(QStringLiteral("fill"), QStringLiteral("none"));
-            xml_.writeAttribute(QStringLiteral("stroke"), ref);
-            xml_.writeAttribute(QStringLiteral("stroke-width"), number(width));
-            if (alpha < 1) xml_.writeAttribute(QStringLiteral("stroke-opacity"), number(alpha));
-            xml_.writeAttribute(QStringLiteral("stroke-linecap"), stroke.cap == Qt::RoundCap    ? QStringLiteral("round")
-                                                                  : stroke.cap == Qt::SquareCap ? QStringLiteral("square")
-                                                                                                : QStringLiteral("butt"));
-            xml_.writeAttribute(QStringLiteral("stroke-linejoin"), stroke.join == Qt::RoundJoin   ? QStringLiteral("round")
-                                                                   : stroke.join == Qt::BevelJoin ? QStringLiteral("bevel")
-                                                                                                  : QStringLiteral("miter"));
-            if (stroke.join == Qt::MiterJoin) xml_.writeAttribute(QStringLiteral("stroke-miterlimit"), number(stroke.miterLimit));
-            if (!stroke.dashes.isEmpty()) {
-                QStringList dashes;
-                for (double dash : stroke.dashes) dashes << number(std::max(0.01, dash) * width);
-                xml_.writeAttribute(QStringLiteral("stroke-dasharray"), dashes.join(QLatin1Char(' ')));
-            }
+            writeStrokeAttributes(stroke, width, ref, alpha);
             xml_.writeEndElement();
             if (wrapped) xml_.writeEndElement();
         }
         xml_.writeEndElement();
         xml_.writeEndElement();
+    }
+
+    void writeStrokeAttributes(const VectorStroke& stroke, double width, const QString& ref, double alpha) {
+        xml_.writeAttribute(QStringLiteral("stroke"), ref);
+        xml_.writeAttribute(QStringLiteral("stroke-width"), number(width));
+        if (alpha < 1) xml_.writeAttribute(QStringLiteral("stroke-opacity"), number(alpha));
+        xml_.writeAttribute(QStringLiteral("stroke-linecap"), stroke.cap == Qt::RoundCap    ? QStringLiteral("round")
+                                                              : stroke.cap == Qt::SquareCap ? QStringLiteral("square")
+                                                                                            : QStringLiteral("butt"));
+        xml_.writeAttribute(QStringLiteral("stroke-linejoin"), stroke.join == Qt::RoundJoin   ? QStringLiteral("round")
+                                                               : stroke.join == Qt::BevelJoin ? QStringLiteral("bevel")
+                                                                                              : QStringLiteral("miter"));
+        if (stroke.join == Qt::MiterJoin) xml_.writeAttribute(QStringLiteral("stroke-miterlimit"), number(stroke.miterLimit));
+        if (!stroke.dashes.isEmpty()) {
+            QStringList dashes;
+            for (double dash : stroke.dashes) dashes << number(std::max(0.01, dash) * width);
+            xml_.writeAttribute(QStringLiteral("stroke-dasharray"), dashes.join(QLatin1Char(' ')));
+        }
     }
 
     QXmlStreamWriter& xml_;

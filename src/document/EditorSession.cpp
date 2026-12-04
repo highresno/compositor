@@ -280,7 +280,7 @@ QString EditorSession::importImage(const QString& path, std::optional<QPointF> c
     return {};
 }
 
-void EditorSession::importDocument(const Document& source, const QString& name, std::optional<QPointF> center) {
+void EditorSession::importDocument(const Document& source, const QString& name, std::optional<QPointF> center, const QString& label) {
     lastImportWasRaw_ = false;
     if (!document_) {
         resetEditing();
@@ -293,7 +293,7 @@ void EditorSession::importDocument(const Document& source, const QString& name, 
         emit documentChanged();
         return;
     }
-    edit(QStringLiteral("Import Photoshop File"), [&](Document& doc) {
+    edit(label.isEmpty() ? QStringLiteral("Import Photoshop File") : label, [&](Document& doc) {
         const QPointF middle = center.value_or(QPointF(doc.width / 2.0, doc.height / 2.0));
         const QPointF shift(std::floor(middle.x() - source.width / 2.0), std::floor(middle.y() - source.height / 2.0));
         Layer folder;

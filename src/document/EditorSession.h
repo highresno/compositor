@@ -72,7 +72,7 @@ public:
     QString importImage(const QString& path, std::optional<QPointF> center = std::nullopt, const RawDevelop::Settings* raw = nullptr);
     // A Photoshop file read into a document (PsdImport): it becomes the document when there is none, otherwise its
     // layers come in as a folder named `name`, centered (or centered on `center`).
-    void importDocument(const Document& source, const QString& name, std::optional<QPointF> center = std::nullopt);
+    void importDocument(const Document& source, const QString& name, std::optional<QPointF> center = std::nullopt, const QString& label = {});
     // Movie layers (MovieActions.cpp, MovieFramePicker.swift): a frame of a movie as a layer, linked to its file so the
     // timeline under the canvas can scrub, play and pick another frame.
     const Layer* movieLayer() const; // The active layer when it's one.

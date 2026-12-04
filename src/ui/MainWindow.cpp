@@ -16,6 +16,7 @@
 #include "ui/Controls.h"
 #include "ui/LayersPanel.h"
 #include "ui/AppearancePanel.h"
+#include "document/SvgImport.h"
 #include "ui/NewCanvasPanel.h"
 #include "ui/ProjectTabs.h"
 #include "ui/AdjustmentPanel.h"
@@ -852,6 +853,19 @@ QString MainWindow::importFile(const QString& path, bool interactive) {
     if (PsdImport::matches(path)) return importPhotoshop(path);
     if (Movie::matches(path)) return importMovie(path);
     const bool begins = !session_->document() && session_->filePath().isEmpty();
+    // An SVG comes in as paths, each shape a path layer; one the reader can't take is drawn into pixels as before.
+    if (ImageImport::isSvg(path)) {
+        const SvgImport::Result read = SvgImport::readFile(path);
+        if (read.error.isEmpty() && read.paths > 0) {
+            session_->importDocument(read.document, QFileInfo(path).completeBaseName(), std::nullopt, tr("Import SVG"));
+            if (begins && session_->document()) {
+                current_->defaultName = QFileInfo(path).completeBaseName();
+                refreshTabs();
+                setWorkspace(Workspace::Vector);
+            }
+            return {};
+        }
+    }
     // A camera RAW is developed first: what to keep of its range is chosen, not assumed.
     std::optional<RawDevelop::Settings> developed;
     bool opensCameraRaw = false;

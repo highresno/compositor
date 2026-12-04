@@ -3,6 +3,7 @@
 #include "document/Vector.h"
 #include "document/VectorGeometry.h"
 #include "document/VectorExport.h"
+#include "document/SvgImport.h"
 #include "document/Flatten.h"
 
 #include <QPainter>
@@ -56,6 +57,11 @@ double distanceBetween(const VectorPath& a, const QPainterPath& b) {
 } // namespace
 
 namespace {
+
+QByteArray testFile(const QString& name) {
+    QFile file(QStringLiteral(PE_TEST_DATA) + QLatin1Char('/') + name);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
 
 Document exportDocument() {
     Document doc;
@@ -224,6 +230,61 @@ private slots:
         withBlend.layers[1].blendMode = BlendMode::Multiply;
         QCOMPARE(VectorExport::scene(withBlend).size(), 1);
         QVERIFY(!VectorExport::hasPaths(withBlend));
+    }
+
+    void svgOpensAsPaths() {
+        const QByteArray svg = testFile(QStringLiteral("vector-sample.svg"));
+        const SvgImport::Result read = SvgImport::read(svg, QStringLiteral("Test"));
+        QVERIFY2(read.error.isEmpty(), qPrintable(read.error));
+        const Document& doc = read.document;
+        QCOMPARE(doc.size(), QSize(200, 100));
+        QCOMPARE(read.paths, 5);
+        int folders = 0, vectors = 0;
+        for (const Layer& layer : doc.layers) {
+            folders += layer.isGroup;
+            vectors += liveVector(layer).has_value();
+        }
+        QCOMPARE(folders, 1);
+        QCOMPARE(vectors, 5);
+        // The text came in as pixels, named by its id.
+        QVERIFY(std::any_of(doc.layers.cbegin(), doc.layers.cend(), [](const Layer& l) { return l.name == QLatin1String("Label") && !l.image.isNull(); }));
+        // The gradient keeps its colors; the clip became a vector mask.
+        const Layer* gradientRect = nullptr;
+        for (const Layer& layer : doc.layers)
+            if (auto object = liveVector(layer); object && !object->style.fills.isEmpty() && object->style.fills.first().kind == PaintKind::Linear) gradientRect = &layer;
+        QVERIFY(gradientRect);
+        QCOMPARE(liveVector(*gradientRect)->style.strokes.first().width, 4.0); // Half, as the view box is twice the size.
+        QVERIFY(std::any_of(doc.layers.cbegin(), doc.layers.cend(), [](const Layer& l) { return vectorMask(l).has_value(); }));
+        // Drawn, it matches Qt's own rendering of the file.
+        QSvgRenderer renderer(svg);
+        QImage reference(200, 100, QImage::Format_ARGB32_Premultiplied);
+        reference.fill(Qt::transparent);
+        QPainter painter(&reference);
+        renderer.render(&painter);
+        painter.end();
+        const QImage flat = flattenDocument(doc).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        for (QPoint p : {QPoint(15, 25), QPoint(85, 25), QPoint(5, 25), QPoint(125, 70), QPoint(104, 54), QPoint(155, 25), QPoint(170, 25), QPoint(190, 90)}) {
+            const QColor a = flat.pixelColor(p), b = reference.pixelColor(p);
+            QVERIFY2(std::abs(a.red() - b.red()) < 30 && std::abs(a.green() - b.green()) < 30 && std::abs(a.blue() - b.blue()) < 30,
+                     qPrintable(QStringLiteral("%1,%2: %3 vs %4").arg(p.x()).arg(p.y()).arg(a.name(), b.name())));
+        }
+        // Round trip: exported again, it opens with the same paths.
+        const SvgImport::Result again = SvgImport::read(VectorExport::svg(doc), QStringLiteral("Again"));
+        QVERIFY(again.error.isEmpty());
+        QCOMPARE(again.paths, 5);
+    }
+
+    void svgPathDataReadsEveryCommand() {
+        const QByteArray svg = testFile(QStringLiteral("vector-path-data.svg"));
+        const SvgImport::Result read = SvgImport::read(svg, QStringLiteral("D"));
+        QVERIFY(read.error.isEmpty());
+        QCOMPARE(read.paths, 1);
+        const VectorPath path = documentPath(read.document.layers.first());
+        QCOMPARE(path.contours.size(), 2);
+        QVERIFY(path.contours[0].closed);
+        QCOMPARE(path.contours[0].nodes.size(), 4);
+        QVERIFY(!path.contours[1].closed);
+        QVERIFY(QLineF(path.contours[1].nodes.last().point, QPointF(90, 10)).length() < 0.5);
     }
 };
 

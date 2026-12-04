@@ -1660,6 +1660,19 @@ private slots:
         QVERIFY(!session().textDraft());
     }
 
+    void svgFilesOpenAsPaths() {
+        // Into the open canvas: a folder of path layers, one undo step.
+        const int before = int(session().document()->layers.size());
+        window_->openPaths({QStringLiteral(PE_TEST_DATA "/vector-sample.svg")});
+        int paths = 0;
+        for (const Layer& layer : session().document()->layers) paths += liveVector(layer).has_value();
+        QCOMPARE(paths, 5);
+        QVERIFY(int(session().document()->layers.size()) > before + 5);
+        QCOMPARE(session().history().undoLabel(), QString("Import SVG"));
+        session().undo();
+        QCOMPARE(int(session().document()->layers.size()), before);
+    }
+
     void vectorWorkspaceAndAppearance() {
         window_->canvas()->fit(true);
         auto* vectorButton = window_->findChild<QPushButton*>(QStringLiteral("WorkspaceVector"));

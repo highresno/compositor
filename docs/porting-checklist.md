@@ -140,6 +140,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 
 ### Phase 3: vector files
 - [x] Export As SVG, Illustrator (.ai, PDF-compatible), EPS (PostScript 3) and PDF with paths kept as paths: fills, gradients, strokes (inside/outside too), dashes, opacity and vector masks; everything else merged into embedded images in drawing order
+- [x] SVG files open as paths: rectangles, circles, ellipses, lines, polylines, polygons and full path data (arcs too), fills, strokes, linear and radial gradients, opacity, style sheets (class, id, tag), transforms, `use`, groups as folders, clip paths as vector masks, embedded images as pixel layers, text drawn into pixels; a file it can't read comes in as pixels as before
 
 - [ ] Vectors drawn at screen resolution when zoomed in (now drawn at document resolution, like other layers)
 - [x] Pen and Node bar: fill and stroke on or off and their colors, stroke width, inside/center/outside, caps, joins, dashes; selected points' kind
