@@ -11,6 +11,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#undef near // windows.h defines near and far for 16-bit pointers.
+#undef far
 #elif defined(Q_OS_MACOS)
 #include <sys/sysctl.h>
 #else

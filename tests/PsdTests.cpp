@@ -7,6 +7,9 @@
 
 #include <QtEndian>
 #include <QtTest>
+#include <cstring>
+#include "document/Shape.h"
+#include "document/Text.h"
 
 using namespace pe;
 
@@ -34,6 +37,48 @@ struct Writer {
     void i32(int v) { u32(quint32(v)); }
     void raw(const QByteArray& v) { data.append(v); }
 };
+
+// Descriptor pieces, as Photoshop writes them.
+void f64(Writer& w, double v) { char b[8]; quint64 bits; std::memcpy(&bits, &v, 8); qToBigEndian<quint64>(bits, b); w.raw(QByteArray(b, 8)); }
+void key(Writer& w, const QByteArray& k) { w.u32(k.size() == 4 ? 0 : k.size()); w.raw(k); }
+void unicode(Writer& w, const QString& text) { w.u32(text.size()); for (QChar c : text) w.u16(c.unicode()); }
+
+QByteArray typeLayer(const QString& text, const QByteArray& engine, double tx, double ty) {
+    Writer w;
+    w.u16(1);
+    for (double v : {1.0, 0.0, 0.0, 1.0, tx, ty}) f64(w, v);
+    w.u16(50);
+    w.u32(16);
+    unicode(w, "");
+    key(w, "TxLr");
+    w.u32(2);
+    key(w, "Txt ");
+    w.raw("TEXT");
+    unicode(w, text);
+    key(w, "EngineData");
+    w.raw("tdta");
+    w.u32(engine.size());
+    w.raw(engine);
+    // A warp of none.
+    w.u16(1);
+    w.u32(16);
+    unicode(w, "");
+    key(w, "warp");
+    w.u32(1);
+    key(w, "warpStyle");
+    w.raw("enum");
+    key(w, "warpStyle");
+    key(w, "warpNone");
+    return w.data;
+}
+
+QByteArray unitValue(const QByteArray& name, double v) {
+    Writer w;
+    w.raw(name);
+    w.raw("UntF#Pxl");
+    f64(w, v);
+    return w.data;
+}
 
 // PackBits, literal runs only.
 QByteArray packRow(const QByteArray& row) {
@@ -293,6 +338,53 @@ private slots:
         QCOMPARE(read.boards[1].document.width, 150);
     }
 
+    void typeAndShapesStayEditable() {
+        const QByteArray engine =
+            "<< /EngineDict << /StyleRun << /RunArray [ << /StyleSheet << /StyleSheetData << /Font 0 /FontSize 24 "
+            "/FillColor << /Type 1 /Values [ 1.0 1.0 0.0 0.0 ] >> >> >> >> ] >> "
+            "/ParagraphRun << /RunArray [ << /ParagraphSheet << /Properties << /Justification 0 >> >> >> ] >> >> "
+            "/ResourceDict << /FontSet [ << /Name (DejaVuSans) >> ] >> >>";
+        Writer soco;
+        soco.raw("Rd  doub");
+        f64(soco, 0);
+        soco.raw("Grn doub");
+        f64(soco, 128);
+        soco.raw("Bl  doub");
+        f64(soco, 255);
+        Writer vogk;
+        vogk.raw("keyOriginTypelong");
+        vogk.i32(5);
+        vogk.raw("keyOriginShapeBBox");
+        vogk.raw(unitValue("Top ", 20) + unitValue("Left", 30) + unitValue("Btom", 60) + unitValue("Rght", 90));
+        QList<PsdLayer> layers;
+        layers.append({.name = "Title", .rect = QRect(10, 30, 60, 25), .color = Qt::red,
+                       .extra = {{"TySh", typeLayer("Hello", engine, 10, 50)}}});
+        layers.append({.name = "Dot", .rect = QRect(30, 20, 60, 40), .color = Qt::blue, .extra = {{"SoCo", soco.data}, {"vogk", vogk.data}}});
+        const PsdImport::Result read = PsdImport::read(psd(200, 100, layers), "Live.psd", 1'000'000);
+        QCOMPARE(read.error, QString());
+        const Document& doc = read.boards.first().document;
+        const Layer* title = named(doc, "Title");
+        QVERIFY(title);
+        const auto text = liveText(*title);
+        QVERIFY(text);
+        QCOMPARE(text->content, QString("Hello"));
+        QCOMPARE(text->fontSize, 24.0);
+        QCOMPARE(text->color, QColor(255, 0, 0));
+        QCOMPARE(text->fontName, QString("DejaVuSans"));
+        // Its baseline's left end lands where Photoshop's was: (10, 50).
+        QVERIFY(std::abs(title->transform.origin.x() + TextStyle::padding - 10) < 0.5);
+        QVERIFY(title->transform.origin.y() < 50 && title->transform.origin.y() + title->transform.size.height() > 50);
+        const Layer* dot = named(doc, "Dot");
+        QVERIFY(dot);
+        const auto shape = liveShape(*dot);
+        QVERIFY(shape);
+        QCOMPARE(shape->kind, ShapeKind::Ellipse);
+        QCOMPARE(shape->color, QColor(0, 128, 255));
+        QCOMPARE(dot->transform.origin, QPointF(30, 20));
+        QCOMPARE(dot->transform.size, QSizeF(60, 40));
+        for (const PsdImport::Conversion& c : read.conversions) QVERIFY2(!c.message.contains("pixels"), qPrintable(c.message));
+    }
+
     void tooLargeFilesAreCroppedToTheCanvas() {
         // 40×30 canvas; the layer reaches far past it on every side (100×100 pixels).
         const QByteArray file = psd(40, 30, {{.name = "Wide", .rect = QRect(-30, -40, 100, 100), .color = Qt::red,
@@ -337,5 +429,5 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(PsdTests)
+QTEST_MAIN(PsdTests) // Type needs fonts, so a GUI application.
 #include "PsdTests.moc"

@@ -41,6 +41,20 @@ jobs:
       - name: Test
         run: ctest --test-dir build/release --output-on-failure
 
+      - name: Show failing tests
+        if: failure()
+        shell: pwsh
+        working-directory: build/release
+        run: |
+          # Each suite again, its log written to a file so nothing is lost if it ends abruptly.
+          Get-ChildItem *Tests.exe | ForEach-Object {
+            & $_.FullName -o "$($_.BaseName).log,txt" 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              "== $($_.Name) exited with $LASTEXITCODE"
+              if (Test-Path "$($_.BaseName).log") { Get-Content "$($_.BaseName).log" | Select-String -Pattern 'FAIL|Loc:|Actual|Expected|QFATAL|QWARN' | Select-Object -First 40 }
+            }
+          }
+
       - name: Package
         shell: pwsh
         run: |

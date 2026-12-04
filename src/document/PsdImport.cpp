@@ -1,4 +1,5 @@
 #include "document/PsdImport.h"
+#include "document/PsdLive.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -538,14 +539,32 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
             if (const auto rect = artboardRect(raw)) artboards.insert(id, *rect);
         } else {
             layer->opacity = raw.opacity / 255.0 * raw.fill / 255.0;
-            if (!raw.image.isNull()) {
+            // Type and plain filled rectangles and ellipses stay editable, unless a raster mask is tied to their pixels.
+            const bool rasterMask = raw.hasMask && !raw.maskFromRender && (!raw.mask.isNull() || raw.maskDefault != 255);
+            std::optional<PsdLive::Text> liveType;
+            std::optional<PsdLive::Shape> liveShape;
+            if (!rasterMask && hasAny(raw, {"TySh", "tySh"})) liveType = PsdLive::text(raw.extra);
+            else if (!rasterMask && hasAny(raw, {"vmsk", "vsms", "vogk"})) liveShape = PsdLive::shape(raw.extra, canvas.size());
+            if (liveType) {
+                layer->image = liveType->image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+                layer->transform = liveType->transform;
+                setLayerText(*layer, liveType->style);
+                for (const QString& message : liveType->notes) note(raw.name, message);
+            } else if (liveShape) {
+                layer->image = liveShape->image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+                layer->transform.origin = liveShape->bounds.topLeft();
+                layer->transform.size = liveShape->bounds.size();
+                setLayerShape(*layer, liveShape->style);
+                for (const QString& message : liveShape->notes) note(raw.name, message);
+            } else if (!raw.image.isNull()) {
                 layer->image = raw.image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
                 layer->transform.origin = layerRect.topLeft();
                 layer->transform.size = layerRect.size();
             } else {
                 layer->transform.size = QSizeF(width, height);
             }
-            if (hasAny(raw, {"TySh", "tySh", "txt2"})) note(raw.name, QStringLiteral("Type comes in as pixels."));
+            if (liveType || liveShape) {
+            } else if (hasAny(raw, {"TySh", "tySh", "txt2"})) note(raw.name, QStringLiteral("Type comes in as pixels."));
             else if (hasAny(raw, {"vmsk", "vsms", "vogk"})) note(raw.name, QStringLiteral("The shape comes in as pixels."));
             else if (hasAny(raw, {"SoLd", "SoLE", "PlLd"})) note(raw.name, QStringLiteral("The smart object comes in as pixels."));
             if (hasAny(raw, {"levl", "curv", "hue2", "hue ", "expA", "grdm", "brit", "blnc", "nvrt", "thrs", "post", "mixr", "selc",

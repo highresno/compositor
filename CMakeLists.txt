@@ -64,6 +64,7 @@ add_library(pe_core STATIC
     src/document/Gif.cpp
     src/document/GifActions.cpp
     src/document/DepthActions.cpp
+    src/document/PsdLive.cpp
     src/document/ProjectWatcher.cpp
     src/document/Adjustments.cpp
     src/document/Filters.cpp
