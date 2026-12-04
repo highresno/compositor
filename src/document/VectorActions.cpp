@@ -738,7 +738,7 @@ void EditorSession::pathFromSelection() {
 
 namespace pe {
 
-void EditorSession::addPencilPath(const QList<QPointF>& points, double tolerance) {
+void EditorSession::addPencilPath(const QList<QPointF>& points, double tolerance, const QList<double>& pressures) {
     if (!document_ || !canEditLayers() || points.size() < 2) return;
     // Ending near the start closes the loop.
     double extent = 0;
@@ -751,6 +751,28 @@ void EditorSession::addPencilPath(const QList<QPointF>& points, double tolerance
     if (path.contours.first().nodes.size() < 2) return;
     VectorStyle style = penStyle_;
     if (!closed) style.fills.clear();
+    // Pressure along the line, sampled at even steps of its length, as the stroke's width profile.
+    if (pressures.size() == points.size() && !style.strokes.isEmpty()) {
+        const auto [low, high] = std::minmax_element(pressures.begin(), pressures.end());
+        if (*high - *low > 0.08 && *high > 0) {
+            QList<double> along{0};
+            for (qsizetype i = 1; i < points.size(); ++i) along.append(along.last() + QLineF(points[i - 1], points[i]).length());
+            const double total = along.last();
+            QList<QPointF> profile;
+            constexpr int steps = 12;
+            for (int k = 0; k <= steps && total > 0; ++k) {
+                const double at = total * k / steps;
+                qsizetype i = 1;
+                while (i < along.size() - 1 && along[i] < at) ++i;
+                const double span = along[i] - along[i - 1];
+                const double f = span > 0 ? std::clamp((at - along[i - 1]) / span, 0.0, 1.0) : 0;
+                const double p = pressures[i - 1] + (pressures[i] - pressures[i - 1]) * f;
+                profile.append(QPointF(double(k) / steps, std::clamp(p / *high, 0.05, 1.0)));
+            }
+            style.strokes.last().profile = profile;
+            style.strokes.last().width = std::max(style.strokes.last().width, 4.0);
+        }
+    }
     addVectorLayer(path, style, nextName(*document_, QStringLiteral("Curve")));
 }
 
@@ -900,6 +922,145 @@ bool EditorSession::knifeCut(QPointF from, QPointF to) {
     });
     selectedNodes_.clear();
     emit activeLayerChanged();
+    emit vectorChanged();
+    return true;
+}
+
+bool EditorSession::canConvertTextToCurves() const {
+    const Layer* layer = activeLayer();
+    return layer && canEditLayers() && liveText(*layer).has_value();
+}
+
+bool EditorSession::convertTextToCurves() {
+    if (!canConvertTextToCurves()) return false;
+    commitTransform();
+    const Layer* layer = activeLayer();
+    const auto style = liveText(*layer);
+    const auto outlines = textOutlines(*style);
+    if (outlines.isEmpty()) return false;
+    const QTransform map = layerToDocument(layer->transform, textImageSize(*style));
+    Layer base = *layer;
+    setLayerText(base, std::nullopt);
+    QList<Layer> made;
+    for (const auto& [color, outline] : outlines) {
+        VectorPath path = VectorPath::fromPainterPath(map.map(outline));
+        path.fillRule = Qt::WindingFill;
+        Layer part = base;
+        part.id = outlines.size() == 1 ? layer->id : QUuid::createUuid();
+        part.mask.reset();
+        if (outlines.size() > 1) {
+            part.extra = QJsonObject();
+            part.extraFiles.clear();
+            part.opacity = 1;
+            part.blendMode = BlendMode::Normal;
+            part.maskSourceID = QUuid();
+            part.name = QStringLiteral("%1 %2").arg(base.name, color.name());
+        } else part.mask = base.mask;
+        if (!placeVector(part, path, VectorStyle::filled(color))) return false;
+        made.append(part);
+    }
+    const QUuid id = layer->id;
+    edit(QStringLiteral("Convert Text to Curves"), [&](Document& doc) {
+        const int index = doc.indexOf(id);
+        if (index < 0) return;
+        if (made.size() == 1) {
+            doc.layers[index] = made.first();
+            return;
+        }
+        // Several colors: a folder in the text's place, its look kept on the folder.
+        Layer folder = doc.layers[index];
+        folder.isGroup = true;
+        folder.image = QImage();
+        folder.liveImageKey = 0;
+        folder.extra.remove(QStringLiteral("text"));
+        folder.transform = LayerTransform();
+        folder.transform.size = QSizeF(doc.width, doc.height);
+        folder.mask.reset();
+        doc.layers[index] = folder;
+        for (int i = 0; i < made.size(); ++i) {
+            made[i].parentID = id;
+            doc.layers.insert(index + 1 + i, made[i]);
+        }
+        collapsed_.remove(id);
+    });
+    emit activeLayerChanged();
+    emit vectorChanged();
+    return true;
+}
+
+namespace {
+
+// The selected text layer and path layer, when exactly those two are selected.
+std::pair<const Layer*, const Layer*> textAndPath(const Document& document, const QSet<QUuid>& selected) {
+    if (selected.size() != 2) return {};
+    const Layer* text = nullptr;
+    const Layer* path = nullptr;
+    for (const QUuid& id : selected) {
+        const Layer* layer = document.layer(id);
+        if (!layer) return {};
+        if (liveText(*layer)) text = layer;
+        else if (liveVector(*layer)) path = layer;
+    }
+    return text && path ? std::pair(text, path) : std::pair<const Layer*, const Layer*>();
+}
+
+} // namespace
+
+bool EditorSession::canPutTextOnPath() const {
+    if (!document_ || !canEditLayers()) return false;
+    return textAndPath(*document_, selectedLayerIDs()).first != nullptr;
+}
+
+bool EditorSession::putTextOnPath() {
+    if (!canPutTextOnPath()) return false;
+    commitTransform();
+    const auto [text, pathLayer] = textAndPath(*document_, selectedLayerIDs());
+    const auto style = liveText(*text);
+    VectorPath line = documentPath(*pathLayer);
+    if (line.contours.isEmpty()) return false;
+    line.contours = {line.contours.first()};
+    const double scale = text->transform.size.width() / std::max(1, textImageSize(*style).width());
+    QList<std::pair<QColor, QPainterPath>> colored;
+    textAlongPath(*style, line.painterPath(), scale, &colored);
+    if (colored.isEmpty()) return false;
+    QList<Layer> made;
+    const QString name = text->name + QStringLiteral(" on path");
+    for (const auto& [color, outline] : colored) {
+        Layer part;
+        part.id = QUuid::createUuid();
+        part.name = colored.size() == 1 ? name : QStringLiteral("%1 %2").arg(name, color.name());
+        part.parentID = text->parentID;
+        VectorPath path = VectorPath::fromPainterPath(outline);
+        path.fillRule = Qt::WindingFill;
+        if (!placeVector(part, path, VectorStyle::filled(color))) return false;
+        made.append(part);
+    }
+    const QUuid textID = text->id;
+    QUuid top;
+    edit(QStringLiteral("Text on Path"), [&](Document& doc) {
+        const int index = doc.indexOf(textID);
+        if (index < 0) return;
+        doc.layers[index].visible = false;
+        if (made.size() == 1) {
+            doc.layers.insert(index + 1, made.first());
+            top = made.first().id;
+        } else {
+            Layer folder;
+            folder.id = QUuid::createUuid();
+            folder.name = name;
+            folder.isGroup = true;
+            folder.parentID = doc.layers[index].parentID;
+            folder.transform.size = QSizeF(doc.width, doc.height);
+            doc.layers.insert(index + 1, folder);
+            for (int i = 0; i < made.size(); ++i) {
+                made[i].parentID = folder.id;
+                doc.layers.insert(index + 2 + i, made[i]);
+            }
+            top = folder.id;
+        }
+        doc.activeLayerID = top;
+    });
+    selectLayers({top}, top);
     emit vectorChanged();
     return true;
 }

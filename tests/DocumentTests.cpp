@@ -1,4 +1,6 @@
 #include "document/EditorSession.h"
+#include "document/Navigation.h"
+#include "document/Viewport.h"
 #include "document/ProjectStore.h"
 #include "document/Hdr.h"
 #include "document/Flatten.h"
@@ -73,6 +75,47 @@ class DocumentTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void navigationPresets() {
+        using namespace Navigation;
+        const auto S = NavigationPreset::Standard, B = NavigationPreset::Blender;
+        QCOMPARE(wheel(S, {}, false), Wheel::Scroll);
+        QCOMPARE(wheel(S, Qt::ControlModifier, false), Wheel::Zoom);
+        QCOMPARE(wheel(S, Qt::ShiftModifier, false), Wheel::ScrollAcross);
+        QCOMPARE(wheel(B, {}, false), Wheel::Zoom);
+        QCOMPARE(wheel(B, Qt::ControlModifier, false), Wheel::ScrollAcross);
+        QCOMPARE(wheel(B, Qt::ShiftModifier, false), Wheel::Scroll);
+        QCOMPARE(wheel(B, {}, true), Wheel::Scroll); // A touchpad swipe pans, as in Blender.
+        QCOMPARE(wheel(B, Qt::ControlModifier, true), Wheel::Zoom);
+        QCOMPARE(middleDrag(S, Qt::ControlModifier), MiddleDrag::Pan);
+        QCOMPARE(middleDrag(B, {}), MiddleDrag::Pan);
+        QCOMPARE(middleDrag(B, Qt::ShiftModifier), MiddleDrag::Pan);
+        QCOMPARE(middleDrag(B, Qt::ControlModifier), MiddleDrag::Zoom);
+        QCOMPARE(dragZoom(1, 0, -100), 2.0);
+        QCOMPARE(dragZoom(1, -100, 0), 0.5);
+        QCOMPARE(key(S, Qt::Key_Home, {}).action, Key::Action::None);
+        QCOMPARE(key(B, Qt::Key_Home, {}).action, Key::Action::FrameAll);
+        QCOMPARE(key(B, Qt::Key_Plus, Qt::KeypadModifier).action, Key::Action::ZoomIn);
+        QCOMPARE(key(B, Qt::Key_Minus, {}).action, Key::Action::ZoomOut);
+        QCOMPARE(key(B, Qt::Key_Minus, Qt::ControlModifier).action, Key::Action::None); // The menu's Zoom Out.
+        QCOMPARE(key(B, Qt::Key_Period, Qt::KeypadModifier).action, Key::Action::FrameSelected);
+        QCOMPARE(key(B, Qt::Key_Period, {}).action, Key::Action::None);
+        QCOMPARE(key(B, Qt::Key_8, Qt::KeypadModifier).zoom, 8.0);
+        QCOMPARE(key(B, Qt::Key_8, Qt::KeypadModifier | Qt::ControlModifier).zoom, 0.125);
+        QCOMPARE(key(B, Qt::Key_3, Qt::KeypadModifier).action, Key::Action::None);
+        QCOMPARE(key(B, Qt::Key_2, {}).action, Key::Action::None); // The top row sets opacity.
+    }
+
+    void viewportFramesAnArea() {
+        Viewport viewport;
+        viewport.resize(QSizeF(800, 600), 1, nullptr);
+        const QSizeF document(1000, 1000);
+        viewport.frame(QRectF(100, 200, 100, 50), document, 0);
+        QCOMPARE(viewport.zoom(), 8.0); // 800 / 100 and 600 / 50: the smaller.
+        const QRectF shown = viewport.visibleDocumentRect(document);
+        QVERIFY(std::abs(shown.center().x() - 150) < 1e-9 && std::abs(shown.center().y() - 225) < 1e-9);
+        QVERIFY(!viewport.followsFit());
+    }
+
     void blendModeNamesRoundTrip() {
         for (const auto& group : blendModeGroups())
             for (BlendMode mode : group) QCOMPARE(blendModeFromName(blendModeName(mode)), std::optional<BlendMode>(mode));

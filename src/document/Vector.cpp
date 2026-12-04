@@ -5,7 +5,9 @@
 
 #include <QJsonArray>
 #include <QLinearGradient>
+#include <QLineF>
 #include <QPainter>
+#include <QPolygonF>
 #include <QPainterPathStroker>
 #include <QRadialGradient>
 
@@ -53,6 +55,13 @@ QSize pixelSize(const QSizeF& size) {
 // Where a stroke's pen draws for its alignment: inside and outside strokes are drawn twice as wide and clipped.
 void strokePath(QPainter& painter, const QPainterPath& path, bool closed, const VectorStroke& stroke, const QRectF& box, double scale) {
     if (!stroke.paint.isVisible() || stroke.width <= 0) return;
+    if (!stroke.profile.isEmpty()) {
+        painter.save();
+        painter.setOpacity(painter.opacity() * stroke.paint.opacity);
+        painter.fillPath(variableStrokeOutline(path, stroke, scale), stroke.paint.brush(box));
+        painter.restore();
+        return;
+    }
     const StrokeAlign align = closed ? stroke.align : StrokeAlign::Center;
     const double width = stroke.width * scale * (align == StrokeAlign::Center ? 1 : 2);
     QPen pen(stroke.paint.brush(box), width, Qt::SolidLine, stroke.cap, stroke.join);
@@ -284,6 +293,96 @@ VectorPaint VectorPaint::fromJson(const QJsonObject& json) {
     return paint;
 }
 
+double VectorStroke::widthAt(double position) const {
+    if (profile.isEmpty()) return width;
+    if (position <= profile.first().x()) return width * profile.first().y();
+    for (qsizetype i = 1; i < profile.size(); ++i)
+        if (position <= profile[i].x()) {
+            const QPointF a = profile[i - 1], b = profile[i];
+            const double f = b.x() > a.x() ? (position - a.x()) / (b.x() - a.x()) : 1;
+            return width * (a.y() + (b.y() - a.y()) * f);
+        }
+    return width * profile.last().y();
+}
+
+QList<std::pair<QString, QList<QPointF>>> widthProfiles() {
+    return {{QStringLiteral("Uniform"), {}},
+            {QStringLiteral("Taper Both"), {{0, 0}, {0.5, 1}, {1, 0}}},
+            {QStringLiteral("Taper End"), {{0, 1}, {1, 0}}},
+            {QStringLiteral("Taper Start"), {{0, 0}, {1, 1}}},
+            {QStringLiteral("Bulge"), {{0, 0.35}, {0.5, 1}, {1, 0.35}}},
+            {QStringLiteral("Pinch"), {{0, 1}, {0.5, 0.25}, {1, 1}}}};
+}
+
+QPainterPath variableStrokeOutline(const QPainterPath& path, const VectorStroke& stroke, double scale) {
+    QPainterPath outline;
+    outline.setFillRule(Qt::WindingFill);
+    for (QPolygonF line : path.toSubpathPolygons()) {
+        // Repeated points have no direction.
+        QPolygonF clean;
+        for (const QPointF& p : line)
+            if (clean.isEmpty() || QLineF(clean.last(), p).length() > 1e-6) clean.append(p);
+        if (clean.size() < 2) continue;
+        const bool closed = QLineF(clean.first(), clean.last()).length() < 1e-6;
+        if (closed) clean.removeLast();
+        // Long straight runs are split so the width can change along them.
+        {
+            double length = 0;
+            for (qsizetype i = 1; i < clean.size(); ++i) length += QLineF(clean[i - 1], clean[i]).length();
+            if (closed && clean.size() > 1) length += QLineF(clean.last(), clean.first()).length();
+            const double step = std::max(length / 96, 0.5);
+            QPolygonF fine;
+            const qsizetype count = clean.size();
+            for (qsizetype i = 0; i < count; ++i) {
+                fine.append(clean[i]);
+                if (i + 1 == count && !closed) break;
+                const QPointF a = clean[i], b = clean[(i + 1) % count];
+                const int pieces = int(std::ceil(QLineF(a, b).length() / step));
+                for (int k = 1; k < pieces; ++k) fine.append(a + (b - a) * (double(k) / pieces));
+            }
+            clean = fine;
+        }
+        const int n = int(clean.size());
+        if (n < 2) continue;
+        QList<double> along{0};
+        for (int i = 1; i < n; ++i) along.append(along.last() + QLineF(clean[i - 1], clean[i]).length());
+        const double total = along.last() + (closed ? QLineF(clean.last(), clean.first()).length() : 0);
+        if (total <= 0) continue;
+        QPolygonF left, right;
+        for (int i = 0; i < n; ++i) {
+            // The normal: across the two segments meeting here (one at an open line's ends).
+            const QPointF prev = i > 0 ? clean[i - 1] : closed ? clean[n - 1] : clean[i];
+            const QPointF next = i < n - 1 ? clean[i + 1] : closed ? clean[0] : clean[i];
+            QPointF d = next - prev;
+            const double len = std::hypot(d.x(), d.y());
+            if (len <= 0) continue;
+            d /= len;
+            const QPointF normal(-d.y(), d.x());
+            const double half = stroke.widthAt(along[i] / total) * scale / 2;
+            left.append(clean[i] + normal * half);
+            right.append(clean[i] - normal * half);
+        }
+        if (closed) {
+            outline.addPolygon(left);
+            outline.closeSubpath();
+            QPolygonF inner(right.rbegin(), right.rend());
+            outline.addPolygon(inner);
+            outline.closeSubpath();
+        } else {
+            QPolygonF shape = left;
+            for (auto it = right.rbegin(); it != right.rend(); ++it) shape.append(*it);
+            outline.addPolygon(shape);
+            outline.closeSubpath();
+            if (stroke.cap == Qt::RoundCap)
+                for (const auto& [at, position] : {std::pair(clean.first(), 0.0), std::pair(clean.last(), 1.0)}) {
+                    const double r = stroke.widthAt(position) * scale / 2;
+                    if (r > 0) outline.addEllipse(at, r, r);
+                }
+        }
+    }
+    return outline;
+}
+
 QJsonObject VectorStroke::toJson() const {
     QJsonObject json{{QStringLiteral("paint"), paint.toJson()}, {QStringLiteral("width"), width}};
     json.insert(QStringLiteral("cap"), cap == Qt::RoundCap ? QStringLiteral("round") : cap == Qt::SquareCap ? QStringLiteral("square") : QStringLiteral("butt"));
@@ -295,6 +394,11 @@ QJsonObject VectorStroke::toJson() const {
         json.insert(QStringLiteral("dashes"), list);
     }
     if (align != StrokeAlign::Center) json.insert(QStringLiteral("align"), align == StrokeAlign::Inside ? QStringLiteral("inside") : QStringLiteral("outside"));
+    if (!profile.isEmpty()) {
+        QJsonArray list;
+        for (const QPointF& p : profile) list.append(QJsonArray{p.x(), p.y()});
+        json.insert(QStringLiteral("profile"), list);
+    }
     return json;
 }
 
@@ -309,13 +413,24 @@ VectorStroke VectorStroke::fromJson(const QJsonObject& json) {
     for (const QJsonValue& v : json.value(QStringLiteral("dashes")).toArray()) stroke.dashes.append(std::max(0.0, v.toDouble()));
     const QString align = json.value(QStringLiteral("align")).toString();
     stroke.align = align == QLatin1String("inside") ? StrokeAlign::Inside : align == QLatin1String("outside") ? StrokeAlign::Outside : StrokeAlign::Center;
+    for (const QJsonValue& v : json.value(QStringLiteral("profile")).toArray()) {
+        const QJsonArray pair = v.toArray();
+        if (pair.size() == 2) stroke.profile.append(QPointF(std::clamp(pair[0].toDouble(), 0.0, 1.0), std::clamp(pair[1].toDouble(), 0.0, 10.0)));
+    }
+    std::sort(stroke.profile.begin(), stroke.profile.end(), [](QPointF a, QPointF b) { return a.x() < b.x(); });
     return stroke;
 }
 
 double VectorStyle::reach() const {
     double reach = 0;
     for (const VectorStroke& s : strokes) {
-        if (!s.paint.isVisible() || s.align == StrokeAlign::Inside) continue;
+        if (!s.paint.isVisible() || (s.align == StrokeAlign::Inside && s.profile.isEmpty())) continue;
+        double most = 1;
+        for (const QPointF& p : s.profile) most = std::max(most, p.y());
+        if (!s.profile.isEmpty()) {
+            reach = std::max(reach, s.width * most / 2 + 1);
+            continue;
+        }
         const double half = s.align == StrokeAlign::Outside ? s.width : s.width / 2;
         // Miter joins reach further, up to the limit; square caps by √2.
         reach = std::max(reach, half * (s.join == Qt::MiterJoin ? std::max(std::sqrt(2.0), s.miterLimit) : std::sqrt(2.0)));

@@ -1,4 +1,5 @@
 #include "document/EditorSession.h"
+#include "document/Artboard.h"
 #include "document/Hdr.h"
 
 #include <QPainter>
@@ -316,8 +317,16 @@ void EditorSession::importDocument(const Document& source, const QString& name, 
                 if (layer.mask->placement) layer.mask->placement->origin += shift;
             }
             if (covers) {
+                // A folder's vector mask and artboard frame are on the file's canvas: moved with it.
+                const auto mask = vectorMask(layer);
+                const bool maskOn = vectorMaskEnabled(layer);
                 layer.transform.origin = QPointF();
                 layer.transform.size = QSizeF(doc.width, doc.height);
+                if (mask) setVectorMask(layer, mask->mapped(QTransform::fromTranslate(shift.x(), shift.y())), maskOn);
+                if (auto board = artboard(layer)) {
+                    board->rect.translate(shift);
+                    setArtboard(layer, board);
+                }
             } else {
                 layer.transform.origin += shift;
             }

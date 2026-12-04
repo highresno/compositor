@@ -19,6 +19,7 @@
 #include "ui/LayersPanel.h"
 #include "ui/AppearancePanel.h"
 #include "document/SvgImport.h"
+#include "document/PdfImport.h"
 #include "ui/NewCanvasPanel.h"
 #include "ui/ProjectTabs.h"
 #include "ui/AdjustmentPanel.h"
@@ -869,6 +870,34 @@ QString MainWindow::importFile(const QString& path, bool interactive) {
             return {};
         }
     }
+    // A PDF or Illustrator file comes in as paths, each page an artboard; one with nothing readable is drawn into pixels
+    // as before (PDF), or refused (.ai without a PDF part).
+    if (PdfImport::matches(path)) {
+        const PdfImport::Result read = PdfImport::readFile(path);
+        const bool any = std::any_of(read.document.layers.begin(), read.document.layers.end(), [](const Layer& layer) { return !layer.isGroup; });
+        if (read.error.isEmpty() && any) {
+            session_->importDocument(read.document, QFileInfo(path).completeBaseName(), std::nullopt,
+                                     ImageImport::isPdf(path) ? tr("Import PDF") : tr("Import Illustrator File"));
+            if (begins && session_->document()) {
+                current_->defaultName = QFileInfo(path).completeBaseName();
+                refreshTabs();
+                setWorkspace(Workspace::Vector);
+            }
+            lastImportNotes_ = read.skipped;
+            if (interactive && !read.skipped.isEmpty()) {
+                auto* box = new QMessageBox(QMessageBox::Information, tr("Opened with changes"),
+                                            tr("%1 opened as paths. Some things changed on the way in:").arg(QFileInfo(path).fileName()),
+                                            QMessageBox::Ok, this);
+                box->setInformativeText(QStringLiteral("• ") + read.skipped.join(QStringLiteral("\n• ")));
+                box->setAttribute(Qt::WA_DeleteOnClose);
+                box->setWindowModality(Qt::WindowModal);
+                box->open();
+            }
+            return {};
+        }
+        if (!ImageImport::isPdf(path))
+            return QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), read.error.isEmpty() ? tr("Nothing in the file could be read.") : read.error);
+    }
     // A camera RAW is developed first: what to keep of its range is chosen, not assumed.
     std::optional<RawDevelop::Settings> developed;
     bool opensCameraRaw = false;
@@ -1208,7 +1237,7 @@ void MainWindow::buildToolbar() {
     connect(tabs_, &ProjectTabStrip::moveRequested, this, &MainWindow::moveProject);
     bar->addWidget(tabs_);
 
-    QPushButton* fit = pill(tr("Fit"), tr("Fit canvas in window (Ctrl+0)"), std::nullopt);
+    QPushButton* fit = pill(tr("Fit"), tr("Fit canvas in window (F)"), std::nullopt);
     QPushButton* actual = pill(tr("100%"), tr("Actual pixels (Ctrl+1)"), std::nullopt);
     QPushButton* in = pill(QString(), tr("Zoom in (Ctrl++)"), Icon::ZoomIn);
     QPushButton* out = pill(QString(), tr("Zoom out (Ctrl+-)"), Icon::ZoomOut);
@@ -1446,6 +1475,11 @@ void MainWindow::buildMenus() {
         });
         addLayerAction(tr("New &Path from Selection"), {}, [this] { session_->pathFromSelection(); },
                        [this] { return session_->canEditLayers() && session_->selection(); });
+        // Illustrator's Create Outlines (Ctrl+Shift+O there too).
+        addLayerAction(tr("Convert Text to C&urves"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O)}, [this] { session_->convertTextToCurves(); },
+                       [this] { return session_->canConvertTextToCurves(); })->setObjectName(QStringLiteral("text.toCurves"));
+        addLayerAction(tr("&Text on Path"), {}, [this] { session_->putTextOnPath(); },
+                       [this] { return session_->canPutTextOnPath(); })->setObjectName(QStringLiteral("text.onPath"));
         // Path operations on the selected path layers, as Affinity's Geometry menu: the result keeps the lowest's look.
         QMenu* geometry = layer->addMenu(tr("Path &Operations"));
         geometry->setObjectName(QStringLiteral("layer.pathOperations"));
@@ -1577,9 +1611,9 @@ void MainWindow::buildMenus() {
     }
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
-    add(view, tr("&Search Commands…"), {QKeySequence(Qt::CTRL | Qt::Key_F)}, &MainWindow::searchCommands, false);
+    add(view, tr("&Search Commands…"), {QKeySequence(Qt::CTRL | Qt::Key_Space)}, &MainWindow::searchCommands, false);
     // A plain F; a text field with focus takes the F first.
-    QAction* fullscreen = add(view, tr("Toggle &Fullscreen"), {QKeySequence(Qt::Key_F)}, &MainWindow::toggleCanvasOnly, true);
+    QAction* fullscreen = add(view, tr("Toggle &Fullscreen"), {QKeySequence(Qt::CTRL | Qt::Key_F)}, &MainWindow::toggleCanvasOnly, true);
     fullscreen->setCheckable(true);
     connect(fullscreen, &QAction::toggled, this, [fullscreen, this] {
         const QSignalBlocker blocker(fullscreen);
@@ -1600,11 +1634,12 @@ void MainWindow::buildMenus() {
         }
     }
     view->addSeparator();
-    add(view, tr("&Fit Canvas"), {QKeySequence(Qt::CTRL | Qt::Key_0)}, [this] { canvas_->fit(true); }, true);
+    add(view, tr("&Fit Canvas"), {QKeySequence(Qt::Key_F), QKeySequence(Qt::CTRL | Qt::Key_0)}, [this] { canvas_->fit(true); }, true);
     add(view, tr("&Actual Pixels"), {QKeySequence(Qt::CTRL | Qt::Key_1)}, [this] { canvas_->zoomToActualPixels(); }, true);
     add(view, tr("Zoom &In"), {QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)},
         [this] { canvas_->zoomByStep(1); }, true);
     add(view, tr("Zoom &Out"), {QKeySequence(Qt::CTRL | Qt::Key_Minus)}, [this] { canvas_->zoomByStep(-1); }, true);
+    add(view, tr("Zoom to &Selection"), {}, [this] { canvas_->frameSelected(); }, true)->setObjectName(QStringLiteral("zoomToSelection"));
     QAction* navigator = view->addAction(tr("&Navigator (300% and above)"));
     navigator->setCheckable(true);
     navigator->setChecked(QSettings().value(QStringLiteral("navigator/visible"), false).toBool());
@@ -1808,7 +1843,7 @@ void MainWindow::showSettings() {
     dialog->show();
 }
 
-// Search Commands (Ctrl+F): every menu command and tool, by name.
+// Search Commands (Ctrl+Space): every menu command and tool, by name.
 void MainWindow::searchCommands() {
     if (!palette_) palette_ = new CommandPalette(this);
     if (palette_->isVisible()) {

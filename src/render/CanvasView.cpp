@@ -5,6 +5,8 @@
 #include "document/Artboard.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
+#include "document/SharpRender.h"
+#include "document/Navigation.h"
 #include "icons/IconProvider.h"
 #include "theme/Theme.h"
 
@@ -20,6 +22,7 @@
 #include <QPainterPathStroker>
 #include <QPainterPath>
 #include <QWheelEvent>
+#include <QPointingDevice>
 #include <QDateTime>
 #include <QLineF>
 #include <QPolygonF>
@@ -58,6 +61,11 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         const QColor accent = Theme::color(QStringLiteral("color.accent"));
+        // Zoomed in: paths and text drawn sharp over the document's enlarged pixels.
+        if (const QImage& sharp = canvas_->sharpImage(); !sharp.isNull()) {
+            const QRectF region = canvas_->sharpRegion();
+            painter.drawImage(QRectF(canvas_->viewPoint(region.topLeft()), canvas_->viewPoint(region.bottomRight())), sharp);
+        }
         paintPixelGrid(painter);
         paintGrid(painter);
         paintGuides(painter);
@@ -687,6 +695,9 @@ CanvasView::CanvasView(QWidget* parent) : QWidget(parent) {
     overlay_ = new CanvasOverlay(this);
     overlay_->raise();
     navigator_ = new NavigatorMinimap(this);
+    sharpTimer_.setSingleShot(true);
+    sharpTimer_.setInterval(90);
+    connect(&sharpTimer_, &QTimer::timeout, this, &CanvasView::renderSharpView);
     antsTimer_.setInterval(int(Theme::size(QStringLiteral("size.selection.antsInterval"))));
     connect(&antsTimer_, &QTimer::timeout, this, [this] {
         antsPhase_ = (antsPhase_ + 1) % 8;
@@ -790,6 +801,11 @@ void CanvasView::syncTextEditor() {
 }
 
 void CanvasView::refreshView() {
+    // A sharp copy of the old view is stale once anything moves or changes; another follows when the view settles.
+    sharp_ = {};
+    sharpRegion_ = {};
+    if (viewport_.zoom() > 1.05 && flattenedFrom_) sharpTimer_.start();
+    else sharpTimer_.stop();
     overlay_->update();
     if (textEditor_) textEditor_->place();
 #ifdef PE_HAS_RHI
@@ -803,6 +819,16 @@ void CanvasView::refreshView() {
     }
 #endif
     update();
+}
+
+void CanvasView::renderSharpView() {
+    if (!session_ || !flattenedFrom_ || !proofed_.isNull() || viewport_.zoom() <= 1.05) return;
+    const QRectF visible = viewport_.visibleDocumentRect(documentSize()).intersected(QRectF(QPointF(0, 0), documentSize()));
+    const QRectF region = QRectF(visible.toAlignedRect());
+    if (region.isEmpty()) return;
+    sharp_ = renderSharp(*flattenedFrom_, region, viewport_.zoom());
+    sharpRegion_ = sharp_.isNull() ? QRectF() : region;
+    overlay_->update();
 }
 
 void CanvasView::setSession(EditorSession* session) {
@@ -919,6 +945,31 @@ void CanvasView::zoomByStep(int step) {
     emit viewportChanged();
 }
 
+void CanvasView::zoomTo(double value) {
+    if (documentSize().isEmpty()) return;
+    viewport_.setZoom(value, viewport_.center(), documentSize());
+    refreshView();
+    emit viewportChanged();
+}
+
+void CanvasView::frameSelected() {
+    const QSizeF size = documentSize();
+    if (size.isEmpty()) return;
+    QRectF area;
+    if (session_ && session_->selection() && !session_->selection()->isEmpty())
+        area = session_->selection()->coverageBounds();
+    else if (const Layer* layer = session_ ? session_->activeLayer() : nullptr; layer && !layer->isGroup && !layer->image.isNull())
+        area = TransformMath::bounds(layer->transform);
+    area = area.intersected(QRectF(QPointF(0, 0), size));
+    if (area.isEmpty()) {
+        fit(true);
+        return;
+    }
+    viewport_.frame(area, size, Theme::size(QStringLiteral("size.canvas.fitMargin")));
+    refreshView();
+    emit viewportChanged();
+}
+
 void CanvasView::setOutlineView(bool on) {
     if (outlineView_ == on) return;
     outlineView_ = on;
@@ -1013,14 +1064,25 @@ void CanvasView::refreshProof(bool force) {
 
 void CanvasView::wheelEvent(QWheelEvent* event) {
     if (documentSize().isEmpty()) return;
-    if (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) {
-        // Smooth zoom about the pointer: one wheel notch is about 19%.
-        const double notches = event->angleDelta().y() / 120.0;
+    const bool touchpad = event->device() && event->device()->type() == QInputDevice::DeviceType::TouchPad;
+    const Qt::KeyboardModifiers modifiers = event->modifiers();
+    QPointF delta = event->pixelDelta().isNull() ? QPointF(event->angleDelta()) / 2.0 : QPointF(event->pixelDelta());
+    switch (Navigation::wheel(Navigation::preset(), modifiers, touchpad)) {
+    case Navigation::Wheel::Zoom: {
+        // Smooth zoom about the pointer: one wheel notch is about 19%. Some systems turn Shift+wheel sideways.
+        const QPoint angle = event->angleDelta();
+        const double notches = (angle.y() != 0 ? angle.y() : angle.x()) / 120.0;
         viewport_.setZoom(viewport_.zoom() * std::pow(1.19, notches), event->position(), documentSize());
-    } else {
-        QPointF delta = event->pixelDelta().isNull() ? QPointF(event->angleDelta()) / 2.0 : QPointF(event->pixelDelta());
-        if (event->modifiers() & Qt::ShiftModifier) delta = QPointF(delta.y(), delta.x());
+        break;
+    }
+    case Navigation::Wheel::Scroll:
+        // Shift+wheel arrives turned sideways on some systems; scrolling down is what was asked.
+        if (Navigation::preset() == NavigationPreset::Blender && (modifiers & Qt::ShiftModifier) && delta.y() == 0) delta = QPointF(0, delta.x());
         viewport_.translate(delta);
+        break;
+    case Navigation::Wheel::ScrollAcross:
+        viewport_.translate(delta.y() != 0 ? QPointF(delta.y(), delta.x()) : delta);
+        break;
     }
     refreshView();
     emit viewportChanged();
@@ -1032,6 +1094,13 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
     if (documentSize().isEmpty()) return;
     const bool pan = event->button() == Qt::MiddleButton ||
                      (event->button() == Qt::LeftButton && (spaceHeld_ || tool_ == Tool::Hand));
+    if (event->button() == Qt::MiddleButton &&
+        Navigation::middleDrag(Navigation::preset(), event->modifiers()) == Navigation::MiddleDrag::Zoom) {
+        zoomDrag_ = ZoomDrag{event->position(), viewport_.zoom()};
+        lastPointer_ = event->position();
+        updateCursor();
+        return;
+    }
     if (pan) {
         panning_ = true;
         lastPointer_ = event->position();
@@ -1260,6 +1329,13 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
         if (unit.y() == 0) top = std::min(top + delta.y(), bottom - least);
         if (unit.y() == 1) bottom = std::max(top + least, bottom + delta.y());
         session_->setTextBoxRect(QRectF(QPointF(left, top), QPointF(right, bottom)));
+        return;
+    }
+    if (zoomDrag_) {
+        const QPointF moved = event->position() - zoomDrag_->anchor;
+        viewport_.setZoom(Navigation::dragZoom(zoomDrag_->zoom, moved.x(), moved.y()), zoomDrag_->anchor, documentSize());
+        refreshView();
+        emit viewportChanged();
         return;
     }
     if (panning_) {
@@ -1608,6 +1684,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
         overlay_->update();
     }
     panning_ = false;
+    zoomDrag_.reset();
     updateCursor();
 }
 
@@ -1718,6 +1795,18 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         if (session_) session_->cancelBrushStroke();
         return;
     }
+    // The Blender preset's view keys: Home, numpad . and + -, numpad 1 2 4 8.
+    if (!event->isAutoRepeat() || event->key() == Qt::Key_Plus || event->key() == Qt::Key_Equal || event->key() == Qt::Key_Minus) {
+        const Navigation::Key view = Navigation::key(Navigation::preset(), event->key(), event->modifiers());
+        switch (view.action) {
+        case Navigation::Key::Action::None: break;
+        case Navigation::Key::Action::ZoomIn: zoomByStep(1); return;
+        case Navigation::Key::Action::ZoomOut: zoomByStep(-1); return;
+        case Navigation::Key::Action::FrameAll: fit(true); return;
+        case Navigation::Key::Action::FrameSelected: frameSelected(); return;
+        case Navigation::Key::Action::ZoomTo: zoomTo(view.zoom); return;
+        }
+    }
     const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
     if (handleSelectionKey(event->key(), modifiers)) return;
     if (handleCropKey(event->key())) return;
@@ -1777,6 +1866,7 @@ void CanvasView::keyReleaseEvent(QKeyEvent* event) {
 void CanvasView::focusOutEvent(QFocusEvent* event) {
     spaceHeld_ = false;
     panning_ = false;
+    zoomDrag_.reset();
     if (drag_) finishTransformDrag(true);
     if (painting_) finishBrush();
     tipDrag_.reset();
@@ -2137,7 +2227,8 @@ std::pair<QUuid, Qt::Edges> CanvasView::artboardHit(QPointF viewPoint) const {
 }
 
 void CanvasView::updateCursor() {
-    if (panning_) setCursor(Qt::ClosedHandCursor);
+    if (zoomDrag_) setCursor(Qt::SizeVerCursor);
+    else if (panning_) setCursor(Qt::ClosedHandCursor);
     else if (spaceHeld_ || tool_ == Tool::Hand) setCursor(Qt::OpenHandCursor);
     else if (session_ && session_->colorPicker()) setCursor(Qt::CrossCursor);
     else if (cameraRawToolArmed()) setCursor(Qt::CrossCursor);
@@ -2512,11 +2603,32 @@ void CanvasView::tabletEvent(QTabletEvent* event) {
         penSeen_ = true;
         emit penSeen();
     }
+    const double pressure = std::clamp(double(event->pressure()), 0.0, 1.0);
+    // The Pencil with a pen: its pressure becomes the line's varying width (a vector brush).
+    if (tool_ == Tool::Pencil && session_ && !spaceHeld_ && !documentSize().isEmpty()) {
+        if (event->type() == QEvent::TabletPress && event->button() == Qt::LeftButton && session_->canEditLayers()) {
+            setFocus(Qt::MouseFocusReason);
+            pencilPoints_ = {documentPoint(event->position())};
+            pencilPressures_ = {pressure};
+        } else if (event->type() == QEvent::TabletMove && !pencilPoints_.isEmpty()) {
+            pencilPoints_.append(documentPoint(event->position()));
+            pencilPressures_.append(pressure);
+        } else if (event->type() == QEvent::TabletRelease && !pencilPoints_.isEmpty()) {
+            const QList<QPointF> points = std::exchange(pencilPoints_, {});
+            const QList<double> pressures = std::exchange(pencilPressures_, {});
+            session_->addPencilPath(points, 1.5 / viewport().zoom(), pressures);
+        } else {
+            event->ignore();
+            return;
+        }
+        overlay_->update();
+        event->accept();
+        return;
+    }
     if (!isBrushTool() || !session_ || spaceHeld_ || documentSize().isEmpty()) {
         event->ignore();
         return;
     }
-    const double pressure = std::clamp(double(event->pressure()), 0.0, 1.0);
     switch (event->type()) {
     case QEvent::TabletPress:
         if (event->button() != Qt::LeftButton) {

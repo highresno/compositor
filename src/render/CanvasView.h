@@ -23,7 +23,8 @@ class EditorSession;
 
 // The canvas: the document on its checkerboard in the middle of the window, zoomed and panned
 // (EditorCanvas.swift). Navigation follows the original: Hand and Space drag to pan, Zoom clicks in and Alt-clicks
-// out; Ctrl+wheel zooms and the wheel scrolls, as Windows apps do.
+// out; Ctrl+wheel zooms and the wheel scrolls, as Windows apps do. The Blender preset (document/Navigation.h) changes
+// the wheel, the middle button and a few keys to Blender's.
 class CanvasView : public QWidget {
     Q_OBJECT
 public:
@@ -42,7 +43,7 @@ public:
 
     void fit(bool enlarging);
     void centerOn(QPointF documentPoint); // Scrolls there at the same zoom.
-    // Toggle Fullscreen (F): the canvas alone on black.
+    // Toggle Fullscreen (Ctrl+F): the canvas alone on black.
     void setCanvasOnly(bool on);
     bool isCanvasOnly() const { return canvasOnly_; }
     QColor surroundColor() const;
@@ -55,6 +56,10 @@ public:
     void setOutlineView(bool on);
     void zoomToActualPixels();
     void zoomByStep(int step);
+    // Zoom `value` (1 is 100%) about the middle of the view.
+    void zoomTo(double value);
+    // View › Zoom to Selection: frames the selection, else the active layer, else the whole canvas.
+    void frameSelected();
     QString rendererDescription() const;
 
     // Document pixels ↔ this widget's coordinates.
@@ -177,11 +182,27 @@ private:
     QByteArray proofLookup_;
     void refreshProof(bool force);
     const QImage& shownImage() const { return proofed_.isNull() ? flattened_ : proofed_; }
+    // Zoomed in: the visible part drawn again at the screen's resolution, paths and text sharp (SharpRender.h); the
+    // overlay draws it over the document's own pixels once it's ready.
+    QImage sharp_;
+    QRectF sharpRegion_;
+    QTimer sharpTimer_;
+    void renderSharpView();
+public:
+    const QImage& sharpImage() const { return sharp_; }
+    QRectF sharpRegion() const { return sharpRegion_; }
+private:
     QSize lastDocumentSize_;
     QUuid lastDocumentID_;
     Tool tool_ = Tool::Move;
     bool spaceHeld_ = false;
     bool panning_ = false;
+    // Ctrl+middle-drag with the Blender preset: zooms about where it started.
+    struct ZoomDrag {
+        QPointF anchor;
+        double zoom = 1;
+    };
+    std::optional<ZoomDrag> zoomDrag_;
     QPointF lastPointer_;
     QWidget* overlay_ = nullptr;
     std::optional<TransformMath::Drag> drag_;
@@ -210,6 +231,7 @@ private:
     std::optional<bool> gradientDrag_;
     bool shapeDragging_ = false;
     QList<QPointF> pencilPoints_; // The Pencil's line so far, in document pixels.
+    QList<double> pencilPressures_; // With a pen, its pressure at each of them.
     std::optional<std::pair<QPointF, QPointF>> knifeLine_; // The Knife's cut so far.
     std::optional<std::pair<QPointF, QPointF>> artboardDraft_;
     bool penDragging_ = false;  // Pulling out the handles of the Pen's new point.
