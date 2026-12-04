@@ -299,6 +299,12 @@ endif()
 
 qt_add_executable(${APP_TARGET} WIN32 src/main.cpp resources/resources.qrc)
 target_include_directories(${APP_TARGET} PRIVATE src)
+# The .exe's icon, as Explorer, the Start menu and the installer show it (resources/brand/icon, see tools/icon).
+if(WIN32)
+    set(PE_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/brand/icon/app.ico")
+    configure_file(packaging/windows/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
+    target_sources(${APP_TARGET} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+endif()
 
 # The GPU canvas needs Qt 6.7+ (QRhiWidget) and Qt Shader Tools. Without them the canvas is painted by Qt,
 # which is enough for building and testing on older systems.

@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- The app icon: a sheet of colour peeling back to show transparency underneath.
+       Drawn after the original Compositor icon, made as vectors so it can be edited and renamed.
+       Small sizes (16-48 px) use app-icon-small.svg. Regenerate the PNGs and .ico with tools/icon/build_icons.mjs. -->
+  <defs>
+    <clipPath id="tile"><rect x="48" y="48" width="928" height="928" rx="196"/></clipPath>
+    <!-- The paper: everything above and left of the peel. -->
+    <clipPath id="paper"><path d="M0 0H1024V392L548 1024H0Z"/></clipPath>
+    <clipPath id="under"><path d="M1024 392V1024H548Z"/></clipPath>
+
+    <linearGradient id="sheet" gradientUnits="userSpaceOnUse" x1="400" y1="40" x2="640" y2="1000">
+      <stop offset="0" stop-color="#020654"/>
+      <stop offset="0.22" stop-color="#0a22a8"/>
+      <stop offset="0.38" stop-color="#1f5ff0"/>
+      <stop offset="0.50" stop-color="#8f6ee6"/>
+      <stop offset="0.58" stop-color="#f067c4"/>
+      <stop offset="0.68" stop-color="#ff7f8a"/>
+      <stop offset="0.80" stop-color="#ffb04f"/>
+      <stop offset="0.92" stop-color="#ffa13e"/>
+      <stop offset="1" stop-color="#ff6a2c"/>
+    </linearGradient>
+    <radialGradient id="cyan" gradientUnits="userSpaceOnUse" cx="980" cy="260" r="430">
+      <stop offset="0" stop-color="#4fe0ff" stop-opacity="0.95"/>
+      <stop offset="0.5" stop-color="#2aa6ff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#2aa6ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="magenta" gradientUnits="userSpaceOnUse" cx="40" cy="720" r="330">
+      <stop offset="0" stop-color="#ff3fb8" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#ff3fb8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ember" gradientUnits="userSpaceOnUse" cx="560" cy="980" r="300">
+      <stop offset="0" stop-color="#ff4a1c" stop-opacity="0.7"/>
+      <stop offset="1" stop-color="#ff4a1c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="night" gradientUnits="userSpaceOnUse" cx="120" cy="120" r="520">
+      <stop offset="0" stop-color="#000640" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#000640" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9fd8ff" stop-opacity="0.10"/>
+      <stop offset="0.35" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <pattern id="checker" patternUnits="userSpaceOnUse" width="128" height="128" x="48" y="48">
+      <rect width="128" height="128" fill="#e9e9ec"/>
+      <rect width="64" height="64" fill="#9d9da3"/>
+      <rect x="64" y="64" width="64" height="64" fill="#9d9da3"/>
+    </pattern>
+
+    <!-- The curled flap: cream where it bends at the bottom, catching blue light towards the tip. -->
+    <linearGradient id="flap" gradientUnits="userSpaceOnUse" x1="560" y1="1000" x2="1000" y2="420">
+      <stop offset="0" stop-color="#ffd29a"/>
+      <stop offset="0.18" stop-color="#fff4e6"/>
+      <stop offset="0.42" stop-color="#f6f0ff"/>
+      <stop offset="0.68" stop-color="#93acff"/>
+      <stop offset="0.88" stop-color="#5a82ff"/>
+      <stop offset="1" stop-color="#a6dcff"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="18"/></filter>
+    <filter id="softer" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="34"/></filter>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <!-- Transparency under the peel, darkened where the flap shades it. -->
+    <g clip-path="url(#under)">
+      <rect width="1024" height="1024" fill="url(#checker)"/>
+      <path d="M548 1024 L1024 392 L1024 470 L640 1024Z" fill="#000" opacity="0.35" filter="url(#softer)"/>
+    </g>
+
+    <!-- The sheet of colour. -->
+    <g clip-path="url(#paper)">
+      <rect width="1024" height="1024" fill="url(#sheet)"/>
+      <rect width="1024" height="1024" fill="url(#cyan)"/>
+      <rect width="1024" height="1024" fill="url(#magenta)"/>
+      <rect width="1024" height="1024" fill="url(#ember)"/>
+      <rect width="1024" height="1024" fill="url(#night)"/>
+      <rect width="1024" height="1024" fill="url(#gloss)"/>
+      <!-- Shadow the flap casts on the sheet. -->
+      <path d="M520 1000 C556 860 560 720 616 662 C676 600 800 560 1010 400 L1010 520 C820 640 720 680 670 720 C610 770 600 880 580 1000Z"
+            fill="#1a0838" opacity="0.45" filter="url(#soft)" transform="translate(-26 -18)"/>
+    </g>
+
+    <!-- The flap. -->
+    <path d="M548 1024 C566 880 570 740 618 676 C672 604 790 572 1024 392 Z" fill="url(#flap)"/>
+    <!-- Bright edge where the paper turns over. -->
+    <path d="M548 1024 C566 880 570 740 618 676 C672 604 790 572 1024 392" fill="none" stroke="#ffffff" stroke-width="7" stroke-opacity="0.9"/>
+  </g>
+</svg>

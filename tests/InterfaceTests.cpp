@@ -1,6 +1,7 @@
 // The window driven as a person would, on the offscreen platform: the Layers panel's rows and buttons, and the Move
 // tool's drags on the canvas. Screenshots of each state go to the folder in PE_TEST_SHOTS, when it's set.
 
+#include "app/Brand.h"
 #include "document/Artboard.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
@@ -133,6 +134,12 @@ private slots:
     void cleanup() {
         session().close(); // No save prompt on the way out.
         window_.reset();
+    }
+
+    void appIconComesInEverySize() {
+        const QIcon icon = Brand::appIcon();
+        QVERIFY(!icon.isNull());
+        for (int size : {16, 24, 32, 48, 256}) QVERIFY2(icon.availableSizes().contains(QSize(size, size)), qPrintable(QString::number(size)));
     }
 
     void dragMovesTheActiveLayerAndSnaps() {

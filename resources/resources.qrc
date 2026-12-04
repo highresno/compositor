@@ -1,6 +1,16 @@
 <RCC>
   <qresource prefix="/">
     <file>brand/brand.json</file>
+    <file>brand/icon/png/app-icon-16.png</file>
+    <file>brand/icon/png/app-icon-20.png</file>
+    <file>brand/icon/png/app-icon-24.png</file>
+    <file>brand/icon/png/app-icon-32.png</file>
+    <file>brand/icon/png/app-icon-40.png</file>
+    <file>brand/icon/png/app-icon-48.png</file>
+    <file>brand/icon/png/app-icon-64.png</file>
+    <file>brand/icon/png/app-icon-96.png</file>
+    <file>brand/icon/png/app-icon-128.png</file>
+    <file>brand/icon/png/app-icon-256.png</file>
     <file>theme/tokens.json</file>
     <file>theme/app.qss</file>
     <file>icons/tabler/map.json</file>
