@@ -2,6 +2,13 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 131)</title>
+      <sparkle:version>0.1.0.131</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 131)</sparkle:shortVersionString>
+      <changes>Paths and text stay sharp when zoomed in</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.131/Compositor-0.1.0.131-setup.exe" length="54423174" sparkle:os="windows" sparkle:sha256="1e3a10a94748d228acc3b78e7297557003b0982095e428de6643431d34124688" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 130)</title>
       <sparkle:version>0.1.0.130</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 130)</sparkle:shortVersionString>
