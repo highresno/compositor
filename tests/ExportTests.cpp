@@ -490,6 +490,44 @@ private slots:
         QImageReader reader(&buffer, "gif");
         QCOMPARE(reader.imageCount(), 3);
         QCOMPARE(reader.read().pixelColor(5, 5), QColor(Qt::white));
+        QVERIFY(result.data.contains("NETSCAPE2.0")); // Loops forever.
+        QCOMPARE(gifSummary(*reopened.document()), QString("3 frames · 0.5 s"));
+        settings.gifLoopsForever = false;
+        QVERIFY(!ImageExport::encode(*reopened.document(), flattenDocument(*reopened.document()), settings).data.contains("NETSCAPE2.0"));
+    }
+
+    void gifOfAStillCanvasAndSixteenBitPng() {
+        // Without a GIF layer, a single frame of the canvas: clear pixels stay clear, or take the background.
+        Document document;
+        document.width = 8, document.height = 4;
+        Layer layer;
+        layer.id = QUuid::createUuid();
+        layer.image = QImage(4, 4, QImage::Format_RGBA64_Premultiplied);
+        layer.image.fill(QColor::fromRgba64(30000, 0, 0, 65535));
+        layer.transform.size = QSizeF(4, 4);
+        document.layers.append(layer);
+        QVERIFY(canExportGif(document));
+        QCOMPARE(gifSummary(document), QString("1 frame · Still canvas"));
+        ExportSettings settings;
+        settings.format = ExportFormat::GIF;
+        const QImage flat = flattenDocument(document);
+        ExportResult result = ImageExport::encode(document, flat, settings);
+        QCOMPARE(result.error, QString());
+        QImage read = QImage::fromData(result.data, "gif");
+        QCOMPARE(read.size(), QSize(8, 4));
+        QCOMPARE(qAlpha(read.pixel(6, 2)), 0);
+        settings.gifKeepsTransparency = false;
+        settings.background = Qt::blue;
+        read = QImage::fromData(ImageExport::encode(document, flat, settings).data, "gif");
+        QCOMPARE(read.pixelColor(6, 2), QColor(Qt::blue));
+        // A 16-bit PNG keeps the 16-bit layer's precision; off, 8 bits.
+        settings = ExportSettings();
+        settings.format = ExportFormat::PNG;
+        QCOMPARE(QImage::fromData(ImageExport::encode(document, flat, settings).data, "png").depth(), 32);
+        settings.sixteenBit = true;
+        const QImage deep = QImage::fromData(ImageExport::encode(document, flat, settings).data, "png");
+        QCOMPARE(deep.depth(), 64);
+        QCOMPARE(deep.pixelColor(1, 1).rgba64().red(), quint16(30000));
     }
 };
 

@@ -48,7 +48,7 @@ std::optional<Layer> makeLayer(const QByteArray& gif, const QString& name, QStri
 
 // GIF89a: frames of straight RGBA, each with its delay; looped forever. Colors are reduced to 256 a frame, and pixels
 // under half alpha become transparent.
-QByteArray encode(const QList<QImage>& frames, const QList<double>& delays);
+QByteArray encode(const QList<QImage>& frames, const QList<double>& delays, bool loopsForever = true);
 
 } // namespace Gif
 

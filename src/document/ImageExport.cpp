@@ -57,8 +57,16 @@ bool takesCmyk(ExportFormat format) {
 
 bool canExportExr(const Document& document) { return Hdr::available() && hasHdrLayers(document); }
 
-bool canExportGif(const Document& document) {
-    return std::any_of(document.layers.cbegin(), document.layers.cend(), [](const Layer& layer) { return Gif::isAnimated(layer); });
+bool canExportGif(const Document&) { return true; }
+
+QString gifSummary(const Document& document) {
+    const auto top = std::find_if(document.layers.crbegin(), document.layers.crend(), [](const Layer& l) { return Gif::isAnimated(l); });
+    if (top == document.layers.crend()) return QObject::tr("1 frame · Still canvas");
+    const QList<Gif::Frame> frames = Gif::frames(*top);
+    double seconds = 0;
+    for (const Gif::Frame& frame : frames) seconds += frame.delay;
+    const QString count = frames.size() == 1 ? QObject::tr("1 frame") : QObject::tr("%1 frames").arg(frames.size());
+    return QObject::tr("%1 · %2 s").arg(count, QLocale().toString(std::round(seconds * 100) / 100, 'g', 6));
 }
 
 std::optional<ExportFormat> exportFormatNamed(const QString& name) {
@@ -339,28 +347,34 @@ ExportResult ImageExport::encode(const Document& document, const QImage& flatten
         break;
     }
     case ExportFormat::GIF: {
-        // Every frame of the top GIF layer, the rest of the document as it is around it.
+        // Every frame of the top GIF layer, the rest of the document as it is around it; without one, the canvas.
         const auto top = std::find_if(document.layers.crbegin(), document.layers.crend(), [](const Layer& l) { return Gif::isAnimated(l); });
-        if (top == document.layers.crend()) {
-            result.error = QObject::tr("An animated GIF needs a GIF layer.");
-            break;
-        }
         QList<QImage> frames;
         QList<double> delays;
-        for (const Gif::Frame& frame : Gif::frames(*top)) {
-            Document copy = document;
-            Layer* layer = copy.layer(top->id);
-            Gif::select(*layer, frame.index);
-            frames.append(resized(flattenDocument(copy), width, height).convertToFormat(QImage::Format_RGBA8888));
-            delays.append(frame.delay);
+        const auto add = [&](const QImage& flat, double delay) {
+            const QImage frame = resized(flat, width, height);
+            frames.append((settings.gifKeepsTransparency ? frame : over(frame, settings.background)).convertToFormat(QImage::Format_RGBA8888));
+            delays.append(delay);
+        };
+        if (top == document.layers.crend()) {
+            add(flattened, Gif::defaultDelay);
+        } else {
+            for (const Gif::Frame& frame : Gif::frames(*top)) {
+                Document copy = document;
+                Layer* layer = copy.layer(top->id);
+                Gif::select(*layer, frame.index);
+                add(flattenDocument(copy), frame.delay);
+            }
         }
-        result.data = Gif::encode(frames, delays);
+        result.data = Gif::encode(frames, delays, settings.gifLoopsForever);
         result.preview = frames.value(0);
         if (result.data.isEmpty()) result.error = QObject::tr("The image could not be encoded.");
         break;
     }
     case ExportFormat::PNG: {
-        QImage image = sized.convertToFormat(QImage::Format_RGBA8888);
+        // 16 bits a channel: the merge made again at 16 bits.
+        if (settings.sixteenBit && hasDeepLayers(document)) sized = resized(flattenDocumentDeep(document), width, height);
+        QImage image = sized.convertToFormat(sized.depth() > 32 ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
         setResolution(image, resolution);
         QBuffer buffer(&result.data);
         buffer.open(QIODevice::WriteOnly);

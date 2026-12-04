@@ -440,15 +440,15 @@ void le16(QByteArray& out, int value) {
 
 } // namespace
 
-QByteArray encode(const QList<QImage>& frames, const QList<double>& delays) {
+QByteArray encode(const QList<QImage>& frames, const QList<double>& delays, bool loopsForever) {
     if (frames.isEmpty()) return {};
     const QSize size = frames.first().size();
     QByteArray out("GIF89a");
     le16(out, size.width());
     le16(out, size.height());
     out.append(char(0)), out.append(char(0)), out.append(char(0));
-    // Loop forever.
-    out.append("\x21\xFF\x0B" "NETSCAPE2.0" "\x03\x01\x00\x00\x00", 19);
+    // Loop forever; without the extension a GIF plays once.
+    if (loopsForever) out.append("\x21\xFF\x0B" "NETSCAPE2.0" "\x03\x01\x00\x00\x00", 19);
     for (qsizetype f = 0; f < frames.size(); ++f) {
         const QImage image = frames[f].convertToFormat(QImage::Format_RGBA8888).scaled(size);
         QHash<int, int> histogram;

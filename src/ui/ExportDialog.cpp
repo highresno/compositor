@@ -3,11 +3,13 @@
 #include "document/PsdExport.h"
 
 #include "document/Flatten.h"
+#include "document/Gif.h"
 #include "icons/IconProvider.h"
 #include "theme/Theme.h"
 #include "ui/Controls.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -338,6 +340,18 @@ ExportDialog::ExportDialog(const Document& document, ExportFormat format, QWidge
         if (!syncing_) setQuality(value / 100.0);
     });
 
+    // PNG from 16-bit layers: their full precision, in a file about twice the size.
+    auto [depthRow, depthLayout] = row(tr("Depth"));
+    depthRow_ = depthRow;
+    sixteenBit_ = new QCheckBox(tr("16 bits per channel"), depthRow);
+    sixteenBit_->setObjectName(QStringLiteral("ExportSixteenBit"));
+    sixteenBit_->setToolTip(tr("Keep the 16-bit layers' full precision, in a file about twice the size"));
+    depthLayout->addWidget(sixteenBit_);
+    depthLayout->addStretch(1);
+    connect(sixteenBit_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!syncing_) setSixteenBit(on);
+    });
+
     const QStringList channelNames = {tr("Red"), tr("Green"), tr("Blue"), tr("Alpha")};
     for (int channel = 0; channel < 4; ++channel) {
         auto [channelRow, channelLayout] = row(channelNames[channel]);
@@ -411,6 +425,30 @@ ExportDialog::ExportDialog(const Document& document, ExportFormat format, QWidge
     changes_->setObjectName(QStringLiteral("ToolHeaderNote"));
     changes_->setWordWrap(true);
     changesLayout->addWidget(changes_, 1);
+
+    // GIF: looping, transparency, and what it holds.
+    auto [loopRow, loopLayout] = row(tr("Loop"));
+    loopRow_ = loopRow;
+    loop_ = new SegmentedControl({tr("Forever"), tr("Once")}, loopRow);
+    loop_->setObjectName(QStringLiteral("ExportGifLoop"));
+    connect(loop_, &SegmentedControl::picked, this, [this](int index) { setGifLoopsForever(index == 0); });
+    loopLayout->addWidget(loop_);
+    loopLayout->addStretch(1);
+    auto [transparencyRow, transparencyLayout] = row(tr("Transparency"));
+    transparencyRow_ = transparencyRow;
+    transparency_ = new QCheckBox(tr("Keep transparent areas"), transparencyRow);
+    transparency_->setObjectName(QStringLiteral("ExportGifTransparency"));
+    transparency_->setToolTip(tr("GIF keeps fully transparent or opaque pixels; soft edges use a 50% threshold."));
+    transparencyLayout->addWidget(transparency_);
+    transparencyLayout->addStretch(1);
+    connect(transparency_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!syncing_) setGifKeepsTransparency(on);
+    });
+    auto [framesRow, framesLayout] = row(tr("Frames"));
+    framesRow_ = framesRow;
+    auto* frames = new QLabel(gifSummary(document_), framesRow);
+    frames->setObjectName(QStringLiteral("ToolHeaderNote"));
+    framesLayout->addWidget(frames, 1);
 
     // JPEG has no transparency, and a PDF's page shows through it, so both fill it with a color.
     auto [backgroundRow, backgroundLayout] = row(tr("Background"));
@@ -488,6 +526,21 @@ void ExportDialog::setHeight(int height) { setScale(double(height) / flattened_.
 
 void ExportDialog::setQuality(double quality) {
     settings_.quality = std::clamp(quality, 0.0, 1.0);
+    schedule();
+}
+
+void ExportDialog::setSixteenBit(bool on) {
+    settings_.sixteenBit = on;
+    schedule();
+}
+
+void ExportDialog::setGifLoopsForever(bool loops) {
+    settings_.gifLoopsForever = loops;
+    schedule();
+}
+
+void ExportDialog::setGifKeepsTransparency(bool keeps) {
+    settings_.gifKeepsTransparency = keeps;
     schedule();
 }
 
@@ -580,7 +633,17 @@ void ExportDialog::sync() {
     colorRow_->setVisible(takesCmyk(format));
     color_->setText(cmyk_ ? tr("CMYK") : tr("RGB"));
     loadProfile_->setVisible(cmyk_);
-    backgroundRow_->setVisible(format == ExportFormat::JPEG || format == ExportFormat::PDF || (format == ExportFormat::TIFF && inks));
+    backgroundRow_->setVisible(format == ExportFormat::JPEG || format == ExportFormat::PDF || (format == ExportFormat::TIFF && inks) ||
+                               (format == ExportFormat::GIF && !settings_.gifKeepsTransparency));
+    depthRow_->setVisible(format == ExportFormat::PNG && hasDeepLayers(document_));
+    sixteenBit_->setChecked(settings_.sixteenBit);
+    const bool gif = format == ExportFormat::GIF;
+    loopRow_->setVisible(gif);
+    transparencyRow_->setVisible(gif);
+    framesRow_->setVisible(gif);
+    loop_->setCurrent(settings_.gifLoopsForever ? 0 : 1);
+    loop_->setEnabled(std::any_of(document_.layers.cbegin(), document_.layers.cend(), [](const Layer& l) { return Gif::frames(l).size() > 1; }));
+    transparency_->setChecked(settings_.gifKeepsTransparency);
     background_->setStyleSheet(QStringLiteral("QToolButton#ExportBackground { background: %1; }").arg(settings_.background.name()));
     summary_->setText(format == ExportFormat::PSD           ? tr("Layers, folders and masks kept · sRGB")
                       : format == ExportFormat::ChannelPack ? tr("Each channel from a layer, read as grayscale · PNG")

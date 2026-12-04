@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <optional>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -76,6 +77,9 @@ public:
     void setWidth(int width);
     void setHeight(int height);
     void setQuality(double quality);
+    void setSixteenBit(bool on);
+    void setGifLoopsForever(bool loops);
+    void setGifKeepsTransparency(bool keeps);
     void setChannel(int channel, const ChannelSource& source);
     // RGB or CMYK for JPEG, TIFF and PDF; CMYK goes through `profile` (View › CMYK › Profile's).
     void setCmyk(bool on);
@@ -126,6 +130,13 @@ private:
     QPushButton* loadProfile_ = nullptr;
     QWidget* backgroundRow_ = nullptr;
     QToolButton* background_ = nullptr;
+    QWidget* depthRow_ = nullptr;
+    QCheckBox* sixteenBit_ = nullptr;
+    QWidget* loopRow_ = nullptr;
+    SegmentedControl* loop_ = nullptr;
+    QWidget* transparencyRow_ = nullptr;
+    QCheckBox* transparency_ = nullptr;
+    QWidget* framesRow_ = nullptr;
     QList<QWidget*> channelRows_;
     QList<QComboBox*> channels_;
     QLabel* summary_ = nullptr;

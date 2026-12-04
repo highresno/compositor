@@ -23,8 +23,10 @@ std::optional<ExportFormat> exportFormatNamed(const QString& name);
 QList<ExportFormat> exportFormats();
 // The formats that can be written in CMYK.
 bool takesCmyk(ExportFormat format);
-// The animated GIF needs a GIF layer: the top one plays.
+// A GIF layer animates the export (the top one plays); without one it's a single frame of the canvas.
 bool canExportGif(const Document& document);
+// Export As's line about a GIF: "12 frames · 1.2 s", or "1 frame · Still canvas".
+QString gifSummary(const Document& document);
 // OpenEXR keeps HDR layers' light brighter than white: offered when there are some.
 bool canExportExr(const Document& document);
 
@@ -44,6 +46,9 @@ struct ExportSettings {
     QList<ChannelSource> channels;     // Channel Pack: red, green, blue, alpha.
     // In this CMYK profile's inks, for print (JPEG, TIFF and PDF), over the background; none for RGB.
     std::optional<CmykProfile> cmyk;
+    bool sixteenBit = false;        // PNG: the 16-bit layers' full precision.
+    bool gifLoopsForever = true;    // GIF: plays on and on, or once.
+    bool gifKeepsTransparency = true; // GIF: clear pixels stay clear; otherwise they're filled with the background.
     friend bool operator==(const ExportSettings&, const ExportSettings&) = default;
 };
 

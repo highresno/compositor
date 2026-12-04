@@ -1371,7 +1371,7 @@ void MainWindow::buildMenus() {
         fullscreen->setChecked(canvasOnly_);
     });
     view->addSeparator();
-    add(view, tr("&Fit on Screen"), {QKeySequence(Qt::CTRL | Qt::Key_0)}, [this] { canvas_->fit(true); }, true);
+    add(view, tr("&Fit Canvas"), {QKeySequence(Qt::CTRL | Qt::Key_0)}, [this] { canvas_->fit(true); }, true);
     add(view, tr("&Actual Pixels"), {QKeySequence(Qt::CTRL | Qt::Key_1)}, [this] { canvas_->zoomToActualPixels(); }, true);
     add(view, tr("Zoom &In"), {QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)},
         [this] { canvas_->zoomByStep(1); }, true);
