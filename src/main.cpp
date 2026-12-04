@@ -19,6 +19,7 @@ int main(int argc, char* argv[]) {
     QApplication::setApplicationName(brand.settingsKey);
     QApplication::setApplicationDisplayName(brand.displayName);
     QApplication::setOrganizationName(brand.organization);
+    QApplication::setApplicationVersion(QStringLiteral(PE_VERSION));
 
     // The subject and depth models, for the filters that light or cut out the subject, once they're downloaded.
     pe::ml::install();

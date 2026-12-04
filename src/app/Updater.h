@@ -1,0 +1,80 @@
+#pragma once
+
+#include <QByteArray>
+#include <QObject>
+#include <QPointer>
+#include <QStringList>
+#include <QUrl>
+
+#include <functional>
+#include <optional>
+
+class QNetworkAccessManager;
+class QWidget;
+
+namespace pe {
+
+// One release in the update feed: a Sparkle-style appcast (the original's), so the same feed format and tools serve
+// both. Each <item> holds <sparkle:version>, <sparkle:shortVersionString>, <changes> (plain text, a line a change) and
+// an <enclosure url="…" length="…" sparkle:os="windows|linux" sparkle:sha256="…"/>.
+struct UpdateItem {
+    QString version;      // Compared, as a version number.
+    QString shownVersion; // As people read it.
+    QStringList changes;
+    QUrl download;
+    qint64 length = 0;
+    QByteArray sha256; // Hex.
+};
+
+// Help › Check for Updates… and the daily check in the background (UpdateDriver.swift, Sparkle's role): the newest
+// release for this system, offered with what's new; Install Update downloads it, checks its size and SHA-256 and, on
+// Windows, that it is signed by the same publisher as this copy, then runs the installer and quits. Remind Me Later
+// asks again next time; Skip This Version stays quiet until a newer one. The feed comes from brand.json
+// ("updateFeed"); without one, the menu says updates aren't set up for this build.
+class Updater : public QObject {
+    Q_OBJECT
+public:
+    enum class Choice { Install, Later, Skip };
+
+    explicit Updater(QWidget* window, QObject* parent = nullptr);
+
+    static QString currentVersion();
+    static QString systemName(); // "windows", "linux" or "macos", as sparkle:os says it.
+    // The newest item in `appcast` for `system` that is newer than `current`; none when there's nothing newer.
+    static std::optional<UpdateItem> newest(const QByteArray& appcast, const QString& current, const QString& system);
+    // Whether `file` is the download `item` describes.
+    static bool matches(const QString& file, const UpdateItem& item);
+
+    QUrl feed() const { return feed_; }
+    void setFeed(const QUrl& feed) { feed_ = feed; }
+    bool checksAutomatically() const;
+    void setChecksAutomatically(bool on);
+    bool downloadsAutomatically() const;
+    void setDownloadsAutomatically(bool on);
+
+    // Help › Check for Updates…: says so when there's nothing new. `appcast` given, for tests, instead of the feed.
+    void checkNow(std::optional<QByteArray> appcast = std::nullopt);
+    // At launch: once a day, unless turned off, and only speaking up when there's something new.
+    void checkIfDue();
+
+    // For tests: answers the offer instead of asking, and receives the message shown when nothing is new.
+    std::function<Choice(const UpdateItem&)> answer_;
+    std::function<void(const QString&)> notice_;
+    std::optional<UpdateItem> lastOffer_;
+
+signals:
+    void finished();
+
+private:
+    void handle(const QByteArray& appcast, bool quiet);
+    Choice offer(const UpdateItem& item);
+    void install(const UpdateItem& item);
+    void tell(const QString& title, const QString& message);
+
+    QPointer<QWidget> window_;
+    QNetworkAccessManager* network_ = nullptr;
+    QUrl feed_;
+    bool busy_ = false;
+};
+
+} // namespace pe

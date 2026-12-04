@@ -13,6 +13,7 @@
 #include "ui/CommandPalette.h"
 #include "ui/LayersPanel.h"
 #include "ui/MainWindow.h"
+#include "app/Updater.h"
 #include "ui/ToolRail.h"
 #include "ui/GifTimeline.h"
 #include "document/Gif.h"
@@ -36,6 +37,7 @@
 #include <QMimeData>
 #include <QTemporaryDir>
 #include <QSettings>
+#include <QCryptographicHash>
 #include <QDialog>
 #include <QLabel>
 #include <QLineEdit>
@@ -1961,6 +1963,69 @@ private slots:
         QCOMPARE(undo->action->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Z));
         QCOMPARE(brush->action->shortcut(), QKeySequence(Qt::Key_B));
         QSettings().remove(QLatin1String(Shortcuts::settingsKey));
+    }
+
+    void updatesComeFromTheFeed() {
+        const auto feed = [](const QByteArray& sha) {
+            return QByteArray(
+                "<?xml version=\"1.0\"?><rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\"><channel>"
+                "<item><title>Old</title><sparkle:version>0.0.9</sparkle:version>"
+                "<enclosure url=\"https://example.com/old.exe\" length=\"5\" sparkle:os=\"windows\" sparkle:sha256=\"" + sha + "\"/></item>"
+                "<item><title>New</title><sparkle:version>99.1</sparkle:version><sparkle:shortVersionString>99.1 beta</sparkle:shortVersionString>"
+                "<changes>Faster brushes\n\nNew filters</changes>"
+                "<enclosure url=\"https://example.com/new.exe\" length=\"5\" sparkle:os=\"windows\" sparkle:sha256=\"" + sha + "\"/></item>"
+                "<item><title>Newest elsewhere</title><sparkle:version>100</sparkle:version>"
+                "<enclosure url=\"https://example.com/n.AppImage\" length=\"5\" sparkle:os=\"linux\" sparkle:sha256=\"" + sha + "\"/></item>"
+                "<item><title>Unsafe</title><sparkle:version>101</sparkle:version>"
+                "<enclosure url=\"http://example.com/u.exe\" length=\"5\" sparkle:os=\"windows\" sparkle:sha256=\"" + sha + "\"/></item>"
+                "</channel></rss>");
+        };
+        const QByteArray sha = QCryptographicHash::hash("hello", QCryptographicHash::Sha256).toHex();
+        const auto item = Updater::newest(feed(sha), "0.1.0", "windows");
+        QVERIFY(item);
+        QCOMPARE(item->version, QString("99.1"));
+        QCOMPARE(item->shownVersion, QString("99.1 beta"));
+        QCOMPARE(item->changes, QStringList({"Faster brushes", "New filters"}));
+        QCOMPARE(item->download, QUrl("https://example.com/new.exe"));
+        QCOMPARE(Updater::newest(feed(sha), "0.1.0", "linux")->version, QString("100"));
+        QVERIFY(!Updater::newest(feed(sha), "100.0", "windows"));
+        QVERIFY(!Updater::newest(feed("short"), "0.1.0", "windows"));
+
+        QTemporaryDir folder;
+        QFile file(folder.filePath("new.exe"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("hello");
+        file.close();
+        QVERIFY(Updater::matches(file.fileName(), *item));
+        UpdateItem other = *item;
+        other.sha256 = QByteArray(64, 'a');
+        QVERIFY(!Updater::matches(file.fileName(), other));
+
+        // Offered with what's new; Skip keeps a quiet check quiet about that version; nothing new says so.
+        QSettings().remove("updates");
+        Updater* updater = window_->updater();
+        QString notice;
+        int offers = 0;
+        updater->notice_ = [&](const QString& text) { notice = text; };
+        updater->answer_ = [&](const UpdateItem&) { ++offers; return Updater::Choice::Skip; };
+        const QByteArray platformFeed = feed(sha).replace("sparkle:os=\"windows\"", "sparkle:os=\"" + Updater::systemName().toLatin1() + "\"");
+        updater->checkNow(platformFeed);
+        QCOMPARE(offers, 1);
+        QVERIFY(updater->lastOffer_);
+        QCOMPARE(QSettings().value("updates/skippedVersion").toString(), updater->lastOffer_->version);
+        updater->checkNow(QByteArray("<rss/>"));
+        QVERIFY(notice.contains("newest version"));
+        QVERIFY(updater->checksAutomatically());
+        updater->notice_ = nullptr;
+        updater->answer_ = nullptr;
+        QSettings().remove("updates");
+        // This build has no feed, so the menu says so instead of reaching out.
+        if (updater->feed().isEmpty()) {
+            updater->notice_ = [&](const QString& text) { notice = text; };
+            updater->checkNow();
+            QVERIFY(notice.contains("aren’t set up"));
+            updater->notice_ = nullptr;
+        }
     }
 
     void layersExportAsTrimmedPngs() {

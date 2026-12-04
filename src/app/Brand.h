@@ -11,6 +11,7 @@ struct Brand {
     QString organization;
     QString untitledDocument;
     QString settingsKey;
+    QString updateFeed; // The appcast Help › Check for Updates reads; empty when this build has none.
 
     static const Brand& current();
 };

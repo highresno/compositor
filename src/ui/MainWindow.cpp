@@ -24,6 +24,7 @@
 #include "ui/ToolHeaderBar.h"
 #include "ui/ToolRail.h"
 #include "ui/Shortcuts.h"
+#include "app/Updater.h"
 #include "ui/GifTimeline.h"
 
 #include <QActionGroup>
@@ -108,7 +109,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     if (!restoreGeometry(settings.value(QStringLiteral("window/geometry")).toByteArray())) resize(1180, 760);
     showPage(createPage(untitledName()));
     buildToolbar();
+    updater_ = new Updater(this, this);
     buildMenus();
+    // Once a day at most, quietly, and not before the window is up.
+    QTimer::singleShot(3000, updater_, [this] { updater_->checkIfDue(); });
     selectTool(Tool::Move);
     refresh();
     welcome_->focusWidth();
@@ -1294,6 +1298,12 @@ void MainWindow::buildMenus() {
     add(window, tr("Show &Previous Tab"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_Backtab)},
         [step] { step(-1); }, false);
     QMenu* help = menuBar()->addMenu(tr("&Help"));
+    add(help, tr("Check for &Updates…"), {}, [this] { updater_->checkNow(); }, false)->setObjectName(QStringLiteral("help.checkForUpdates"));
+    QAction* automatic = help->addAction(tr("Check for Updates Automatically"));
+    automatic->setCheckable(true);
+    automatic->setChecked(updater_->checksAutomatically());
+    connect(automatic, &QAction::toggled, this, [this](bool on) { updater_->setChecksAutomatically(on); });
+    help->addSeparator();
     QAction* renderer = help->addAction(QString());
     renderer->setEnabled(false);
     connect(help, &QMenu::aboutToShow, this, [this, renderer] { renderer->setText(tr("Renderer: %1").arg(canvas_->rendererDescription())); });

@@ -9,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: windows-2022
+    env:
+      HAS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -48,6 +50,43 @@ jobs:
           windeployqt --release --no-translations --no-opengl-sw dist/PhotoEditor.exe
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist/
 
+      - name: Sign
+        # Only when a code-signing certificate is set up as secrets (docs/releasing.md); unsigned builds still install,
+        # but the in-app updater only installs updates Windows trusts.
+        if: env.HAS_CERTIFICATE == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          [IO.File]::WriteAllBytes("$PWD/cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          signtool sign /f cert.pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 dist/PhotoEditor.exe
+          Remove-Item cert.pfx
+
+      - name: Installer
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $brand = Get-Content resources/brand/brand.json -Raw | ConvertFrom-Json
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(\S+ VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidate = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $candidate)) { choco install innosetup -y --no-progress | Out-Null }
+            $iscc = $candidate
+          } else { $iscc = $iscc.Source }
+          & $iscc "/DAppName=$($brand.displayName)" "/DAppPublisher=$($brand.organization)" "/DAppVersion=$version" "/DSourceDir=$PWD\dist" "/DOutputDir=$PWD\installer" packaging/windows/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "The installer couldn't be built" }
+          if ($env:WINDOWS_CERTIFICATE) {
+            [IO.File]::WriteAllBytes("$PWD/cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            Get-ChildItem installer/*.exe | ForEach-Object { signtool sign /f cert.pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 $_.FullName }
+            Remove-Item cert.pfx
+          }
+          # What the appcast's enclosure needs: the size and SHA-256.
+          Get-ChildItem installer/*.exe | ForEach-Object { "$($_.Name) length=$($_.Length) sha256=$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())" } | Tee-Object installer/enclosure.txt
+
       - name: Screenshot
         shell: pwsh
         env:
@@ -62,6 +101,11 @@ jobs:
         with:
           name: PhotoEditor-windows
           path: dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoEditor-windows-installer
+          path: installer/
 
       - uses: actions/upload-artifact@v4
         with:

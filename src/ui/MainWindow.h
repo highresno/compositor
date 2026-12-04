@@ -103,6 +103,7 @@ public:
     void editShortcuts();
     Shortcuts& shortcuts() { return shortcuts_; }
     std::function<void(ShortcutsDialog*)> shortcutsDialogHook_;
+    class Updater* updater() const { return updater_; }
     // Image › Adjustments: opens the adjustment's panel beside the canvas (Ctrl+M Curves, Ctrl+L Levels, Ctrl+U Hue/Saturation).
     void beginAdjustment(AdjustmentKind kind);
     void selectSubject(); // Select › Subject, once the subject model is here.
@@ -186,6 +187,7 @@ private:
     void searchCommands();
     CommandPalette* palette_ = nullptr;
     Shortcuts shortcuts_;
+    class Updater* updater_ = nullptr;
     QList<QPushButton*> zoomButtons_;
     QList<std::pair<QAction*, std::function<bool()>>> layerActions_;
     QAction* visibilityAction_ = nullptr;

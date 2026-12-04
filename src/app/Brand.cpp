@@ -16,6 +16,7 @@ const Brand& Brand::current() {
         b.organization = json.value(QStringLiteral("organization")).toString(b.organization);
         b.untitledDocument = json.value(QStringLiteral("untitledDocument")).toString(b.untitledDocument);
         b.settingsKey = json.value(QStringLiteral("settingsKey")).toString(b.settingsKey);
+        b.updateFeed = json.value(QStringLiteral("updateFeed")).toString();
         return b;
     }();
     return brand;

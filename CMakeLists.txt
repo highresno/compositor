@@ -153,6 +153,7 @@ set(APP_TARGET PhotoEditor)
 # Everything but main(): the window and its widgets, in a library the interface tests link too.
 set(UI_SOURCES
     src/app/Brand.cpp
+    src/app/Updater.cpp
     src/theme/Tokens.cpp
     src/theme/Theme.cpp
     src/icons/IconProvider.cpp
@@ -187,6 +188,10 @@ set(UI_SOURCES
 add_library(pe_ui STATIC ${UI_SOURCES})
 target_include_directories(pe_ui PUBLIC src)
 target_link_libraries(pe_ui PUBLIC pe_core Qt6::Widgets Qt6::Svg Qt6::Network)
+target_compile_definitions(pe_ui PUBLIC PE_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+    target_link_libraries(pe_ui PRIVATE wintrust crypt32)
+endif()
 
 qt_add_executable(${APP_TARGET} WIN32 src/main.cpp resources/resources.qrc)
 target_include_directories(${APP_TARGET} PRIVATE src)
