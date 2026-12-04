@@ -2,6 +2,14 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 144)</title>
+      <sparkle:version>0.1.0.144</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 144)</sparkle:shortVersionString>
+      <changes>New: Canvas overlays follow the pointer on scaled Windows displays</changes>
+      <sparkle:releaseNotesLink>https://github.com/highresno/compositor/releases/tag/experimental-0.1.0.144</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.144/Compositor-0.1.0.144-setup.exe" length="54826054" sparkle:os="windows" sparkle:sha256="d87d8170a6e1b66adc14415dfe4fcf626dcfabe5844d474105c7edc20a2b8ccf" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 141)</title>
       <sparkle:version>0.1.0.141</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 141)</sparkle:shortVersionString>
