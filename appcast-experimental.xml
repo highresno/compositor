@@ -2,6 +2,13 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 108)</title>
+      <sparkle:version>0.1.0.108</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 108)</sparkle:shortVersionString>
+      <changes>Photo and Vector workspaces, Appearance panel</changes>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.108/Compositor-0.1.0.108-setup.exe" length="54288135" sparkle:os="windows" sparkle:sha256="dc79146a301a09587cc7ae804478f23e31cfc6bd29a7ae517abcf7f79faa05d5" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 106)</title>
       <sparkle:version>0.1.0.106</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 106)</sparkle:shortVersionString>
