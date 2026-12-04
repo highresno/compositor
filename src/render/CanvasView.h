@@ -161,6 +161,11 @@ private:
     QPointer<QWidget> gpu_; // GpuCanvasSurface when the GPU canvas is in use.
     Viewport viewport_;
     QImage flattened_;
+    // The picture as View › CMYK shows it (through proofLookup_), or null for the document's own colors.
+    QImage proofed_;
+    QByteArray proofLookup_;
+    void refreshProof(bool force);
+    const QImage& shownImage() const { return proofed_.isNull() ? flattened_ : proofed_; }
     QSize lastDocumentSize_;
     QUuid lastDocumentID_;
     Tool tool_ = Tool::Move;

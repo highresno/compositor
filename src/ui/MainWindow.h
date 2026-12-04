@@ -104,6 +104,10 @@ public:
     Shortcuts& shortcuts() { return shortcuts_; }
     std::function<void(ShortcutsDialog*)> shortcutsDialogHook_;
     class Updater* updater() const { return updater_; }
+    // View › CMYK › Profile › Load Profile…; for tests, cmykProfilePathHook_ answers instead of the file dialog.
+    void loadCmykProfile();
+    std::function<QString()> cmykProfilePathHook_;
+    class CanvasPills* canvasPills() const;
     // Image › Adjustments: opens the adjustment's panel beside the canvas (Ctrl+M Curves, Ctrl+L Levels, Ctrl+U Hue/Saturation).
     void beginAdjustment(AdjustmentKind kind);
     void selectSubject(); // Select › Subject, once the subject model is here.
@@ -128,6 +132,7 @@ private:
         ToolRail* rail = nullptr;
         class GifTimeline* timeline = nullptr;
         CanvasView* canvas = nullptr;
+        class CanvasPills* pills = nullptr;
         NewCanvasPanel* welcome = nullptr;
         LayersPanel* layers = nullptr;
         StatusBar* status = nullptr;

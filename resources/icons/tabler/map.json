@@ -66,6 +66,8 @@
     "adjust.reset": "rotate.svg",
     "adjust.guideLine": "line.svg",
     "media.play": "player-play.svg",
-    "media.pause": "player-pause.svg"
+    "media.pause": "player-pause.svg",
+    "proof.print": "printer.svg",
+    "proof.warning": "alert-triangle.svg"
   }
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document/Cmyk.h"
 #include "document/Document.h"
 
 #include <QByteArray>
@@ -20,6 +21,8 @@ QString exportFormatExtension(ExportFormat format); // "png", "jpg", …
 std::optional<ExportFormat> exportFormatNamed(const QString& name);
 // The formats Export As offers, in its order: JPEG and PNG side by side, the rest in a menu.
 QList<ExportFormat> exportFormats();
+// The formats that can be written in CMYK.
+bool takesCmyk(ExportFormat format);
 // The animated GIF needs a GIF layer: the top one plays.
 bool canExportGif(const Document& document);
 
@@ -37,6 +40,8 @@ struct ExportSettings {
     double quality = 0.85;             // JPEG.
     QColor background = Qt::white;     // JPEG and PDF fill transparency with it.
     QList<ChannelSource> channels;     // Channel Pack: red, green, blue, alpha.
+    // In this CMYK profile's inks, for print (JPEG, TIFF and PDF), over the background; none for RGB.
+    std::optional<CmykProfile> cmyk;
     friend bool operator==(const ExportSettings&, const ExportSettings&) = default;
 };
 

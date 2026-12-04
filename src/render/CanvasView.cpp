@@ -665,6 +665,7 @@ void CanvasView::setSession(EditorSession* session) {
         connect(session_, &EditorSession::textDraftEdited, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::cropChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::viewOptionsChanged, overlay_, qOverload<>(&QWidget::update));
+        connect(session_, &EditorSession::viewOptionsChanged, this, [this] { refreshProof(false); });
         connect(session_, &EditorSession::brushSettingsChanged, overlay_, qOverload<>(&QWidget::update));
         connect(session_, &EditorSession::colorPickerChanged, this, [this] {
             updateCursor();
@@ -685,6 +686,7 @@ void CanvasView::documentChanged() {
     const auto& document = session_ ? session_->document() : std::optional<Document>();
     if (!document) {
         flattened_ = {};
+        proofed_ = {};
         flattenedFrom_.reset();
         updateAntsTimer();
         lastDocumentID_ = {};
@@ -700,9 +702,7 @@ void CanvasView::documentChanged() {
     if (!flattenedFrom_ || flattened_.isNull() || !(*flattenedFrom_ == shown)) {
         flattened_ = flattenDocument(shown);
         flattenedFrom_ = std::move(shown);
-#ifdef PE_HAS_RHI
-        if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) surface->setDocumentImage(flattened_);
-#endif
+        refreshProof(true);
     }
     updateAntsTimer();
     // A new document, or one whose canvas changed size, fits the window again (stopping at 100%).
@@ -822,7 +822,22 @@ void CanvasView::paintEvent(QPaintEvent*) {
     paintCheckerboard(painter, rect);
     // Smooth when zoomed out, square pixels when zoomed in, as in the original.
     painter.setRenderHint(QPainter::SmoothPixmapTransform, viewport_.zoom() < 1);
-    painter.drawImage(rect, flattened_);
+    painter.drawImage(rect, shownImage());
+}
+
+// View › CMYK: the whole picture through the proof's lookup again, when it changed or the picture did.
+void CanvasView::refreshProof(bool force) {
+    const QByteArray lookup = session_ ? session_->proofLookup() : QByteArray();
+    if (!force && lookup == proofLookup_) return;
+    proofLookup_ = lookup;
+    proofed_ = lookup.isEmpty() || flattened_.isNull() ? QImage() : Cmyk::applyLookup(flattened_, lookup);
+#ifdef PE_HAS_RHI
+    if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) {
+        if (!flattened_.isNull()) surface->setDocumentImage(shownImage());
+        surface->update();
+    }
+#endif
+    update();
 }
 
 void CanvasView::wheelEvent(QWheelEvent* event) {
@@ -2019,11 +2034,18 @@ void CanvasView::brushPainted(const QRectF& documentRect) {
     if (!session_ || flattened_.isNull()) return;
     const QRect region = documentRect.toAlignedRect().adjusted(-1, -1, 1, 1).intersected(flattened_.rect());
     if (region.isEmpty()) return;
-    const QImage patch = flattenDocument(session_->displayDocument(), region);
+    QImage patch = flattenDocument(session_->displayDocument(), region);
     if (patch.isNull()) return;
     if (flattened_.format() != patch.format()) flattened_ = flattened_.convertToFormat(patch.format());
     for (int y = 0; y < patch.height(); ++y)
         memcpy(flattened_.scanLine(region.top() + y) + size_t(region.left()) * 4, patch.constScanLine(y), size_t(region.width()) * 4);
+    if (!proofed_.isNull()) {
+        // Proofing: the new dabs through the lookup too.
+        patch = Cmyk::applyLookup(patch, proofLookup_);
+        if (proofed_.format() != patch.format()) proofed_ = proofed_.convertToFormat(patch.format());
+        for (int y = 0; y < patch.height(); ++y)
+            memcpy(proofed_.scanLine(region.top() + y) + size_t(region.left()) * 4, patch.constScanLine(y), size_t(region.width()) * 4);
+    }
 #ifdef PE_HAS_RHI
     if (auto* surface = qobject_cast<GpuCanvasSurface*>(gpu_.data())) {
         surface->patchDocumentImage(patch, region.topLeft());

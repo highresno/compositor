@@ -3,6 +3,7 @@
 
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
+#include "TestCmykProfile.h"
 #include "document/PsdImport.h"
 
 #include <QtEndian>
@@ -106,7 +107,7 @@ QByteArray channel(const QByteArray& plane, int width, int height, bool rle) {
     return w.data;
 }
 
-QByteArray psd(int width, int height, const QList<PsdLayer>& layers) {
+QByteArray psd(int width, int height, const QList<PsdLayer>& layers, const QByteArray& icc = {}) {
     Writer w;
     w.raw("8BPS");
     w.u16(1);
@@ -129,6 +130,14 @@ QByteArray psd(int width, int height, const QList<PsdLayer>& layers) {
     res.u32(144 << 16);
     res.u16(1);
     res.u16(1);
+    if (!icc.isEmpty()) {
+        res.raw("8BIM");
+        res.u16(0x040F);
+        res.u16(0);
+        res.u32(quint32(icc.size()));
+        res.raw(icc);
+        if (icc.size() % 2) res.raw(QByteArray(1, 0));
+    }
     w.u32(res.data.size());
     w.raw(res.data);
 
@@ -416,6 +425,16 @@ private slots:
         QCOMPARE(fromCmyk.error, QString());
         QVERIFY(fromCmyk.conversions.first().message.contains("CMYK"));
         QCOMPARE(fromCmyk.boards.first().document.layers.first().image.pixelColor(1, 1), QColor(255, 0, 0));
+        // With its own profile embedded: through it, no note, and the profile handed on.
+        QByteArray profiled = psd(10, 10, {{.name = "A", .rect = QRect(0, 0, 10, 10), .color = Qt::red}}, testing::cmykProfile());
+        qToBigEndian<quint16>(4, profiled.data() + 24);
+        const PsdImport::Result fromProfile = PsdImport::read(profiled, "Profiled.psd", 1'000'000);
+        QCOMPARE(fromProfile.error, QString());
+        QVERIFY(fromProfile.conversions.isEmpty());
+        QVERIFY(fromProfile.cmykProfile);
+        QCOMPARE(fromProfile.cmykProfile->name, QString("Test CMYK"));
+        const QColor inked = fromProfile.boards.first().document.layers.first().image.pixelColor(1, 1);
+        QVERIFY2(inked.red() > inked.green() + 60 && inked.red() > inked.blue() + 60, qPrintable(inked.name()));
         QByteArray gray = file;
         qToBigEndian<quint16>(1, gray.data() + 24);
         QVERIFY(PsdImport::read(gray, "Gray.psd", 1'000'000).error.contains("RGB"));

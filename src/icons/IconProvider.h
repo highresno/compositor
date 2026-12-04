@@ -16,7 +16,7 @@ enum class Icon {
     ChevronDown, ChevronRight, LayerNew, FolderNew, LayerAdjustment, LayerFilter, LayerEffects, Search, FilterList,
     Link, Layers, FilterNone, PenPressure, SwapColors, SelectionExpand, SelectionContract, SelectionFeather,
     AlignLeft, AlignHorizontalCenter, AlignRight, AlignTop, AlignVerticalCenter, AlignBottom, DistributeHorizontalCenters, DistributeVerticalCenters, DistributeHorizontalSpacing, DistributeVerticalSpacing, FlipHorizontal, FlipVertical,
-    TargetedAdjustment, Reset, GuideLine, Play, Pause,
+    TargetedAdjustment, Reset, GuideLine, Play, Pause, Print, Warning,
 };
 
 // The stable name an Icon has in map.json files ("tool.brush", "zoom.in", ...).

@@ -95,6 +95,31 @@ void EditorSession::setViewOption(ViewOption option, bool on) {
     emit viewOptionsChanged();
 }
 
+void EditorSession::setProofsColors(bool on) {
+    if (on && !proofProfile_) proofProfile_ = Cmyk::chosen();
+    proofsColors_ = on;
+    emit viewOptionsChanged();
+}
+
+void EditorSession::setShowsGamutWarning(bool on) {
+    if (on && !proofProfile_) proofProfile_ = Cmyk::chosen();
+    showsGamutWarning_ = on;
+    emit viewOptionsChanged();
+}
+
+void EditorSession::setProofProfile(const std::optional<CmykProfile>& profile) {
+    proofProfile_ = profile;
+    Cmyk::setChosen(profile);
+    emit viewOptionsChanged();
+}
+
+QByteArray EditorSession::proofLookup() const {
+    if ((!proofsColors_ && !showsGamutWarning_) || !proofProfile_) return {};
+    const auto lookups = Cmyk::proofLookups(*proofProfile_);
+    if (!lookups) return {};
+    return proofsColors_ ? showsGamutWarning_ ? lookups->warning : lookups->proof : lookups->marked;
+}
+
 bool EditorSession::viewOption(ViewOption option) const {
     switch (option) {
     case ViewOption::Grid: return showsGrid_;

@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QActionGroup>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -361,6 +362,37 @@ ExportDialog::ExportDialog(const Document& document, ExportFormat format, QWidge
         channels_.append(box);
     }
 
+    // RGB or CMYK: one small menu, as few need CMYK. The profile CMYK goes through is View › CMYK › Profile's, named in the
+    // line under the settings; a printer's own can be loaded here too.
+    auto [colorRow, colorLayout] = row(tr("Color"));
+    colorRow_ = colorRow;
+    color_ = new QPushButton(tr("RGB"), colorRow);
+    color_->setObjectName(QStringLiteral("ExportColor"));
+    color_->setToolTip(tr("CMYK writes a printer's inks through the profile in View › CMYK › Profile"));
+    auto* colorMenu = new QMenu(color_);
+    QAction* rgbAction = colorMenu->addAction(tr("RGB"));
+    QAction* cmykAction = colorMenu->addAction(tr("CMYK"));
+    rgbAction->setCheckable(true);
+    cmykAction->setCheckable(true);
+    auto* colorGroup = new QActionGroup(colorMenu);
+    colorGroup->addAction(rgbAction);
+    colorGroup->addAction(cmykAction);
+    connect(colorMenu, &QMenu::aboutToShow, this, [this, rgbAction, cmykAction] {
+        rgbAction->setChecked(!cmyk_);
+        cmykAction->setChecked(cmyk_);
+    });
+    connect(rgbAction, &QAction::triggered, this, [this] { setCmyk(false); });
+    connect(cmykAction, &QAction::triggered, this, [this] { setCmyk(true); });
+    color_->setMenu(colorMenu);
+    colorLayout->addWidget(color_);
+    loadProfile_ = new QPushButton(tr("Load Profile…"), colorRow);
+    loadProfile_->setToolTip(tr("Use a CMYK ICC profile, such as the one your printer gave you"));
+    connect(loadProfile_, &QPushButton::clicked, this, [this] {
+        if (loadProfile) setCmykProfile(loadProfile());
+    });
+    colorLayout->addWidget(loadProfile_);
+    colorLayout->addStretch(1);
+
     auto [pageRow, pageLayout] = row(tr("Page"));
     pageRow_ = pageRow;
     page_ = new QLabel(pageRow);
@@ -460,7 +492,18 @@ void ExportDialog::setChannel(int channel, const ChannelSource& source) {
     schedule();
 }
 
+void ExportDialog::setCmyk(bool on) {
+    cmyk_ = on;
+    schedule();
+}
+
+void ExportDialog::setCmykProfile(const std::optional<CmykProfile>& profile) {
+    profile_ = profile;
+    schedule();
+}
+
 void ExportDialog::schedule() {
+    settings_.cmyk = cmyk_ && takesCmyk(settings_.format) ? profile_ : std::nullopt;
     sync();
     if (resultSettings_ == settings_) return;
     preview_->setBusy(true);
@@ -528,11 +571,16 @@ void ExportDialog::sync() {
     const double dpi = document_.resolution > 0 ? document_.resolution : 72;
     const auto inches = [&](int pixels) { return QLocale().toString(std::round(pixels / dpi * 100) / 100, 'g', 6); };
     page_->setText(tr("%1 × %2 in at %3 DPI").arg(inches(settings_.width), inches(settings_.height)).arg(qRound(dpi)));
-    backgroundRow_->setVisible(format == ExportFormat::JPEG || format == ExportFormat::PDF);
+    const bool inks = cmyk_ && takesCmyk(format);
+    colorRow_->setVisible(takesCmyk(format));
+    color_->setText(cmyk_ ? tr("CMYK") : tr("RGB"));
+    loadProfile_->setVisible(cmyk_);
+    backgroundRow_->setVisible(format == ExportFormat::JPEG || format == ExportFormat::PDF || (format == ExportFormat::TIFF && inks));
     background_->setStyleSheet(QStringLiteral("QToolButton#ExportBackground { background: %1; }").arg(settings_.background.name()));
     summary_->setText(format == ExportFormat::PSD           ? tr("Layers, folders and masks kept · sRGB")
                       : format == ExportFormat::ChannelPack ? tr("Each channel from a layer, read as grayscale · PNG")
                       : format == ExportFormat::GIF         ? tr("Up to 256 colors · sRGB")
+                      : inks ? tr("CMYK – %1").arg(profile_ ? profile_->name : tr("No profile"))
                       : format == ExportFormat::PNG || format == ExportFormat::TIFF ? tr("Transparency kept · sRGB")
                                                                                      : tr("sRGB"));
     const bool ready = isReady();
@@ -541,7 +589,7 @@ void ExportDialog::sync() {
     fileSize_->setObjectName(ready ? QStringLiteral("ExportFileSize") : QStringLiteral("ToolHeaderNote"));
     fileSize_->style()->unpolish(fileSize_);
     fileSize_->style()->polish(fileSize_);
-    export_->setEnabled(ready);
+    export_->setEnabled(ready && !(inks && !profile_)); // CMYK needs a profile to go through.
     const bool failed = resultSettings_ == settings_ && !result_.error.isEmpty();
     error_->setVisible(failed);
     error_->setText(failed ? result_.error : QString());

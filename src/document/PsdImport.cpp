@@ -1,4 +1,5 @@
 #include "document/PsdImport.h"
+#include "document/Cmyk.h"
 #include "document/PsdLive.h"
 
 #include <QFile>
@@ -199,7 +200,7 @@ QByteArray decodePlane(int compression, int width, int height, const QByteArray&
 // CMYK as Photoshop stores it (each channel inverted: 255 is no ink) to RGB, without a color profile.
 inline uchar cmykToRgb(uchar inverted, uchar keyInverted) { return uchar((int(inverted) * int(keyInverted) + 127) / 255); }
 
-void readChannels(Cursor& cursor, RawLayer& layer, bool psb, bool cmyk) {
+void readChannels(Cursor& cursor, RawLayer& layer, bool psb, bool cmyk, const CmykProfile* profile) {
     QHash<int, QByteArray> planes;
     for (const auto& [id, length] : layer.channels) {
         const qint64 start = cursor.at;
@@ -227,6 +228,28 @@ void readChannels(Cursor& cursor, RawLayer& layer, bool psb, bool cmyk) {
     const QByteArray& blue = planes.contains(2) ? planes[2] : none;
     const QByteArray& alpha = planes.contains(-1) ? planes[-1] : none;
     const QByteArray& key = planes.contains(3) ? planes[3] : none;
+    if (cmyk && profile) {
+        // Through the file's profile: the inks interleaved as Photoshop stores them (inverted, 255 no ink).
+        QByteArray inks(qint64(layer.width()) * layer.height() * 4, Qt::Uninitialized);
+        for (qint64 i = 0; i < qint64(layer.width()) * layer.height(); ++i) {
+            inks[i * 4] = red.isEmpty() ? char(255) : red[i];
+            inks[i * 4 + 1] = green.isEmpty() ? char(255) : green[i];
+            inks[i * 4 + 2] = blue.isEmpty() ? char(255) : blue[i];
+            inks[i * 4 + 3] = key.isEmpty() ? char(255) : key[i];
+        }
+        const QImage rgb = Cmyk::cmykToRgb(reinterpret_cast<const uchar*>(inks.constData()), layer.width(), layer.height(),
+                                           qsizetype(layer.width()) * 4, *profile, true)
+                               .convertToFormat(QImage::Format_RGBA8888);
+        for (int y = 0; y < layer.height(); ++y) {
+            uchar* out = layer.image.scanLine(y);
+            const uchar* in = rgb.constScanLine(y);
+            for (int x = 0; x < layer.width(); ++x) {
+                out[x * 4] = in[x * 4], out[x * 4 + 1] = in[x * 4 + 1], out[x * 4 + 2] = in[x * 4 + 2];
+                out[x * 4 + 3] = alpha.isEmpty() ? 255 : uchar(alpha[qint64(y) * layer.width() + x]);
+            }
+        }
+        return;
+    }
     for (int y = 0; y < layer.height(); ++y) {
         uchar* out = layer.image.scanLine(y);
         for (int x = 0; x < layer.width(); ++x) {
@@ -247,7 +270,7 @@ void readChannels(Cursor& cursor, RawLayer& layer, bool psb, bool cmyk) {
 }
 
 // The merged image a file without layer records holds: RGB or CMYK, planar.
-QImage readMerged(Cursor& cursor, int width, int height, int channels, bool psb, bool cmyk) {
+QImage readMerged(Cursor& cursor, int width, int height, int channels, bool psb, bool cmyk, const CmykProfile* profile) {
     const int colors = cmyk ? 4 : 3;
     const int compression = cursor.u16();
     const qint64 size = qint64(width) * height;
@@ -274,6 +297,14 @@ QImage readMerged(Cursor& cursor, int width, int height, int channels, bool psb,
         for (int c = 0; c < std::min(channels, colors); ++c) planes.append(cursor.bytes(size));
     } else {
         throw Failure{compressionError};
+    }
+    if (cmyk && profile) {
+        while (planes.size() < 4) planes.append(QByteArray(size, char(255)));
+        QByteArray inks(size * 4, Qt::Uninitialized);
+        for (qint64 i = 0; i < size; ++i)
+            for (int c = 0; c < 4; ++c) inks[i * 4 + c] = planes[c][i];
+        return Cmyk::cmykToRgb(reinterpret_cast<const uchar*>(inks.constData()), width, height, qsizetype(width) * 4, *profile, true)
+            .convertToFormat(QImage::Format_RGBA8888);
     }
     if (cmyk) {
         while (planes.size() < 4) planes.append(QByteArray(size, char(255)));
@@ -417,6 +448,7 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
     cursor.skip(cursor.u32()); // Color mode data.
     // Image resources: the resolution.
     double resolution = 72;
+    QByteArray icc;
     {
         const qint64 resourcesLength = cursor.u32();
         const qint64 end = cursor.at + resourcesLength;
@@ -433,10 +465,20 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
                 const double dpi = unit == 2 ? pixelsPer * 2.54 : pixelsPer;
                 if (dpi >= 1 && dpi <= 9600) resolution = std::round(dpi * 100) / 100;
             }
+            if (id == 0x040F && size > 128) icc = cursor.bytes(size); // The ICC profile.
             cursor.at = next;
         }
         cursor.at = end;
     }
+    // A CMYK file comes in through its own profile, or a generic one when it names none (PSDReader.swift).
+    std::optional<CmykProfile> profile;
+    if (cmyk) {
+        profile = Cmyk::embedded(icc);
+        if (!profile)
+            for (const CmykProfile& known : Cmyk::installed())
+                if (known.name == QLatin1String("Generic CMYK Profile")) profile = known;
+    }
+    const CmykProfile* through = profile ? &*profile : nullptr;
     // Layer and mask information.
     const qint64 layerAndMaskLength = cursor.length(psb);
     const qint64 layerAndMaskEnd = cursor.at + layerAndMaskLength;
@@ -466,7 +508,7 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
             const bool cropping = !fits(false);
             if (cropping && !fits(true)) throw Failure{tooLargeError};
             for (RawLayer& raw : raws) {
-                readChannels(cursor, raw, psb, cmyk);
+                readChannels(cursor, raw, psb, cmyk, through);
                 if (cropping) cropToCanvas(raw, canvas);
             }
         }
@@ -474,7 +516,8 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
     }
     const QString baseName = QFileInfo(fileName).completeBaseName();
     Result result;
-    if (cmyk)
+    result.cmykProfile = profile;
+    if (cmyk && !profile)
         result.conversions.append({baseName.isEmpty() ? QStringLiteral("Document") : baseName,
                                    QStringLiteral("CMYK colors are converted to RGB without the file's color profile, so they can shift.")});
     if (raws.isEmpty()) {
@@ -485,7 +528,7 @@ Result build(const QByteArray& bytes, const QString& fileName, qint64 remaining)
         Layer layer;
         layer.id = QUuid::createUuid();
         layer.name = baseName.isEmpty() ? QStringLiteral("Background") : baseName;
-        layer.image = readMerged(cursor, width, height, channels, psb, cmyk).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+        layer.image = readMerged(cursor, width, height, channels, psb, cmyk, through).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
         layer.transform.size = QSizeF(width, height);
         doc.layers.append(layer);
         doc.activeLayerID = layer.id;

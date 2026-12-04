@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document/Cmyk.h"
 #include "document/Document.h"
 
 #include <QList>
@@ -27,6 +28,8 @@ struct Result {
     QList<Board> boards; // One, or one per artboard.
     bool artboards = false;
     QList<Conversion> conversions;
+    // A CMYK file's profile, which its colors came in through: proofing and CMYK export go back to it.
+    std::optional<CmykProfile> cmykProfile;
     QString error; // Empty on success.
 };
 

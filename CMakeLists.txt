@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # The project's working name. The name users see lives in resources/brand/brand.json, not here.
-project(compositor VERSION 0.1.0 LANGUAGES CXX)
+project(compositor VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -66,6 +66,8 @@ add_library(pe_core STATIC
     src/document/DepthActions.cpp
     src/document/PsdLive.cpp
     src/document/PsdExport.cpp
+    src/document/Cmyk.cpp
+    src/document/InkFiles.cpp
     src/document/ProjectWatcher.cpp
     src/document/Adjustments.cpp
     src/document/Filters.cpp
@@ -117,6 +119,34 @@ else()
         target_compile_definitions(pe_core PUBLIC PE_HAS_LIBRAW)
     endif()
     message(STATUS "HEIC import: ${LIBHEIF_FOUND}; RAW import: ${LIBRAW_FOUND}")
+endif()
+
+# Little CMS (MIT), for CMYK proofing and export (src/document/Cmyk.cpp): the system's where pkg-config finds it, otherwise
+# its release built here (always on Windows).
+option(PE_BUNDLED_LCMS "Build Little CMS from its release instead of using the system's" OFF)
+if(NOT WIN32 AND NOT PE_BUNDLED_LCMS)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(LCMS2 QUIET IMPORTED_TARGET lcms2)
+    endif()
+endif()
+if(LCMS2_FOUND)
+    target_link_libraries(pe_core PUBLIC PkgConfig::LCMS2)
+    message(STATUS "Little CMS: system")
+else()
+    include(FetchContent)
+    FetchContent_Declare(lcms2
+        URL https://github.com/mm2/Little-CMS/releases/download/lcms2.16/lcms2-2.16.tar.gz
+        URL_HASH SHA256=d873d34ad8b9b4cea010631f1a6228d2087475e4dc5e763eb81acc23d9d45a51
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_MakeAvailable(lcms2)
+    file(GLOB LCMS2_SOURCES ${lcms2_SOURCE_DIR}/src/*.c)
+    add_library(lcms2_bundled STATIC ${LCMS2_SOURCES})
+    target_include_directories(lcms2_bundled PUBLIC ${lcms2_SOURCE_DIR}/include)
+    target_compile_definitions(lcms2_bundled PUBLIC CMS_NO_REGISTER_KEYWORD)
+    set_target_properties(lcms2_bundled PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    target_link_libraries(pe_core PUBLIC lcms2_bundled)
+    message(STATUS "Little CMS: built from its 2.16 release")
 endif()
 
 # ONNX Runtime, which runs the subject and depth models (src/ml): the Microsoft.ML.OnnxRuntime NuGet package unpacked
@@ -172,6 +202,7 @@ set(UI_SOURCES
     src/ui/LayersPanel.cpp
     src/ui/LayerList.cpp
     src/ui/StatusBar.cpp
+    src/ui/CanvasPills.cpp
     src/ui/Tools.cpp
     src/ui/NewCanvasPanel.cpp
     src/ui/ProjectTabs.cpp

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "document/Document.h"
 #include "document/ImageExport.h"
 
@@ -75,6 +77,12 @@ public:
     void setHeight(int height);
     void setQuality(double quality);
     void setChannel(int channel, const ChannelSource& source);
+    // RGB or CMYK for JPEG, TIFF and PDF; CMYK goes through `profile` (View › CMYK › Profile's).
+    void setCmyk(bool on);
+    bool cmyk() const { return cmyk_; }
+    void setCmykProfile(const std::optional<CmykProfile>& profile);
+    // Load Profile…: asks for a profile and gives back the one now chosen.
+    std::function<std::optional<CmykProfile>()> loadProfile;
     ExportPreview* preview() const { return preview_; }
     // The JPEG quality the last export used, which the next starts from; Channel Pack's choices for each document.
     static constexpr const char* qualityKey = "export/jpegQuality";
@@ -111,6 +119,11 @@ private:
     QWidget* changesRow_ = nullptr;
     QLabel* changes_ = nullptr;
     QLabel* page_ = nullptr;
+    bool cmyk_ = false; // Off each time, as most exports are for screens.
+    std::optional<CmykProfile> profile_;
+    QWidget* colorRow_ = nullptr;
+    QPushButton* color_ = nullptr;
+    QPushButton* loadProfile_ = nullptr;
     QWidget* backgroundRow_ = nullptr;
     QToolButton* background_ = nullptr;
     QList<QWidget*> channelRows_;

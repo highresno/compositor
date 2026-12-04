@@ -1,3 +1,5 @@
+#include "TestCmykProfile.h"
+#include "document/Cmyk.h"
 #include "document/Document.h"
 #include "document/EditorSession.h"
 #include "document/Flatten.h"
@@ -10,6 +12,7 @@
 #include <QImageReader>
 #include <QtEndian>
 #include <QFile>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -37,6 +40,99 @@ quint32 u32(const QByteArray& data, int at) { return qFromLittleEndian<quint32>(
 class ExportTests : public QObject {
     Q_OBJECT
 private slots:
+    void cmykProfilesAreRecognized() {
+        QStandardPaths::setTestModeEnabled(true);
+        const QByteArray icc = testing::cmykProfile("Press Test");
+        const auto profile = CmykProfile::make(QStringLiteral("press"), icc);
+        QVERIFY(profile);
+        // An RGB profile isn't one.
+        cmsHPROFILE srgb = cmsCreate_sRGBProfile();
+        cmsUInt32Number size = 0;
+        cmsSaveProfileToMem(srgb, nullptr, &size);
+        QByteArray rgb(int(size), Qt::Uninitialized);
+        cmsSaveProfileToMem(srgb, rgb.data(), &size);
+        cmsCloseProfile(srgb);
+        QVERIFY(!CmykProfile::make(QStringLiteral("srgb"), rgb));
+        QVERIFY(!Cmyk::embedded(rgb));
+        // Embedded, it's named as it names itself; adopted, it's kept and chosen.
+        const auto embedded = Cmyk::embedded(icc);
+        QVERIFY(embedded);
+        QCOMPARE(embedded->name, QString("Press Test"));
+        Cmyk::adopt(*embedded);
+        QVERIFY(QFile::exists(QDir(Cmyk::loadedFolder()).filePath(QStringLiteral("Press Test.icc"))));
+        QCOMPARE(Cmyk::chosen()->name, QString("Press Test"));
+        QDir(Cmyk::loadedFolder()).removeRecursively();
+    }
+
+    void proofingShowsWhatPrintingCanReach() {
+        const auto profile = CmykProfile::make(QStringLiteral("press"), testing::cmykProfile());
+        const auto lookups = Cmyk::proofLookups(*profile);
+        QVERIFY(lookups);
+        QImage image(3, 1, QImage::Format_ARGB32_Premultiplied);
+        image.setPixel(0, 0, qRgba(255, 0, 0, 255));   // Too saturated to print.
+        image.setPixel(1, 0, qRgba(128, 128, 128, 255)); // A gray prints as it is.
+        image.setPixel(2, 0, qRgba(0, 0, 0, 0));       // Clear: the paper.
+        const QImage proof = Cmyk::applyLookup(image, lookups->proof);
+        const QColor red = proof.pixelColor(0, 0);
+        QVERIFY2(red.red() < 245 && red.green() > 20, qPrintable(red.name())); // Duller.
+        QVERIFY(std::abs(proof.pixelColor(1, 0).red() - 128) <= 6);
+        QVERIFY(proof.pixelColor(2, 0).red() >= 250 && proof.pixelColor(2, 0).alpha() == 255);
+        // The gamut warning marks the red gray and leaves the gray as it is.
+        const QImage marked = Cmyk::applyLookup(image, lookups->marked);
+        QCOMPARE(marked.pixelColor(0, 0), QColor(128, 128, 128));
+        QVERIFY(std::abs(marked.pixelColor(1, 0).red() - 128) <= 2);
+    }
+
+    void cmykExportsCarryTheirInks() {
+        const auto profile = CmykProfile::make(QStringLiteral("press"), testing::cmykProfile());
+        Document document;
+        document.width = 40, document.height = 24;
+        document.resolution = 300;
+        QImage flattened(40, 24, QImage::Format_ARGB32_Premultiplied);
+        flattened.fill(Qt::white);
+        for (int y = 0; y < 24; ++y)
+            for (int x = 0; x < 20; ++x) flattened.setPixel(x, y, qRgb(20, 20, 20));
+        ExportSettings settings;
+        settings.width = 40, settings.height = 24;
+        settings.cmyk = profile;
+        // JPEG: Adobe's marker, the profile, and pixels any reader decodes.
+        settings.format = ExportFormat::JPEG;
+        ExportResult result = ImageExport::encode(document, flattened, settings);
+        QCOMPARE(result.error, QString());
+        QVERIFY(result.data.startsWith("\xFF\xD8"));
+        QVERIFY(result.data.contains("Adobe"));
+        QVERIFY(result.data.contains("ICC_PROFILE"));
+        const QImage decoded = QImage::fromData(result.data, "jpeg");
+        QCOMPARE(decoded.size(), QSize(40, 24));
+        QVERIFY2(qGray(decoded.pixel(30, 12)) > 235, qPrintable(decoded.pixelColor(30, 12).name()));
+        QVERIFY2(qGray(decoded.pixel(5, 12)) < 70, qPrintable(decoded.pixelColor(5, 12).name()));
+        QCOMPARE(result.preview.size(), QSize(40, 24));
+        QVERIFY(qGray(result.preview.pixel(30, 12)) > 240);
+        // TIFF: separated, four samples, the profile in its tag.
+        settings.format = ExportFormat::TIFF;
+        result = ImageExport::encode(document, flattened, settings);
+        QCOMPARE(result.error, QString());
+        QVERIFY(result.data.startsWith("II"));
+        const quint32 ifd = u32(result.data, 4);
+        const int entries = u16(result.data, int(ifd));
+        QHash<int, quint32> tags;
+        for (int i = 0; i < entries; ++i) {
+            const int at = int(ifd) + 2 + i * 12;
+            tags.insert(u16(result.data, at), u16(result.data, at + 2) == 3 ? u16(result.data, at + 8) : u32(result.data, at + 8));
+        }
+        QCOMPARE(tags.value(262), quint32(5));
+        QCOMPARE(tags.value(277), quint32(4));
+        QCOMPARE(result.data.mid(int(tags.value(34675)), profile->data.size()), profile->data);
+        // PDF: one page at the print size, the picture in the profile's inks.
+        settings.format = ExportFormat::PDF;
+        result = ImageExport::encode(document, flattened, settings);
+        QCOMPARE(result.error, QString());
+        QVERIFY(result.data.startsWith("%PDF-1.4"));
+        QVERIFY(result.data.contains("/ICCBased"));
+        QVERIFY(result.data.contains("/MediaBox [0 0 9.6000 5.7600]"));
+        QVERIFY(result.data.trimmed().endsWith("%%EOF"));
+    }
+
     void photoshopFilesKeepTheLayers() {
         EditorSession session;
         session.newDocument(80, 60, 144, QColor(Qt::white));

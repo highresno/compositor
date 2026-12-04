@@ -25,6 +25,14 @@ The full license text is in [resources/icons/tabler/LICENSE](resources/icons/tab
 Built with [Qt 6](https://www.qt.io) under the GNU Lesser General Public License v3, linked dynamically.
 Qt's source code is available from https://download.qt.io.
 
+## Little CMS
+
+CMYK proofing, CMYK export and CMYK Photoshop files go through [Little CMS](https://www.littlecms.com) 2, built into
+the app on Windows.
+
+    MIT License
+    Copyright (c) 1998-2024 Marti Maria Saguer
+
 ## ONNX Runtime
 
 The subject and depth models run on [ONNX Runtime](https://onnxruntime.ai) 1.20.1, shipped beside the app as

@@ -38,6 +38,9 @@
 #include <QMimeData>
 #include <QTemporaryDir>
 #include <QSettings>
+#include <QStandardPaths>
+#include "TestCmykProfile.h"
+#include "ui/CanvasPills.h"
 #include <QCryptographicHash>
 #include <QDialog>
 #include <QLabel>
@@ -2127,6 +2130,88 @@ private slots:
         // Top first: the upper layer keeps the name; the lower is numbered.
         QCOMPARE(QImage(folder.filePath("Left.png")).size(), QSize(20, 30));
         QCOMPARE(QImage(folder.filePath("Left 2.png")).size(), QSize(50, 40));
+    }
+
+    void cmykProofsOnTheCanvasAndExports() {
+        QStandardPaths::setTestModeEnabled(true);
+        QDir(Cmyk::loadedFolder()).removeRecursively();
+        addPixels(session(), "Red", QRectF(0, 0, 200, 300), Qt::red);
+        QTest::qWait(20);
+        CanvasView* canvas = window_->canvas();
+        const QPoint onRed = canvas->rect().center() - QPoint(20, 0);
+        const QColor before = canvas->grab().toImage().pixelColor(onRed * canvas->devicePixelRatio());
+        QVERIFY2(before.red() > 240 && before.green() < 20, qPrintable(before.name()));
+        // View › CMYK › Profile › Load Profile… takes a printer's profile and chooses it.
+        QTemporaryDir folder;
+        const QString path = folder.filePath("Press.icc");
+        {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(testing::cmykProfile("Press"));
+        }
+        window_->cmykProfilePathHook_ = [&] { return path; };
+        window_->loadCmykProfile();
+        QCOMPARE(session().proofProfile()->name, QString("Press"));
+        // Proof Colors: the red as printing gives it back, and a pill saying so.
+        auto* proof = window_->findChild<QAction*>("proofColorsAction");
+        QVERIFY(proof);
+        proof->trigger();
+        QVERIFY(session().proofsColors());
+        QTRY_COMPARE(window_->canvasPills()->titles(), QStringList{"CMYK Proof"});
+        QTest::qWait(20);
+        const QColor proofed = canvas->grab().toImage().pixelColor(onRed * canvas->devicePixelRatio());
+        QVERIFY2(proofed.red() < 240 && proofed.green() > 20, qPrintable(proofed.name()));
+        // Gamut Warning over it marks the red gray.
+        window_->findChild<QAction*>("gamutWarningAction")->trigger();
+        QTRY_COMPARE(window_->canvasPills()->titles(), (QStringList{"CMYK Proof", "CMYK Gamut Warning"}));
+        QTest::qWait(20);
+        QCOMPARE(canvas->grab().toImage().pixelColor(onRed * canvas->devicePixelRatio()), QColor(128, 128, 128));
+        shoot(window_.get(), "cmyk-proof");
+        // A pill's button leaves that view.
+        auto* pills = window_->canvasPills();
+        pills->findChildren<QToolButton*>("CanvasPillClose").first()->click();
+        QVERIFY(!session().proofsColors());
+        QTRY_COMPARE(window_->canvasPills()->titles(), QStringList{"CMYK Gamut Warning"});
+        session().setShowsGamutWarning(false);
+        QTRY_VERIFY(!window_->canvasPills()->isVisible());
+        QTest::qWait(20);
+        QCOMPARE(canvas->grab().toImage().pixelColor(onRed * canvas->devicePixelRatio()), before);
+        // Export As: CMYK through the profile, named under the settings.
+        window_->exportPathChooser_ = [&](ExportFormat format) { return folder.filePath("Out." + exportFormatExtension(format)); };
+        bool checked = false;
+        QTimer::singleShot(0, this, [&] {
+            ExportDialog* dialog = window_->exportDialog();
+            QVERIFY(dialog);
+            dialog->setFormat(ExportFormat::TIFF);
+            auto* color = dialog->findChild<QPushButton*>("ExportColor");
+            QVERIFY(color && color->isVisible());
+            QCOMPARE(color->text(), QString("RGB"));
+            dialog->setCmyk(true);
+            QCOMPARE(color->text(), QString("CMYK"));
+            QVERIFY(dialog->settings().cmyk);
+            QVERIFY(dialog->findChild<QToolButton*>("ExportBackground")->isVisible());
+            QTRY_VERIFY(dialog->isReady());
+            bool named = false;
+            for (auto* label : dialog->findChildren<QLabel*>())
+                if (label->text() == QStringLiteral("CMYK – Press")) named = true;
+            QVERIFY(named);
+            shoot(dialog, "export-cmyk");
+            // PNG has no CMYK.
+            dialog->setFormat(ExportFormat::PNG);
+            QVERIFY(!dialog->settings().cmyk);
+            QVERIFY(!color->isVisible());
+            dialog->setFormat(ExportFormat::JPEG);
+            QVERIFY(dialog->settings().cmyk);
+            QTRY_VERIFY(dialog->isReady());
+            checked = true;
+            dialog->findChildren<QPushButton*>("PrimaryButton").first()->click();
+        });
+        window_->exportAs();
+        QVERIFY(checked);
+        QFile written(folder.filePath("Out.jpg"));
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        QVERIFY(written.readAll().contains("ICC_PROFILE"));
+        QDir(Cmyk::loadedFolder()).removeRecursively();
     }
 
     void exportAsPreviewsAndWrites() {

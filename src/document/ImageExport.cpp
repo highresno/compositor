@@ -1,4 +1,5 @@
 #include "document/ImageExport.h"
+#include "document/InkFiles.h"
 #include "document/PsdExport.h"
 
 #include "document/Flatten.h"
@@ -44,6 +45,10 @@ QString exportFormatExtension(ExportFormat format) {
 
 QList<ExportFormat> exportFormats() {
     return {ExportFormat::JPEG, ExportFormat::PNG, ExportFormat::TIFF, ExportFormat::PDF, ExportFormat::ChannelPack, ExportFormat::GIF, ExportFormat::PSD};
+}
+
+bool takesCmyk(ExportFormat format) {
+    return format == ExportFormat::JPEG || format == ExportFormat::TIFF || format == ExportFormat::PDF;
 }
 
 bool canExportGif(const Document& document) {
@@ -293,6 +298,20 @@ ExportResult ImageExport::encode(const Document& document, const QImage& flatten
     }
     const double resolution = document.resolution > 0 ? document.resolution : 72;
     QImage sized = settings.format == ExportFormat::ChannelPack || settings.format == ExportFormat::PSD ? QImage() : resized(flattened, width, height);
+    if (settings.cmyk && takesCmyk(settings.format)) {
+        // Through the profile into its inks, over the background (ink has no transparency; paper shows).
+        const Cmyk::InkImage ink = Cmyk::convert(sized, *settings.cmyk, settings.background);
+        if (ink.isNull()) {
+            result.error = QObject::tr("The image could not be converted to CMYK.");
+            return result;
+        }
+        result.data = settings.format == ExportFormat::JPEG ? InkFiles::jpeg(ink, settings.quality, settings.cmyk->data)
+                    : settings.format == ExportFormat::TIFF ? InkFiles::tiff(ink, settings.cmyk->data, resolution)
+                                                            : InkFiles::pdf(ink, settings.cmyk->data, resolution);
+        // As the inks print, through the profile back to the screen.
+        result.preview = Cmyk::toRgb(ink, *settings.cmyk);
+        return result;
+    }
     switch (settings.format) {
     case ExportFormat::PSD: {
         const PsdExport::Result written = PsdExport::write(document);

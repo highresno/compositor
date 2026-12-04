@@ -1,6 +1,7 @@
 #pragma once
 
 #include "document/Adjustments.h"
+#include "document/Cmyk.h"
 #include <QFutureWatcher>
 #include "document/BrushStroke.h"
 #include "document/ColorPicker.h"
@@ -697,6 +698,16 @@ public:
     enum class ViewOption { Grid, Guides, Rulers, Snap, SnapToGuides, SnapToGrid, SnapToLayers, SnapToDocumentBounds, LockGuides, Distances, TransformControls };
     bool viewOption(ViewOption option) const;
     void setViewOption(ViewOption option, bool on);
+    // View › CMYK (CMYK.swift): Proof Colors shows the canvas as printing through the profile would, on white paper;
+    // Gamut Warning marks gray what it can't print as it is. Turning either on picks the chosen profile when there's none.
+    bool proofsColors() const { return proofsColors_; }
+    void setProofsColors(bool on);
+    bool showsGamutWarning() const { return showsGamutWarning_; }
+    void setShowsGamutWarning(bool on);
+    const std::optional<CmykProfile>& proofProfile() const { return proofProfile_; }
+    void setProofProfile(const std::optional<CmykProfile>& profile); // Chosen for the next time too.
+    // The lookup the canvas goes through now; empty when it shows the document's own colors.
+    QByteArray proofLookup() const;
     const LayoutGrid& layoutGrid() const { return layoutGrid_; }
     const GridAppearance& gridAppearance() const { return gridAppearance_; }
     void setLayoutGrid(const LayoutGrid& grid, const GridAppearance& appearance);
@@ -897,6 +908,8 @@ private:
     bool locksGuides_ = false;
     bool showsDistances_ = false;
     bool showsTransformControls_ = true;
+    bool proofsColors_ = false, showsGamutWarning_ = false;
+    std::optional<CmykProfile> proofProfile_;
     bool extrasHideGuides_ = false;
     std::optional<Selection> hiddenSelectionEdges_;
     QList<DistanceLine> distanceLines_;

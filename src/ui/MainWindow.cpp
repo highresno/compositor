@@ -21,6 +21,7 @@
 #include "ui/ModelDownloads.h"
 #include "ui/ExportDialog.h"
 #include "ui/StatusBar.h"
+#include "ui/CanvasPills.h"
 #include "ui/ToolHeaderBar.h"
 #include "ui/ToolRail.h"
 #include "ui/Shortcuts.h"
@@ -167,6 +168,9 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
     stack->addWidget(leftRuler, 1, 0);
     stack->addWidget(page->canvas, 1, 1);
     stack->addWidget(page->welcome, 0, 0, 2, 2, Qt::AlignCenter);
+    // The pills naming how the canvas shows the document (CMYK proof, a mask alone), at its foot.
+    page->pills = new CanvasPills(canvasArea);
+    stack->addWidget(page->pills, 1, 1, Qt::AlignHCenter | Qt::AlignBottom);
     // A GIF layer's frames, under the canvas while it's the active layer.
     page->timeline = new GifTimeline(session, canvasArea);
     stack->addWidget(page->timeline, 2, 0, 1, 2);
@@ -214,6 +218,7 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
     pages_->addWidget(root);
 
     page->canvas->setSession(session);
+    page->pills->setSession(session);
     topRuler->setSession(session);
     leftRuler->setSession(session);
     page->header->setSession(session);
@@ -444,6 +449,21 @@ constexpr ViewSetting viewSettings[] = {
     {EditorSession::ViewOption::TransformControls, "view/transformControls", true},
 };
 } // namespace
+
+CanvasPills* MainWindow::canvasPills() const {
+    return current_ ? current_->pills : nullptr;
+}
+
+// View › CMYK › Profile › Load Profile: a CMYK ICC profile picked from anywhere, kept and chosen.
+void MainWindow::loadCmykProfile() {
+    const QString path = cmykProfilePathHook_ ? cmykProfilePathHook_()
+                                              : QFileDialog::getOpenFileName(this, tr("Choose a CMYK ICC profile, such as the one your printer gave you"),
+                                                                             QString(), tr("ICC Profiles (*.icc *.icm)"));
+    if (path.isEmpty()) return;
+    QString error;
+    if (const auto profile = Cmyk::load(path, &error)) session_->setProofProfile(profile);
+    else showError(tr("The profile couldn’t be loaded"), error);
+}
 
 void MainWindow::loadViewOptions() {
     QSettings settings;
@@ -776,6 +796,8 @@ QString MainWindow::importPhotoshop(const QString& path) {
     const bool begins = !session_->document() && session_->filePath().isEmpty();
     session_->importDocument(read.boards.first().document, QFileInfo(path).completeBaseName());
     if (begins && session_->document()) {
+        // A CMYK file: its profile kept and chosen, so proofing and CMYK export go back to the inks it was made for.
+        if (read.cmykProfile) session_->setProofProfile(Cmyk::adopt(*read.cmykProfile));
         current_->defaultName = QFileInfo(path).completeBaseName();
         refreshTabs();
     }
@@ -892,6 +914,11 @@ void MainWindow::exportAs() {
     const QString remembered = QSettings().value(QStringLiteral("export/lastFormat")).toString();
     const ExportFormat format = current_->exportedFormat.value_or(exportFormatNamed(remembered).value_or(ExportFormat::PNG));
     ExportDialog dialog(*session_->document(), format, this);
+    dialog.setCmykProfile(session_->proofProfile() ? session_->proofProfile() : Cmyk::chosen());
+    dialog.loadProfile = [this] {
+        loadCmykProfile();
+        return session_->proofProfile() ? session_->proofProfile() : Cmyk::chosen();
+    };
     exportDialog_ = &dialog;
     const int answer = dialog.exec();
     exportDialog_ = nullptr;
@@ -1271,6 +1298,38 @@ void MainWindow::buildMenus() {
             }
         }, true);
         extras_->setCheckable(true);
+        view->addSeparator();
+        // Print: the canvas as the chosen CMYK profile will print it, tucked in a submenu as few need it. No shortcuts
+        // (Photoshop's Ctrl+Y sits by Ctrl+U and would be hit by mistake); Search Commands and Keyboard Shortcuts find them.
+        QMenu* cmyk = view->addMenu(tr("CM&YK"));
+        cmyk->setObjectName(QStringLiteral("cmykMenu"));
+        QAction* proof = add(cmyk, tr("&Proof Colors"), {}, [this](bool on) { session_->setProofsColors(on); }, true);
+        proof->setObjectName(QStringLiteral("proofColorsAction"));
+        proof->setCheckable(true);
+        QAction* gamut = add(cmyk, tr("&Gamut Warning"), {}, [this](bool on) { session_->setShowsGamutWarning(on); }, true);
+        gamut->setObjectName(QStringLiteral("gamutWarningAction"));
+        gamut->setCheckable(true);
+        cmyk->addSeparator();
+        QMenu* profiles = cmyk->addMenu(tr("P&rofile"));
+        profiles->setObjectName(QStringLiteral("cmykProfileMenu"));
+        connect(cmyk, &QMenu::aboutToShow, this, [this, proof, gamut] {
+            proof->setChecked(session_->proofsColors());
+            gamut->setChecked(session_->showsGamutWarning());
+        });
+        connect(profiles, &QMenu::aboutToShow, this, [this, profiles] {
+            profiles->clear();
+            const std::optional<CmykProfile> current = session_->proofProfile() ? session_->proofProfile() : Cmyk::chosen();
+            auto* choices = new QActionGroup(profiles);
+            for (const CmykProfile& profile : Cmyk::installed()) {
+                QAction* action = profiles->addAction(profile.name);
+                action->setCheckable(true);
+                action->setChecked(current && current->name == profile.name);
+                choices->addAction(action);
+                connect(action, &QAction::triggered, this, [this, profile] { session_->setProofProfile(profile); });
+            }
+            if (!profiles->isEmpty()) profiles->addSeparator();
+            profiles->addAction(tr("&Load Profile…"), this, &MainWindow::loadCmykProfile);
+        });
         QMenu* show = view->addMenu(tr("S&how"));
         toggle(show, tr("&Grid"), Option::Grid, {QKeySequence(Qt::CTRL | Qt::Key_Apostrophe)});
         toggle(show, tr("G&uides"), Option::Guides, {QKeySequence(Qt::CTRL | Qt::Key_Semicolon)});
