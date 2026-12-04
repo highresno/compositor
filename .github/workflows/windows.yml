@@ -186,18 +186,24 @@ jobs:
 
       - name: What's new
         run: |
-          # Experimental: the commits this push brought. Stable: the tag's message, else the commits since the last tag.
+          # A short list for the update window, sorted into New / Improved / Fixed, with build, test and CI commits
+          # left out (packaging/release_notes.py). Experimental: the commits this push brought. Stable: the tag's
+          # message when it has one, else the commits since the previous stable tag.
           if [ "$CHANNEL" = stable ]; then
             git fetch --tags --force -q
             message=$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")
-            if [ -n "$message" ]; then echo "$message" > changes.txt
+            if [ -n "$message" ]; then printf '%s\n' "$message" | sed '/^-----BEGIN PGP/,$d' | tr '\n' '\036' | python3 packaging/release_notes.py --stdin > changes.txt
             else
-              previous=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
-              git log --format='%s' ${previous:+$previous..}"${GITHUB_REF_NAME}" | head -20 > changes.txt
+              git fetch -q --unshallow 2>/dev/null || true
+              previous=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+              python3 packaging/release_notes.py "${previous:+$previous..}${GITHUB_REF_NAME}" > changes.txt
             fi
           else
-            git log --format='%s' "${{ github.event.before }}..${{ github.sha }}" 2>/dev/null | head -20 > changes.txt || true
-            [ -s changes.txt ] || git log -1 --format='%s' > changes.txt
+            before="${{ github.event.before }}"
+            if [ -n "$before" ] && git cat-file -e "$before^{commit}" 2>/dev/null; then
+              python3 packaging/release_notes.py "$before..${{ github.sha }}" > changes.txt
+            fi
+            [ -s changes.txt ] || python3 packaging/release_notes.py -1 > changes.txt || true
           fi
           cat changes.txt
 
@@ -212,6 +218,7 @@ jobs:
           gh api -X POST "https://uploads.github.com/repos/$REPO/releases/$release/assets?name=$name" \
             -H 'Content-Type: application/octet-stream' --input "$file" > /dev/null
           echo "url=https://github.com/$REPO/releases/download/$tag/$name" >> "$GITHUB_ENV"
+          echo "notes=https://github.com/$REPO/releases/tag/$tag" >> "$GITHUB_ENV"
           echo "file=$file" >> "$GITHUB_ENV"
 
       - name: Appcast
@@ -224,6 +231,6 @@ jobs:
             jq -r .content current.json | base64 -d > "$feed"
           fi
           python3 packaging/appcast.py "$feed" --version "$VERSION" --shown "$SHOWN" --url "$url" \
-            --length "$(stat -c %s "$file")" --sha256 "$(sha256sum "$file" | cut -d' ' -f1)" --changes changes.txt
+            --length "$(stat -c %s "$file")" --sha256 "$(sha256sum "$file" | cut -d' ' -f1)" --changes changes.txt --notes-link "$notes"
           gh api -X PUT "repos/$REPO/contents/$feed" -f branch=updates -f message="$SHOWN" -f content="$(base64 -w0 "$feed")" \
             ${sha:+-f sha="$sha"} > /dev/null

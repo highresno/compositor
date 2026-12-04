@@ -4,7 +4,9 @@
 
 This program is a Windows port of [Compositor](https://github.com/robbietilton/Compositor), whose design,
 behavior and parts of whose code it reproduces. The pixel routines in `src/pixels/` are its `Rendering/*.c`
-files, brought over as C++ with their Grand Central Dispatch blocks run on standard threads.
+files, brought over as C++ with their Grand Central Dispatch blocks run on standard threads. The app icon
+(`packaging/windows/app.ico`, `resources/brand/app-icon-*.png`) is its icon artwork
+(`packaging/icons/original-mac-1024.png`), reframed for Windows by `packaging/icons/make_icons.py`.
 
     MIT License
     Copyright (c) 2026 Wonder Assembly LLC
@@ -13,7 +15,8 @@ The full license text is in [LICENSE](LICENSE).
 
 ## Tabler Icons
 
-Icons in `resources/icons/tabler/` are from [Tabler Icons](https://tabler.io/icons) 3.55.0.
+Icons in `resources/icons/tabler/` are from [Tabler Icons](https://tabler.io/icons) 3.55.0 (`bug`, `trending-up` and
+`external-link` from its main branch).
 
     MIT License
     Copyright (c) 2020-2026 Paweł Kuna

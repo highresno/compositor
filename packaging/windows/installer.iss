@@ -35,6 +35,8 @@ OutputBaseFilename={#AppName}-{#AppVersion}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+; The app icon (packaging/icons/make_icons.py), for the setup program itself.
+SetupIconFile=app.ico
 UninstallDisplayIcon={app}\PhotoEditor.exe
 ; An update closes the running copy and opens it again afterwards.
 CloseApplications=yes

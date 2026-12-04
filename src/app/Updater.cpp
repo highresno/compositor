@@ -1,6 +1,7 @@
 #include "app/Updater.h"
 
 #include "app/Brand.h"
+#include "ui/UpdateDialog.h"
 
 #include <QCheckBox>
 #include <QCoreApplication>
@@ -18,10 +19,13 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QVersionNumber>
 #include <QXmlStreamReader>
+
+#include <algorithm>
 
 #if defined(Q_OS_WIN)
 #include <windows.h>
@@ -127,7 +131,7 @@ QString Updater::systemName() {
 
 std::optional<UpdateItem> Updater::newest(const QByteArray& appcast, const QString& current, const QString& system, bool switching) {
     QXmlStreamReader xml(appcast);
-    std::optional<UpdateItem> best;
+    QList<UpdateItem> usable; // This system's items, in feed order.
     std::optional<UpdateItem> item;
     QString itemSystem;
     while (!xml.atEnd()) {
@@ -141,6 +145,9 @@ std::optional<UpdateItem> Updater::newest(const QByteArray& appcast, const QStri
                 item->version = xml.readElementText().trimmed();
             } else if (item && xml.namespaceUri() == sparkle && name == QLatin1String("shortVersionString")) {
                 item->shownVersion = xml.readElementText().trimmed();
+            } else if (item && xml.namespaceUri() == sparkle && name == QLatin1String("releaseNotesLink")) {
+                const QUrl link(xml.readElementText().trimmed());
+                if (link.scheme() == QLatin1String("https")) item->notesLink = link;
             } else if (item && name == QLatin1String("changes")) {
                 for (const QString& line : xml.readElementText().split(QLatin1Char('\n')))
                     if (!line.trimmed().isEmpty()) item->changes.append(line.trimmed());
@@ -157,14 +164,65 @@ std::optional<UpdateItem> Updater::newest(const QByteArray& appcast, const QStri
         } else if (xml.isEndElement() && xml.name() == QLatin1String("item") && item) {
             if (item->shownVersion.isEmpty()) item->shownVersion = item->version;
             // Only this system's installers, from a secure address, with a checksum to hold them to.
-            const bool usable = itemSystem == system && item->download.scheme() == QLatin1String("https") && item->sha256.size() == 64;
-            const bool wanted = switching ? QVersionNumber::fromString(item->version) != QVersionNumber::fromString(current)
-                                          : newer(item->version, current);
-            if (usable && wanted && (!best || newer(item->version, best->version))) best = item;
+            if (itemSystem == system && item->download.scheme() == QLatin1String("https") && item->sha256.size() == 64)
+                usable.append(*item);
             item.reset();
         }
     }
+    std::optional<UpdateItem> best;
+    for (const UpdateItem& candidate : usable) {
+        const bool wanted = switching ? QVersionNumber::fromString(candidate.version) != QVersionNumber::fromString(current)
+                                      : newer(candidate.version, current);
+        if (wanted && (!best || newer(candidate.version, best->version))) best = candidate;
+    }
+    // A switch of channel shows only what the offered build says: the builds between are another line of releases.
+    if (!best || switching) return best;
+    // Everything between the installed version and the offered one, newest first, each change once.
+    QList<const UpdateItem*> between;
+    for (const UpdateItem& candidate : usable)
+        if (newer(candidate.version, current) && !newer(candidate.version, best->version)) between.append(&candidate);
+    std::stable_sort(between.begin(), between.end(), [](const UpdateItem* a, const UpdateItem* b) { return newer(a->version, b->version); });
+    QStringList changes;
+    QSet<QString> seen;
+    QSet<QString> versions;
+    for (const UpdateItem* build : between) {
+        versions.insert(QVersionNumber::fromString(build->version).toString());
+        for (const QString& change : build->changes) {
+            const QString key = change.simplified().toLower();
+            if (seen.contains(key)) continue;
+            seen.insert(key);
+            changes.append(change);
+        }
+    }
+    best->changes = changes;
+    best->builds = qMax(1, int(versions.size()));
     return best;
+}
+
+QList<ReleaseNote> Updater::releaseNotes(const QStringList& changes) {
+    static const QList<std::pair<QString, ReleaseNote::Kind>> words = {
+        {QStringLiteral("new"), ReleaseNote::Kind::New},
+        {QStringLiteral("improved"), ReleaseNote::Kind::Improved},
+        {QStringLiteral("fixed"), ReleaseNote::Kind::Fixed},
+    };
+    QList<ReleaseNote> notes;
+    for (const QString& line : changes) {
+        ReleaseNote note;
+        note.text = line.trimmed();
+        const qsizetype colon = note.text.indexOf(QLatin1Char(':'));
+        if (colon > 0) {
+            const QString word = note.text.left(colon).trimmed().toLower();
+            for (const auto& [name, kind] : words)
+                if (word == name) {
+                    note.kind = kind;
+                    note.text = note.text.mid(colon + 1).trimmed();
+                    break;
+                }
+        }
+        if (!note.text.isEmpty()) notes.append(note);
+    }
+    std::stable_sort(notes.begin(), notes.end(), [](const ReleaseNote& a, const ReleaseNote& b) { return int(a.kind) < int(b.kind); });
+    return notes;
 }
 
 bool Updater::matches(const QString& file, const UpdateItem& item) {
@@ -238,31 +296,10 @@ void Updater::handle(const QByteArray& appcast, bool quiet) {
 
 Updater::Choice Updater::offer(const UpdateItem& item) {
     if (answer_) return answer_(item);
-    const QString name = Brand::current().displayName;
-    QMessageBox box(QMessageBox::Information, tr("Software Update"), offeredSwitch_ ? tr("Switch to %1 %2?").arg(name, channel().name) : tr("A new version of %1 is available!").arg(name), QMessageBox::NoButton,
-                    window_);
-    QString text = offeredSwitch_ ? tr("%1 %2 is the newest on the %3 channel — you have %4. Would you like to install it now?")
-                                        .arg(name, item.shownVersion, channel().name, currentVersion())
-                                  : tr("%1 %2 is now available — you have %3. Would you like to download it now?")
-                                        .arg(name, item.shownVersion, currentVersion());
-    if (!item.changes.isEmpty()) {
-        text += QStringLiteral("\n");
-        for (const QString& change : item.changes) text += QStringLiteral("\n• ") + change;
-    }
-    box.setInformativeText(text);
-    QPushButton* install = box.addButton(tr("Install Update"), QMessageBox::AcceptRole);
-    QPushButton* later = box.addButton(tr("Remind Me Later"), QMessageBox::RejectRole);
-    QPushButton* skip = box.addButton(tr("Skip This Version"), QMessageBox::DestructiveRole);
-    box.setDefaultButton(install);
-    auto* automatic = new QCheckBox(tr("Automatically download and install updates in the future"), &box);
-    automatic->setChecked(downloadsAutomatically());
-    box.setCheckBox(automatic);
-    box.exec();
-    setDownloadsAutomatically(automatic->isChecked());
-    if (box.clickedButton() == install) return Choice::Install;
-    if (box.clickedButton() == skip) return Choice::Skip;
-    Q_UNUSED(later);
-    return Choice::Later;
+    UpdateDialog dialog(item, currentVersion(), channel().name, offeredSwitch_, downloadsAutomatically(), window_);
+    dialog.exec();
+    setDownloadsAutomatically(dialog.installsAutomatically());
+    return dialog.choice();
 }
 
 void Updater::install(const UpdateItem& item) {

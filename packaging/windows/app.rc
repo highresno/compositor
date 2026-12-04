@@ -1,0 +1,2 @@
+// The app icon Explorer, the taskbar and shortcuts show for the .exe (packaging/icons/make_icons.py builds app.ico).
+IDI_ICON1 ICON "app.ico"

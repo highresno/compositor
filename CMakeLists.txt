@@ -269,6 +269,7 @@ set(UI_SOURCES
     src/ui/EditorAutomation.cpp
     src/ui/McpConnect.cpp
     src/ui/SettingsDialog.cpp
+    src/ui/UpdateDialog.cpp
     src/ui/CameraRawPanel.cpp
     src/ui/EffectsPanel.cpp
     src/ui/ModelDownloads.cpp
@@ -297,6 +298,10 @@ endif()
 
 qt_add_executable(${APP_TARGET} WIN32 src/main.cpp resources/resources.qrc)
 target_include_directories(${APP_TARGET} PRIVATE src)
+# The .exe's own icon (Explorer, taskbar, shortcuts); the window icon comes from resources/brand at run time.
+if(WIN32)
+    target_sources(${APP_TARGET} PRIVATE packaging/windows/app.rc)
+endif()
 
 # The GPU canvas needs Qt 6.7+ (QRhiWidget) and Qt Shader Tools. Without them the canvas is painted by Qt,
 # which is enough for building and testing on older systems.

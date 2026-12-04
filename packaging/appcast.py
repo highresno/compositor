@@ -2,7 +2,10 @@
 """Adds a release to an update channel's appcast (docs/releasing.md), newest first, keeping the last few.
 
 appcast.py FEED --version 0.2.0.57 --shown "0.2.0 (Experimental 57)" --url https://... --length N --sha256 HEX
-           [--os windows] [--changes FILE] [--title TEXT] [--keep 20]
+           [--os windows] [--changes FILE] [--notes-link URL] [--title TEXT] [--keep 20]
+
+--changes: what's new, a line a change, as packaging/release_notes.py writes it ("New: …", "Improved: …", "Fixed: …").
+--notes-link: the release's page, opened from the update window's "Full release notes".
 """
 import argparse
 import os
@@ -26,6 +29,7 @@ def main():
     parser.add_argument('--sha256', required=True)
     parser.add_argument('--os', default='windows')
     parser.add_argument('--changes')
+    parser.add_argument('--notes-link')
     parser.add_argument('--title')
     parser.add_argument('--keep', type=int, default=20)
     args = parser.parse_args()
@@ -54,6 +58,8 @@ def main():
         with open(args.changes, encoding='utf-8') as f:
             changes = '\n'.join(line.strip() for line in f if line.strip())
     ET.SubElement(item, 'changes').text = changes
+    if args.notes_link:
+        ET.SubElement(item, s('releaseNotesLink')).text = args.notes_link
     ET.SubElement(item, 'enclosure', {
         'url': args.url,
         'length': str(args.length),

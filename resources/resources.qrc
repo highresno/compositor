@@ -1,6 +1,11 @@
 <RCC>
   <qresource prefix="/">
     <file>brand/brand.json</file>
+    <file>brand/app-icon-32.png</file>
+    <file>brand/app-icon-64.png</file>
+    <file>brand/app-icon-128.png</file>
+    <file>brand/app-icon-256.png</file>
+    <file>brand/app-icon-512.png</file>
     <file>theme/tokens.json</file>
     <file>theme/app.qss</file>
     <file>icons/tabler/map.json</file>
@@ -76,6 +81,9 @@
     <file>icons/tabler/search.svg</file>
     <file>icons/tabler/shape.svg</file>
     <file>icons/tabler/sparkles.svg</file>
+    <file>icons/tabler/bug.svg</file>
+    <file>icons/tabler/trending-up.svg</file>
+    <file>icons/tabler/external-link.svg</file>
     <file>icons/tabler/square-half.svg</file>
     <file>icons/tabler/square-plus.svg</file>
     <file>icons/tabler/stack-2.svg</file>

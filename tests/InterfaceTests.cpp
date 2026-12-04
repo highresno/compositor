@@ -36,6 +36,7 @@
 #include "ui/McpConnect.h"
 #include "document/ProjectStore.h"
 #include "ui/SettingsDialog.h"
+#include "ui/UpdateDialog.h"
 #include "automation/AutomationProtocol.h"
 #include "document/Flatten.h"
 #include <QJsonArray>
@@ -2623,6 +2624,81 @@ private slots:
             QVERIFY(notice.contains("aren’t set up"));
             updater->notice_ = nullptr;
         }
+    }
+
+    void updateShowsWhatsNewSinceTheInstalledVersion() {
+        // Three builds newer than the installed one: the offer carries all their changes, newest first, each once,
+        // and the link to the newest release's notes. An older build's changes stay out.
+        const QByteArray sha = QCryptographicHash::hash("hello", QCryptographicHash::Sha256).toHex();
+        const auto build = [&](const char* version, const char* changes) {
+            return QByteArray("<item><sparkle:version>") + version + "</sparkle:version><changes>" + changes + "</changes>"
+                   "<sparkle:releaseNotesLink>https://example.com/notes/" + version + "</sparkle:releaseNotesLink>"
+                   "<enclosure url=\"https://example.com/" + version + ".exe\" length=\"5\" sparkle:os=\"windows\" sparkle:sha256=\"" + sha + "\"/></item>";
+        };
+        const QByteArray feed = "<rss xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\"><channel>"
+                                + build("0.1.0.130", "New: Liquify filter\nFixed: Crash when closing a tab")
+                                + build("0.1.0.125", "Improved: Faster brush strokes\nFixed: Crash when closing a tab")
+                                + build("0.1.0.121", "Older build without a word")
+                                + build("0.1.0.120", "New: Already installed") + "</channel></rss>";
+        const auto item = Updater::newest(feed, "0.1.0.120", "windows");
+        QVERIFY(item);
+        QCOMPARE(item->version, QString("0.1.0.130"));
+        QCOMPARE(item->builds, 3);
+        QCOMPARE(item->changes, QStringList({"New: Liquify filter", "Fixed: Crash when closing a tab",
+                                             "Improved: Faster brush strokes", "Older build without a word"}));
+        QCOMPARE(item->notesLink, QUrl("https://example.com/notes/0.1.0.130"));
+        // A channel switch shows only the offered build's own notes.
+        QCOMPARE(Updater::newest(feed, "0.1.0.200", "windows", true)->builds, 1);
+
+        // Sorted into New, Improved and Fixed; a line without a kind is New.
+        const QList<ReleaseNote> notes = Updater::releaseNotes(item->changes);
+        QCOMPARE(notes.size(), 4);
+        QCOMPARE(notes[0].kind, ReleaseNote::Kind::New);
+        QCOMPARE(notes[0].text, QString("Liquify filter"));
+        QCOMPARE(notes[1].text, QString("Older build without a word"));
+        QCOMPARE(notes[2].kind, ReleaseNote::Kind::Improved);
+        QCOMPARE(notes[3].kind, ReleaseNote::Kind::Fixed);
+        QCOMPARE(notes[3].text, QString("Crash when closing a tab"));
+
+        // The window: what's new listed, the extra lines behind Show all, and each button answering.
+        UpdateItem many = *item;
+        for (int i = 0; i < 8; ++i) many.changes.append(QString("Fixed: Problem %1").arg(i));
+        auto* dialog = new UpdateDialog(many, "0.1.0.120", "Experimental", false, false, window_.get());
+        QCOMPARE(dialog->findChildren<QLabel*>("UpdateNote").size(), 12);
+        auto* showAll = dialog->findChild<QPushButton*>("UpdateShowAll");
+        QVERIFY(showAll);
+        QVERIFY(dialog->findChild<QPushButton*>("UpdateNotesLink"));
+        QVERIFY(dialog->findChild<QLabel*>("UpdateBuilds"));
+        dialog->show();
+        QApplication::processEvents();
+        int visible = 0;
+        for (QLabel* note : dialog->findChildren<QLabel*>("UpdateNote")) visible += note->isVisible();
+        QCOMPARE(visible, Theme::size("size.update.collapsed"));
+        shoot(dialog, "update-offer");
+        showAll->click();
+        visible = 0;
+        for (QLabel* note : dialog->findChildren<QLabel*>("UpdateNote")) visible += note->isVisible();
+        QCOMPARE(visible, 12);
+        dialog->findChild<QPushButton*>("UpdateSkip")->click();
+        QCOMPARE(dialog->choice(), Updater::Choice::Skip);
+        delete dialog;
+        dialog = new UpdateDialog(*item, "0.1.0.120", "Experimental", false, true, window_.get());
+        QVERIFY(!dialog->findChild<QPushButton*>("UpdateShowAll"));
+        QVERIFY(dialog->installsAutomatically());
+        dialog->findChild<QPushButton*>("PrimaryButton")->click();
+        QCOMPARE(dialog->choice(), Updater::Choice::Install);
+        delete dialog;
+        UpdateItem bare = *item;
+        bare.changes.clear();
+        bare.builds = 1;
+        dialog = new UpdateDialog(bare, "0.1.0.120", "Experimental", false, false, window_.get());
+        QVERIFY(dialog->findChild<QLabel*>("UpdateNoNotes"));
+        QVERIFY(!dialog->findChild<QLabel*>("UpdateBuilds"));
+        dialog->findChild<QPushButton*>("UpdateLater")->click();
+        QCOMPARE(dialog->choice(), Updater::Choice::Later);
+        delete dialog;
+        // The app has its icon, which the window shows.
+        QVERIFY(!QIcon(":/brand/app-icon-256.png").isNull());
     }
 
     void statusBarShowsTheSelectionsSize() {
