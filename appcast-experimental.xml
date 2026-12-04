@@ -2,6 +2,14 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 146)</title>
+      <sparkle:version>0.1.0.146</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 146)</sparkle:shortVersionString>
+      <changes>New: Interface colors from design tokens: canvas pill icons, preview edges</changes>
+      <sparkle:releaseNotesLink>https://github.com/highresno/compositor/releases/tag/experimental-0.1.0.146</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.146/Compositor-0.1.0.146-setup.exe" length="54829647" sparkle:os="windows" sparkle:sha256="5cc16823ce6e7830894d6e27e2884187b4601110867eec4ded1520728a212b9a" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 145)</title>
       <sparkle:version>0.1.0.145</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 145)</sparkle:shortVersionString>
@@ -142,14 +150,6 @@ Blender-style canvas navigation preset; F frames the canvas</changes>
       <sparkle:shortVersionString>0.1.0 (Experimental 102)</sparkle:shortVersionString>
       <changes>Pen and Node bars: fill, stroke, width, align, caps, joins, dashes, point kinds</changes>
       <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.102/Compositor-0.1.0.102-setup.exe" length="54258180" sparkle:os="windows" sparkle:sha256="bc4c9ce76323e23e8bbedd1f47fc3730690b24d5e42834c30d6c746a0bec0dda" type="application/octet-stream" />
-    </item>
-    <item>
-      <title>Version 0.1.0 (Experimental 100)</title>
-      <sparkle:version>0.1.0.100</sparkle:version>
-      <sparkle:shortVersionString>0.1.0 (Experimental 100)</sparkle:shortVersionString>
-      <changes>Vector masks, Select › Path (Ctrl+Enter), New Path from Selection; paths survive saving
-Vector layers: Bézier paths with fills and strokes, the Pen (P) and Node (A) tools</changes>
-      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.100/Compositor-0.1.0.100-setup.exe" length="54252609" sparkle:os="windows" sparkle:sha256="78ec82645868b1354990f41707b1da4aab7370797a66d604c5a71a470b135930" type="application/octet-stream" />
     </item>
   </channel>
 </rss>
