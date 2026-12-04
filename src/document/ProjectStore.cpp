@@ -1,5 +1,7 @@
 #include "document/ProjectStore.h"
 
+#include "document/Hdr.h"
+
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
@@ -311,20 +313,38 @@ LoadResult load(const QString& packagePath) {
         const QString imageFile = record.value(QStringLiteral("imageFile")).toString();
         if (!imageFile.isEmpty()) {
             if (imageFile.endsWith(QLatin1String(".exr"))) {
-                // OpenEXR layers (version 13) aren't supported yet; refuse rather than drop their pixels.
-                result.error = QStringLiteral("This project has an HDR (OpenEXR) layer, which this version can't open yet.");
-                return result;
-            }
-            if (imageFile != idText + QStringLiteral(".png") || layer.isGroup) {
+                // An HDR layer (version 13 on): its OpenEXR kept as it is, and a 16-bit copy to show and edit.
+                if (!Hdr::available()) {
+                    result.error = QStringLiteral("This project has an HDR (OpenEXR) layer, which this build can't open.");
+                    return result;
+                }
+                if (imageFile != idText + QStringLiteral(".exr") || layer.isGroup || version < 13) {
+                    result.error = invalidMessage();
+                    return result;
+                }
+                const auto data = readAsset(images, imageFile, result.error);
+                if (!data) return result;
+                Hdr::Decoded decoded = Hdr::fromProjectExr(*data);
+                if (decoded.display.isNull()) {
+                    result.error = missingImageMessage();
+                    return result;
+                }
+                layer.image = decoded.display;
+                if (decoded.exr) {
+                    layer.hdr = decoded.exr;
+                    layer.hdrImageKey = layer.image.cacheKey();
+                }
+            } else if (imageFile != idText + QStringLiteral(".png") || layer.isGroup) {
                 result.error = invalidMessage();
                 return result;
-            }
-            const auto data = readAsset(images, imageFile, result.error);
-            if (!data) return result;
-            layer.image = decodePng(*data, false);
-            if (layer.image.isNull() || (layer.image.depth() > 32 && version < 12)) {
-                result.error = missingImageMessage();
-                return result;
+            } else {
+                const auto data = readAsset(images, imageFile, result.error);
+                if (!data) return result;
+                layer.image = decodePng(*data, false);
+                if (layer.image.isNull() || (layer.image.depth() > 32 && version < 12)) {
+                    result.error = missingImageMessage();
+                    return result;
+                }
             }
             if (layer.image.width() > DocumentLimits::maxSide || layer.image.height() > DocumentLimits::maxSide) {
                 result.error = tooLargeMessage();
@@ -434,7 +454,12 @@ QString save(const Document& doc, const QString& packagePath) {
         record.insert(QStringLiteral("opacity"), layer.opacity);
         record.insert(QStringLiteral("blendMode"), blendModeName(layer.blendMode));
         if (!layer.maskSourceID.isNull()) record.insert(QStringLiteral("maskSourceID"), uuidString(layer.maskSourceID));
-        if (!layer.image.isNull()) {
+        if (layer.isHdr()) {
+            // An HDR layer whose pixels haven't changed: its OpenEXR as it came.
+            const QString name = idText + QStringLiteral(".exr");
+            files.insert(name, *layer.hdr);
+            record.insert(QStringLiteral("imageFile"), name);
+        } else if (!layer.image.isNull()) {
             const QString name = idText + QStringLiteral(".png");
             const QByteArray data = encodePng(layer.image, false);
             if (data.isEmpty()) return QStringLiteral("An image could not be saved. The previous project has not been replaced.");

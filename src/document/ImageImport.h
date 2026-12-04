@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include "document/Cmyk.h"
 
 #include <QImage>
@@ -18,6 +20,7 @@ namespace ImageImport {
 struct Picture {
     QImage image; // Premultiplied RGBA, 8 or 16 bits a channel.
     QString name; // The layer's name.
+    std::shared_ptr<const QByteArray> hdr; // An HDR picture's OpenEXR, which `image` is the copy shown of (Hdr.h).
 };
 
 struct Result {

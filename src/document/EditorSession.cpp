@@ -231,6 +231,10 @@ QString EditorSession::importImage(const QString& path, std::optional<QPointF> c
         layer.name = picture.name;
         layer.image = picture.image;
         layer.transform.size = QSizeF(picture.image.width(), picture.image.height());
+        if (picture.hdr) {
+            layer.hdr = picture.hdr;
+            layer.hdrImageKey = layer.image.cacheKey();
+        }
         return layer;
     };
     QList<ImageImport::Picture> pictures = imported.pictures;

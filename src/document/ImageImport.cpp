@@ -1,9 +1,12 @@
 #include "document/ImageImport.h"
 
+#include "document/Hdr.h"
+
 #include "document/Document.h"
 
 #include <QFile>
 #include <QFileInfo>
+#include <QColorSpace>
 #include <QImageReader>
 #include <QMap>
 #include <QPainter>
@@ -326,6 +329,10 @@ QStringList filePatterns() {
         for (const char* kind : {"heic", "heif", "hif", "avif"}) patterns.insert(QStringLiteral("*.") + QLatin1String(kind));
     if (canReadRaw())
         for (const QString& kind : rawExtensions()) patterns.insert(QStringLiteral("*.") + kind);
+    if (Hdr::available()) {
+        patterns.insert(QStringLiteral("*.exr"));
+        patterns.insert(QStringLiteral("*.hdr"));
+    }
     QStringList sorted(patterns.begin(), patterns.end());
     sorted.sort();
     return sorted;
@@ -366,6 +373,19 @@ Result decode(const QString& path, std::optional<QSizeF> fitting, qint64 remaini
 #else
         return {.error = QStringLiteral("This build can't read HEIC or HEIF files.")};
 #endif
+    }
+    if (suffix(path) == QLatin1String("exr") || suffix(path) == QLatin1String("hdr")) {
+        // HDR: light brighter than white kept as OpenEXR beside the copy that shows.
+        if (!Hdr::available()) return {.error = QStringLiteral("This build can't read OpenEXR or Radiance HDR files.")};
+        QFile file(path);
+        if (file.size() > DocumentLimits::maxAssetBytes || !file.open(QIODevice::ReadOnly)) return {.error = unreadable};
+        const QByteArray data = file.readAll();
+        const Hdr::Decoded decoded = Hdr::isExr(data) ? Hdr::importExr(data) : Hdr::isRadiance(data) ? Hdr::importRadiance(data) : Hdr::Decoded{};
+        if (decoded.display.isNull()) return {.error = decoded.error.isEmpty() ? unreadable : decoded.error};
+        if (!fits(decoded.display.size(), remainingPixels)) return {.error = tooLarge};
+        Result result;
+        result.pictures.append({decoded.display, baseName(path), decoded.exr});
+        return result;
     }
     QImageReader reader(path);
     reader.setAutoTransform(true); // Camera orientation, as the original applies it.

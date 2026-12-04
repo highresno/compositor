@@ -33,6 +33,18 @@ the app on Windows.
     MIT License
     Copyright (c) 1998-2024 Marti Maria Saguer
 
+## TinyEXR and miniz
+
+HDR layers' OpenEXR files are read and written with [TinyEXR](https://github.com/syoyo/tinyexr) 1.0.8, built into the
+app on Windows together with the [miniz](https://github.com/richgel999/miniz) it bundles.
+
+    TinyEXR: BSD 3-Clause License
+    Copyright (c) 2014 - 2021, Syoyo Fujita and many contributors. All rights reserved.
+
+    miniz: MIT License
+    Copyright 2013-2014 RAD Game Tools and Valve Software
+    Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+
 ## ONNX Runtime
 
 The subject and depth models run on [ONNX Runtime](https://onnxruntime.ai) 1.20.1, shipped beside the app as

@@ -1,5 +1,6 @@
 #include "document/EditorSession.h"
 #include "document/ProjectStore.h"
+#include "document/Hdr.h"
 
 #include <QDir>
 #include <QFile>
@@ -154,6 +155,72 @@ private slots:
         const QString id = ProjectStore::uuidString(base.id);
         QCOMPARE(json.value("layers").toArray()[1].toObject().value("imageFile").toString(), id + ".png");
         QVERIFY(QFile::exists(path + "/images/" + id + ".mask.png"));
+    }
+
+    void hdrLayersKeepTheirLight() {
+        if (!Hdr::available()) QSKIP("This build has no OpenEXR.");
+        // Light twice as bright as white on the left, a mid gray on the right.
+        std::vector<float> pixels;
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 4; ++x) {
+                const float value = x < 2 ? 2.0f : 0.5f; // Extended sRGB, as projects keep it.
+                pixels.insert(pixels.end(), {value, value, value, 1.0f});
+            }
+        const QByteArray exr = Hdr::encodeExr(pixels.data(), 4, 2);
+        QVERIFY(Hdr::isExr(exr));
+        Hdr::Decoded decoded = Hdr::fromProjectExr(exr);
+        QVERIFY2(decoded.error.isEmpty(), qPrintable(decoded.error));
+        QCOMPARE(decoded.display.size(), QSize(4, 2));
+        QCOMPARE(decoded.display.pixelColor(0, 0).rgba64().red(), quint16(65535)); // Clipped to white where it shows.
+        QVERIFY(std::abs(decoded.display.pixelColor(3, 1).redF() - 0.5) < 0.01);
+        std::vector<float> back;
+        int width = 0, height = 0;
+        QVERIFY(Hdr::decodeExr(*decoded.exr, back, width, height));
+        QCOMPARE(back[0], 2.0f); // Kept, in half floats.
+        QCOMPARE(*decoded.exr, exr); // As it came.
+        // Never brighter than white: a 16-bit layer.
+        std::vector<float> dim(pixels.size(), 0.5f);
+        QVERIFY(!Hdr::fromProjectExr(Hdr::encodeExr(dim.data(), 4, 2)).exr);
+
+        // Saved and opened again as OpenEXR, unchanged; once painted on, as plain pixels.
+        Document document;
+        document.width = 4, document.height = 2;
+        Layer layer;
+        layer.id = QUuid::createUuid();
+        layer.name = "Sky";
+        layer.image = decoded.display;
+        layer.hdr = decoded.exr;
+        layer.hdrImageKey = layer.image.cacheKey();
+        layer.transform.size = QSizeF(4, 2);
+        document.layers.append(layer);
+        QVERIFY(layer.isHdr());
+        QTemporaryDir folder;
+        const QString path = folder.filePath("Sky.comp");
+        QCOMPARE(ProjectStore::save(document, path), QString());
+        const QString exrFile = ProjectStore::uuidString(layer.id) + ".exr";
+        QFile saved(path + "/images/" + exrFile);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(), exr);
+        const ProjectStore::LoadResult loaded = ProjectStore::load(path);
+        QVERIFY2(loaded.error.isEmpty(), qPrintable(loaded.error));
+        const Layer& opened = loaded.document->layers.first();
+        QVERIFY(opened.isHdr());
+        QCOMPARE(*opened.hdr, exr);
+        QCOMPARE(opened.image.pixelColor(0, 0).rgba64().red(), quint16(65535));
+        Layer painted = opened;
+        painted.image.setPixelColor(0, 0, Qt::red);
+        QVERIFY(!painted.isHdr());
+
+        // Radiance HDR: a flat 2 × 1 RGBE file, linear 2.0 and 0.5, in extended sRGB.
+        QByteArray radiance("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n");
+        radiance.append(char(128)).append(char(128)).append(char(128)).append(char(130)); // 0.5 × 2² = 2
+        radiance.append(char(128)).append(char(128)).append(char(128)).append(char(128)); // 0.5
+        decoded = Hdr::importRadiance(radiance);
+        QVERIFY2(decoded.error.isEmpty(), qPrintable(decoded.error));
+        QVERIFY(Hdr::decodeExr(*decoded.exr, back, width, height));
+        QCOMPARE(width, 2);
+        QVERIFY2(std::abs(back[0] - 1.353f) < 0.01f, qPrintable(QString::number(back[0])));
+        QVERIFY2(std::abs(back[4] - 0.7354f) < 0.01f, qPrintable(QString::number(back[4])));
     }
 
     void savingOverAProjectLeavesNoStagingFiles() {

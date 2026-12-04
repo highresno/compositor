@@ -71,6 +71,7 @@ add_library(pe_core STATIC
     src/document/MovieActions.cpp
     src/document/ColorRangeActions.cpp
     src/document/AutomationActions.cpp
+    src/document/Hdr.cpp
     src/document/InkFiles.cpp
     src/document/ProjectWatcher.cpp
     src/document/Adjustments.cpp
@@ -151,6 +152,33 @@ else()
     set_target_properties(lcms2_bundled PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     target_link_libraries(pe_core PUBLIC lcms2_bundled)
     message(STATUS "Little CMS: built from its 2.16 release")
+endif()
+
+# TinyEXR reads and writes HDR layers' OpenEXR files (src/document/Hdr.cpp): the system's where there is one, otherwise
+# its 1.0.8 release built here with its bundled miniz (always on Windows).
+option(PE_BUNDLED_TINYEXR "Build TinyEXR from its release instead of using the system's" OFF)
+if(NOT WIN32 AND NOT PE_BUNDLED_TINYEXR)
+    find_package(tinyexr CONFIG QUIET)
+endif()
+if(TARGET tinyexr::tinyexr)
+    target_link_libraries(pe_core PUBLIC tinyexr::tinyexr)
+    target_compile_definitions(pe_core PUBLIC PE_HAS_EXR)
+    message(STATUS "OpenEXR (HDR layers): system TinyEXR")
+else()
+    include(FetchContent)
+    FetchContent_Declare(tinyexr
+        GIT_REPOSITORY https://github.com/syoyo/tinyexr.git
+        GIT_TAG 6c8742cc8145c8f629698cd8248900990946d6b1 # v1.0.8
+        SOURCE_SUBDIR none)
+    FetchContent_MakeAvailable(tinyexr)
+    file(WRITE "${CMAKE_BINARY_DIR}/tinyexr_bundled.cc" "#define TINYEXR_IMPLEMENTATION\n#include \"tinyexr.h\"\n")
+    add_library(tinyexr_bundled STATIC "${CMAKE_BINARY_DIR}/tinyexr_bundled.cc" "${tinyexr_SOURCE_DIR}/deps/miniz/miniz.c")
+    target_include_directories(tinyexr_bundled PUBLIC "${tinyexr_SOURCE_DIR}" "${tinyexr_SOURCE_DIR}/deps/miniz")
+    target_compile_definitions(tinyexr_bundled PUBLIC TINYEXR_USE_MINIZ=1 TINYEXR_USE_THREAD=0 TINYEXR_USE_OPENMP=0)
+    set_target_properties(tinyexr_bundled PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    target_link_libraries(pe_core PUBLIC tinyexr_bundled)
+    target_compile_definitions(pe_core PUBLIC PE_HAS_EXR)
+    message(STATUS "OpenEXR (HDR layers): TinyEXR built from its 1.0.8 release")
 endif()
 
 # ONNX Runtime, which runs the subject and depth models (src/ml): the Microsoft.ML.OnnxRuntime NuGet package unpacked

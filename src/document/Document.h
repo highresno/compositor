@@ -13,6 +13,7 @@
 #include <QSizeF>
 #include <QString>
 #include <QUuid>
+#include <memory>
 #include <optional>
 
 namespace pe {
@@ -81,6 +82,11 @@ struct Layer {
     // The image a shape or text layer's source drew (its cache key): once the pixels change some other way the layer
     // is plain pixels (see liveShape, liveText). Not saved.
     qint64 liveImageKey = 0;
+    // An HDR layer's picture as OpenEXR (Hdr.h), shared, while `image` is still the copy shown from it: once the pixels
+    // change some other way the layer is plain pixels.
+    std::shared_ptr<const QByteArray> hdr;
+    qint64 hdrImageKey = 0;
+    bool isHdr() const { return hdr && !image.isNull() && image.cacheKey() == hdrImageKey; }
 
     bool hasAdjustment() const { return extra.contains(QStringLiteral("adjustment")); }
     bool hasText() const { return extra.contains(QStringLiteral("text")); }   // Editable text.
