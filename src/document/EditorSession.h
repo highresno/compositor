@@ -417,6 +417,18 @@ public:
     void deleteSelectedNodes();                  // "Delete Points"; a contour left with fewer than 2 goes.
     void setSelectedNodeKind(NodeKind kind);     // "Corner" drops the handles; "Smooth" and "Symmetric" pull them out.
     void toggleNodeKindAt(const NodeRef& node);  // Alt-click: a corner becomes smooth, a curve a corner.
+    // The fill and stroke the Pen and Node bars show: the selected path layer's, which they restyle ("Path Style"),
+    // else the Pen's for the next path.
+    const Layer* vectorStyleLayer() const;
+    VectorStyle displayedVectorStyle() const;
+    void setDisplayedVectorStyle(const VectorStyle& style);
+    // A slider or scrub drag is one "Path Style" step.
+    void beginVectorStyleEdit();
+    void finishVectorStyleEdit();
+    // The Color Picker on the fill or the stroke; OK sets it (a fill or stroke that was off is turned on).
+    void openVectorColorPicker(bool fill);
+    bool pickerPreviewsVector() const { return pickerVector_.has_value(); }
+
     // Vector masks (Layer › Vector Mask): the active path clips the layer under it, sharp and editable with the Node
     // tool; released, it becomes a path layer again; rasterized, a pixel mask to paint on.
     bool canUsePathAsMask() const;
@@ -976,6 +988,14 @@ private:
     ShapeToolSettings shapeSettings_;
     std::optional<ShapeDraft> shapeDraft_;
     std::optional<PenDraft> penDraft_;
+    struct VectorPick {
+        bool fill = true;
+        QUuid layerID; // Null: the Pen's style.
+    };
+    std::optional<VectorPick> pickerVector_;
+    QUuid vectorStyleEditLayerID_;
+    void closeVectorColorPicker(bool commit);
+    static void setVectorColor(VectorStyle& style, bool fill, const QColor& color);
     VectorStyle penStyle_ = [] {
         VectorStyle style;
         VectorStroke stroke;

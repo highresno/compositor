@@ -1721,6 +1721,31 @@ private slots:
         QVERIFY(session().nodePath().contours[0].nodes[0].hasIn());
         session().undo();
         QVERIFY(!session().nodePath().contours[0].nodes[0].hasIn());
+        // The bar restyles the selected path: a width, a fill switched on, a stroke color from the picker.
+        {
+            auto* bar = window_->findChild<QWidget*>(QStringLiteral("VectorControls"));
+            QVERIFY(bar && bar->isVisible());
+            auto* width = bar->findChild<NumberControl*>(QStringLiteral("VectorStrokeWidth"));
+            auto* fillOn = bar->findChild<QCheckBox*>(QStringLiteral("VectorFillOn"));
+            QVERIFY(width && fillOn);
+            QCOMPARE(width->value(), 2);
+            width->setValue(6);
+            emit width->valueEdited(6);
+            QCOMPARE(liveVector(*session().activeLayer())->style.strokes.last().width, 6.0);
+            QVERIFY(!fillOn->isChecked());
+            fillOn->click();
+            QVERIFY(liveVector(*session().activeLayer())->style.fills.last().kind != PaintKind::None);
+            session().openVectorColorPicker(false);
+            QVERIFY(session().colorPicker());
+            session().colorPicker()->pick(QColor(200, 0, 0));
+            session().closeColorPicker(true);
+            QCOMPARE(liveVector(*session().activeLayer())->style.strokes.last().paint.color, QColor(200, 0, 0));
+            shoot(window_.get(), "path-style");
+            session().undo();
+            session().undo();
+            session().undo();
+            QCOMPARE(liveVector(*session().activeLayer())->style.strokes.last().width, 2.0);
+        }
         // A whole-path drag moves the layer's path.
         const QPointF first = session().nodePath().contours[0].nodes[0].point;
         session().setSelectedNodes({});

@@ -429,6 +429,10 @@ void EditorSession::closeColorPicker(bool commit) {
         closeShapeColorPicker(commit);
         return;
     }
+    if (pickerVector_) {
+        closeVectorColorPicker(commit);
+        return;
+    }
     if (std::exchange(pickerText_, false)) {
         const QColor color = colorPicker_->color();
         colorPicker_.reset();
@@ -452,7 +456,7 @@ void EditorSession::sampleIntoColorPicker(const QColor& color) {
     if (!colorPicker_ || !color.isValid()) return;
     colorPicker_->pick(color);
     emit colorPickerChanged();
-    if (pickerEffect_ || pickerShape_) emit canvasPreviewChanged();
+    if (pickerEffect_ || pickerShape_ || pickerVector_) emit canvasPreviewChanged();
 }
 
 void EditorSession::sampleForeground(const QColor& color) {

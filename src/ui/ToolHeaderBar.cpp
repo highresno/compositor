@@ -76,6 +76,8 @@ ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
     pages_->addWidget(shape_);
     type_ = makeTypeControls();
     pages_->addWidget(type_);
+    vector_ = makeVectorControls();
+    pages_->addWidget(vector_);
     layout->addWidget(pages_, 1);
     // The Mode picker shows Shift (add) and Alt (subtract) while they're held.
     qApp->installEventFilter(this);
@@ -119,6 +121,10 @@ void ToolHeaderBar::setSession(EditorSession* session) {
         connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncShape);
         connect(session_, &EditorSession::paletteChanged, this, &ToolHeaderBar::syncShape);
         connect(session_, &EditorSession::colorPickerChanged, this, &ToolHeaderBar::syncShape);
+        connect(session_, &EditorSession::vectorChanged, this, &ToolHeaderBar::syncVector);
+        connect(session_, &EditorSession::documentChanged, this, &ToolHeaderBar::syncVector);
+        connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncVector);
+        connect(session_, &EditorSession::colorPickerChanged, this, &ToolHeaderBar::syncVector);
         connect(session_, &EditorSession::textChanged, this, &ToolHeaderBar::syncType);
         connect(session_, &EditorSession::textDraftEdited, this, &ToolHeaderBar::syncType);
         connect(session_, &EditorSession::activeLayerChanged, this, &ToolHeaderBar::syncType);
@@ -137,6 +143,7 @@ void ToolHeaderBar::setSession(EditorSession* session) {
     syncMove();
     syncGradient();
     syncShape();
+    syncVector();
     syncType();
 }
 
@@ -149,10 +156,12 @@ void ToolHeaderBar::setTool(Tool tool) {
                                                                               : tool == Tool::Eyedropper ? eyedropper_
                                                                               : tool == Tool::Gradient   ? gradient_
                                                                               : tool == Tool::Shape      ? shape_
-                                                                              : tool == Tool::Type       ? type_ : empty_);
+                                                                              : tool == Tool::Type       ? type_
+                                                                              : tool == Tool::Pen || tool == Tool::Node ? vector_ : empty_);
     syncBrush();
     syncGradient();
     syncShape();
+    syncVector();
     syncType();
     syncSelection();
     syncCrop();
@@ -1282,6 +1291,174 @@ void ToolHeaderBar::syncShape() {
     shapeSmoothing_->setToolTip(session_->displayedCornerRadius() <= 0 ? tr("Set a radius above 0 to use smooth corners.")
                                                                        : tr("Use smooth squircle corners at 60% smoothing"));
     shape_->setEnabled(session_->document().has_value());
+}
+
+// The Pen and Node bar: the fill and stroke of the selected path (or the next one), the stroke's width, where it
+// sits, its ends, corners and dashes; with the Node tool, the selected points' kind.
+QWidget* ToolHeaderBar::makeVectorControls() {
+    auto* page = new QWidget(pages_);
+    page->setObjectName(QStringLiteral("VectorControls"));
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(token("size.toolHeader.groupSpacing"));
+    const auto group = [page]() {
+        auto* widget = new QWidget(page);
+        auto* layout = new QHBoxLayout(widget);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(token("size.toolHeader.controlSpacing"));
+        return std::pair(widget, layout);
+    };
+    const auto swatchButton = [page](const QString& name) {
+        auto* button = new QToolButton(page);
+        button->setObjectName(name);
+        button->setFixedSize(token("size.toolHeader.shapeSwatch"), token("size.toolHeader.shapeSwatch"));
+        button->setFocusPolicy(Qt::NoFocus);
+        return button;
+    };
+    const auto restyle = [this](auto&& change) {
+        if (!session_) return;
+        VectorStyle style = session_->displayedVectorStyle();
+        if (style.strokes.isEmpty()) {
+            VectorStroke stroke;
+            stroke.paint = VectorPaint::none();
+            style.strokes.append(stroke);
+        }
+        change(style);
+        session_->setDisplayedVectorStyle(style);
+    };
+    const auto combo = [page](const QString& name, const QStringList& items, const QString& tip) {
+        auto* box = new QComboBox(page);
+        box->setObjectName(name);
+        box->addItems(items);
+        box->setToolTip(tip);
+        box->setFocusPolicy(Qt::NoFocus);
+        return box;
+    };
+    {
+        auto [widget, layout] = group();
+        vectorFillOn_ = new QCheckBox(tr("Fill"), widget);
+        vectorFillOn_->setObjectName(QStringLiteral("VectorFillOn"));
+        vectorFillOn_->setFocusPolicy(Qt::NoFocus);
+        connect(vectorFillOn_, &QCheckBox::toggled, this, [this, restyle](bool on) {
+            restyle([&](VectorStyle& style) {
+                if (style.fills.isEmpty()) style.fills.append(VectorPaint::solid(session_->foregroundColor()));
+                style.fills.last().kind = on ? (style.fills.last().stops.isEmpty() ? PaintKind::Solid : style.fills.last().kind) : PaintKind::None;
+                if (on && style.fills.last().kind == PaintKind::None) style.fills.last().kind = PaintKind::Solid;
+            });
+        });
+        layout->addWidget(vectorFillOn_);
+        vectorFill_ = swatchButton(QStringLiteral("VectorFill"));
+        vectorFill_->setAccessibleName(tr("Fill color"));
+        vectorFill_->setToolTip(tr("Fill color"));
+        connect(vectorFill_, &QToolButton::clicked, this, [this] { if (session_) session_->openVectorColorPicker(true); });
+        layout->addWidget(vectorFill_);
+        row->addWidget(widget);
+    }
+    {
+        auto [widget, layout] = group();
+        vectorStrokeOn_ = new QCheckBox(tr("Stroke"), widget);
+        vectorStrokeOn_->setObjectName(QStringLiteral("VectorStrokeOn"));
+        vectorStrokeOn_->setFocusPolicy(Qt::NoFocus);
+        connect(vectorStrokeOn_, &QCheckBox::toggled, this, [restyle](bool on) {
+            restyle([&](VectorStyle& style) { style.strokes.last().paint.kind = on ? PaintKind::Solid : PaintKind::None; });
+        });
+        layout->addWidget(vectorStrokeOn_);
+        vectorStroke_ = swatchButton(QStringLiteral("VectorStroke"));
+        vectorStroke_->setAccessibleName(tr("Stroke color"));
+        vectorStroke_->setToolTip(tr("Stroke color"));
+        connect(vectorStroke_, &QToolButton::clicked, this, [this] { if (session_) session_->openVectorColorPicker(false); });
+        layout->addWidget(vectorStroke_);
+        vectorWidth_ = new NumberControl(tr("Width"), 0, 1000, true, QStringLiteral("px"), widget);
+        vectorWidth_->setObjectName(QStringLiteral("VectorStrokeWidth"));
+        vectorWidth_->setSliderMaximum(50);
+        connect(vectorWidth_, &NumberControl::valueEdited, this, [restyle](int value) {
+            restyle([&](VectorStyle& style) { style.strokes.last().width = value; });
+        });
+        connect(vectorWidth_, &NumberControl::dragStarted, this, [this] { if (session_) session_->beginVectorStyleEdit(); });
+        connect(vectorWidth_, &NumberControl::dragFinished, this, [this] { if (session_) session_->finishVectorStyleEdit(); });
+        layout->addWidget(vectorWidth_);
+        row->addWidget(widget);
+    }
+    {
+        auto [widget, layout] = group();
+        vectorAlign_ = combo(QStringLiteral("VectorStrokeAlign"), {tr("Center"), tr("Inside"), tr("Outside")},
+                             tr("Where the stroke sits on the path (inside and outside apply to closed paths)"));
+        connect(vectorAlign_, qOverload<int>(&QComboBox::activated), this, [restyle](int index) {
+            restyle([&](VectorStyle& style) { style.strokes.last().align = StrokeAlign(index); });
+        });
+        layout->addWidget(vectorAlign_);
+        vectorCap_ = combo(QStringLiteral("VectorStrokeCap"), {tr("Butt Cap"), tr("Round Cap"), tr("Square Cap")}, tr("How open ends finish"));
+        connect(vectorCap_, qOverload<int>(&QComboBox::activated), this, [restyle](int index) {
+            restyle([&](VectorStyle& style) { style.strokes.last().cap = index == 1 ? Qt::RoundCap : index == 2 ? Qt::SquareCap : Qt::FlatCap; });
+        });
+        layout->addWidget(vectorCap_);
+        vectorJoin_ = combo(QStringLiteral("VectorStrokeJoin"), {tr("Miter Join"), tr("Round Join"), tr("Bevel Join")}, tr("How corners are drawn"));
+        connect(vectorJoin_, qOverload<int>(&QComboBox::activated), this, [restyle](int index) {
+            restyle([&](VectorStyle& style) { style.strokes.last().join = index == 1 ? Qt::RoundJoin : index == 2 ? Qt::BevelJoin : Qt::MiterJoin; });
+        });
+        layout->addWidget(vectorJoin_);
+        vectorDash_ = combo(QStringLiteral("VectorStrokeDash"), {tr("Solid"), tr("Dashed"), tr("Dotted")}, tr("Dashes along the stroke"));
+        connect(vectorDash_, qOverload<int>(&QComboBox::activated), this, [restyle](int index) {
+            restyle([&](VectorStyle& style) {
+                VectorStroke& stroke = style.strokes.last();
+                stroke.dashes = index == 1 ? QList<double>{3, 2} : index == 2 ? QList<double>{0.01, 2} : QList<double>{};
+                if (index == 2) stroke.cap = Qt::RoundCap;
+            });
+        });
+        layout->addWidget(vectorDash_);
+        row->addWidget(widget);
+    }
+    {
+        auto [widget, layout] = group();
+        vectorNodeGroup_ = widget;
+        auto* label = new QLabel(tr("Points"), widget);
+        label->setObjectName(QStringLiteral("ToolHeaderLabel"));
+        layout->addWidget(label);
+        vectorNodeKind_ = new SegmentedControl({tr("Corner"), tr("Smooth"), tr("Symmetric")}, widget);
+        vectorNodeKind_->setObjectName(QStringLiteral("VectorNodeKind"));
+        vectorNodeKind_->setToolTip(tr("Corner points have free or no handles; smooth ones keep both in line; symmetric ones also the same length"));
+        connect(vectorNodeKind_, &SegmentedControl::picked, this, [this](int index) {
+            if (session_) session_->setSelectedNodeKind(index == 0 ? NodeKind::Sharp : index == 1 ? NodeKind::Smooth : NodeKind::Symmetric);
+        });
+        layout->addWidget(vectorNodeKind_);
+        row->addWidget(widget);
+    }
+    row->addStretch(1);
+    return page;
+}
+
+void ToolHeaderBar::syncVector() {
+    if (!vector_ || !session_) return;
+    const VectorStyle style = session_->displayedVectorStyle();
+    const bool filled = !style.fills.isEmpty() && style.fills.last().kind != PaintKind::None;
+    const bool stroked = !style.strokes.isEmpty() && style.strokes.last().paint.kind != PaintKind::None;
+    {
+        const QSignalBlocker a(vectorFillOn_), b(vectorStrokeOn_);
+        vectorFillOn_->setChecked(filled);
+        vectorStrokeOn_->setChecked(stroked);
+    }
+    showSwatch(vectorFill_, style.fills.isEmpty() ? session_->foregroundColor() : style.fills.last().color);
+    showSwatch(vectorStroke_, style.strokes.isEmpty() ? QColor(Qt::black) : style.strokes.last().paint.color);
+    vectorFill_->setEnabled(true);
+    const VectorStroke stroke = style.strokes.isEmpty() ? VectorStroke() : style.strokes.last();
+    vectorWidth_->setValue(int(std::lround(stroke.width)));
+    vectorAlign_->setCurrentIndex(int(stroke.align));
+    vectorCap_->setCurrentIndex(stroke.cap == Qt::RoundCap ? 1 : stroke.cap == Qt::SquareCap ? 2 : 0);
+    vectorJoin_->setCurrentIndex(stroke.join == Qt::RoundJoin ? 1 : stroke.join == Qt::BevelJoin ? 2 : 0);
+    vectorDash_->setCurrentIndex(stroke.dashes.isEmpty() ? 0 : stroke.dashes.first() < 0.1 ? 2 : 1);
+    for (QWidget* w : std::initializer_list<QWidget*>{vectorWidth_, vectorAlign_, vectorCap_, vectorJoin_, vectorDash_, vectorStroke_}) w->setEnabled(stroked);
+    // Points: the kind the selected ones share, with the Node tool.
+    const auto& selected = session_->selectedNodes();
+    vectorNodeGroup_->setVisible(tool_ == Tool::Node && !selected.isEmpty());
+    if (!selected.isEmpty()) {
+        const VectorPath path = session_->nodePath();
+        const auto& ref = selected.first();
+        if (ref.contour < path.contours.size() && ref.node < path.contours[ref.contour].nodes.size()) {
+            const VectorNode& node = path.contours[ref.contour].nodes[ref.node];
+            vectorNodeKind_->setCurrent(!node.hasIn() && !node.hasOut() ? 0 : node.kind == NodeKind::Symmetric ? 2 : node.kind == NodeKind::Smooth ? 1 : 0);
+        }
+    }
+    vector_->setEnabled(session_->document().has_value());
 }
 
 // The Type bar (TypeControls.swift): face, size and color (of the selected letters while typing), alignment, tracking

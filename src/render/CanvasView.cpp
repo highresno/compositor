@@ -754,7 +754,7 @@ void CanvasView::setSession(EditorSession* session) {
             updateCursor();
             overlay_->update();
             // An effect's color in the picker previews on the layer as it moves.
-            if ((session_->effectsEditing() || session_->pickerPreviewsLayer()) && session_->colorPicker()) documentChanged();
+            if ((session_->effectsEditing() || session_->pickerPreviewsLayer() || session_->pickerPreviewsVector()) && session_->colorPicker()) documentChanged();
         });
     }
     static_cast<CanvasOverlay*>(overlay_)->session = session;

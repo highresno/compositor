@@ -426,6 +426,94 @@ void EditorSession::toggleNodeKindAt(const NodeRef& ref) {
     emit vectorChanged();
 }
 
+// MARK: Style
+
+const Layer* EditorSession::vectorStyleLayer() const {
+    const Layer* layer = activeLayer();
+    return layer && liveVector(*layer) ? layer : nullptr;
+}
+
+VectorStyle EditorSession::displayedVectorStyle() const {
+    if (const Layer* layer = vectorStyleLayer()) return liveVector(*layer)->style;
+    return penStyle_;
+}
+
+void EditorSession::setDisplayedVectorStyle(const VectorStyle& style) {
+    const Layer* layer = vectorStyleLayer();
+    if (!layer) {
+        setPenStyle(style);
+        return;
+    }
+    const auto object = liveVector(*layer);
+    if (object->style == style || !canEditLayers()) return;
+    Layer placed = *layer;
+    if (!placeVector(placed, documentPath(*layer), style, layer->transform)) return;
+    const QUuid id = layer->id;
+    edit(QStringLiteral("Path Style"), [&](Document& doc) {
+        if (Layer* target = doc.layer(id)) {
+            target->image = placed.image;
+            target->transform = placed.transform;
+            target->mask = placed.mask;
+            target->extra = placed.extra;
+            target->liveImageKey = target->image.cacheKey();
+        }
+    });
+    emit vectorChanged();
+}
+
+void EditorSession::beginVectorStyleEdit() {
+    const Layer* layer = vectorStyleLayer();
+    if (!vectorStyleEditLayerID_.isNull() || !layer || !canEditLayers()) return;
+    if (pickerVector_) closeColorPicker(true);
+    beginEdit(QStringLiteral("Path Style"));
+    vectorStyleEditLayerID_ = layer->id;
+}
+
+void EditorSession::finishVectorStyleEdit() {
+    if (vectorStyleEditLayerID_.isNull()) return;
+    vectorStyleEditLayerID_ = QUuid();
+    endEdit();
+}
+
+void EditorSession::setVectorColor(VectorStyle& style, bool fill, const QColor& color) {
+    if (fill) {
+        if (style.fills.isEmpty()) style.fills.append(VectorPaint::solid(color));
+        else {
+            style.fills.last().kind = PaintKind::Solid;
+            style.fills.last().color = color;
+        }
+    } else {
+        if (style.strokes.isEmpty()) style.strokes.append(VectorStroke());
+        style.strokes.last().paint.kind = PaintKind::Solid;
+        style.strokes.last().paint.color = color;
+    }
+}
+
+void EditorSession::openVectorColorPicker(bool fill) {
+    if (!canEditPalette() || colorPicker_) return;
+    const VectorStyle style = displayedVectorStyle();
+    QColor start = fill ? foregroundColor() : Qt::black;
+    if (fill && !style.fills.isEmpty() && style.fills.last().kind != PaintKind::None) start = style.fills.last().color;
+    if (!fill && !style.strokes.isEmpty() && style.strokes.last().paint.kind != PaintKind::None) start = style.strokes.last().paint.color;
+    colorPicker_ = std::make_unique<ColorPickerState>(false, start);
+    const Layer* layer = vectorStyleLayer();
+    pickerVector_ = VectorPick{fill, layer ? layer->id : QUuid()};
+    emit colorPickerChanged();
+}
+
+void EditorSession::closeVectorColorPicker(bool commit) {
+    const std::unique_ptr<ColorPickerState> picker = std::move(colorPicker_);
+    const VectorPick pick = *std::exchange(pickerVector_, std::nullopt);
+    if (commit && picker) {
+        VectorStyle style = displayedVectorStyle();
+        setVectorColor(style, pick.fill, picker->color());
+        setDisplayedVectorStyle(style);
+    }
+    emit colorPickerChanged();
+    emit canvasPreviewChanged();
+    emit vectorChanged();
+}
+
 // MARK: Vector masks
 
 namespace {

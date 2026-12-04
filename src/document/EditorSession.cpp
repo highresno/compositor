@@ -489,6 +489,13 @@ Document EditorSession::displayDocument() const {
                 else if (style->strokeWidth > 0) style->setStroke(style->strokeWidth, colorPicker_->color());
                 layer->image = shapeImage(*style, layer->image.size());
             }
+    // The Color Picker on a path's fill or stroke redraws it in the color being picked.
+    if (pickerVector_ && colorPicker_ && !pickerVector_->layerID.isNull())
+        if (Layer* layer = shown.layer(pickerVector_->layerID))
+            if (auto object = liveVector(*layer)) {
+                setVectorColor(object->style, pickerVector_->fill, colorPicker_->color());
+                placeVector(*layer, documentPath(*layer), object->style, layer->transform);
+            }
     // Points being dragged with the Node tool redraw the path as it goes.
     if (nodeDrag_)
         if (Layer* layer = shown.layer(nodeDrag_->layerID))

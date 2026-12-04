@@ -44,6 +44,8 @@ private:
     void syncGradient();
     QWidget* makeShapeControls();
     void syncShape();
+    QWidget* makeVectorControls();
+    void syncVector();
     QWidget* makeTypeControls();
     void syncType();
     void syncMove();
@@ -123,6 +125,19 @@ private:
     QWidget* shapeRadiusGroup_ = nullptr;
     NumberControl* shapeRadius_ = nullptr;
     QCheckBox* shapeSmoothing_ = nullptr;
+    // The Pen and Node bar.
+    QWidget* vector_ = nullptr;
+    QCheckBox* vectorFillOn_ = nullptr;
+    QToolButton* vectorFill_ = nullptr;
+    QCheckBox* vectorStrokeOn_ = nullptr;
+    QToolButton* vectorStroke_ = nullptr;
+    NumberControl* vectorWidth_ = nullptr;
+    QComboBox* vectorAlign_ = nullptr;
+    QComboBox* vectorCap_ = nullptr;
+    QComboBox* vectorJoin_ = nullptr;
+    QComboBox* vectorDash_ = nullptr;
+    QWidget* vectorNodeGroup_ = nullptr;
+    SegmentedControl* vectorNodeKind_ = nullptr;
     // The Type bar.
     QWidget* type_ = nullptr;
     FontPicker* typeFont_ = nullptr;
