@@ -39,6 +39,8 @@ const QString automaticKey = QStringLiteral("updates/automaticChecks");
 const QString downloadKey = QStringLiteral("updates/automaticDownloads");
 const QString skippedKey = QStringLiteral("updates/skippedVersion");
 const QString lastCheckKey = QStringLiteral("updates/lastCheck");
+const QString channelKey = QStringLiteral("updates/channel");
+const QString switchingKey = QStringLiteral("updates/switchingChannel");
 
 bool newer(const QString& candidate, const QString& current) {
     return QVersionNumber::compare(QVersionNumber::fromString(candidate), QVersionNumber::fromString(current)) > 0;
@@ -79,8 +81,34 @@ QString signer(const QString& path) {
 } // namespace
 
 Updater::Updater(QWidget* window, QObject* parent) : QObject(parent), window_(window) {
-    feed_ = QUrl(Brand::current().updateFeed);
+    feed_ = QUrl(channel().feed);
 }
+
+const QList<UpdateChannel>& Updater::channels() { return Brand::current().updateChannels; }
+
+UpdateChannel Updater::channel() {
+    // Nothing chosen yet: the channel this build came from.
+    const QString saved = QSettings().value(channelKey, QStringLiteral(PE_UPDATE_CHANNEL)).toString();
+    for (const UpdateChannel& c : channels())
+        if (c.id == saved) return c;
+    return channels().isEmpty() ? UpdateChannel() : channels().first();
+}
+
+void Updater::setChannel(const QString& id) {
+    if (id == channel().id) return;
+    for (const UpdateChannel& c : channels())
+        if (c.id == id) {
+            QSettings settings;
+            settings.setValue(channelKey, id);
+            settings.remove(skippedKey);
+            settings.remove(lastCheckKey); // So the daily check looks at once.
+            settings.setValue(switchingKey, true);
+            feed_ = QUrl(c.feed);
+            return;
+        }
+}
+
+bool Updater::switchingChannel() { return QSettings().value(switchingKey, false).toBool(); }
 
 QString Updater::currentVersion() {
     const QString version = QCoreApplication::applicationVersion();
@@ -97,7 +125,7 @@ QString Updater::systemName() {
 #endif
 }
 
-std::optional<UpdateItem> Updater::newest(const QByteArray& appcast, const QString& current, const QString& system) {
+std::optional<UpdateItem> Updater::newest(const QByteArray& appcast, const QString& current, const QString& system, bool switching) {
     QXmlStreamReader xml(appcast);
     std::optional<UpdateItem> best;
     std::optional<UpdateItem> item;
@@ -130,7 +158,9 @@ std::optional<UpdateItem> Updater::newest(const QByteArray& appcast, const QStri
             if (item->shownVersion.isEmpty()) item->shownVersion = item->version;
             // Only this system's installers, from a secure address, with a checksum to hold them to.
             const bool usable = itemSystem == system && item->download.scheme() == QLatin1String("https") && item->sha256.size() == 64;
-            if (usable && newer(item->version, current) && (!best || newer(item->version, best->version))) best = item;
+            const bool wanted = switching ? QVersionNumber::fromString(item->version) != QVersionNumber::fromString(current)
+                                          : newer(item->version, current);
+            if (usable && wanted && (!best || newer(item->version, best->version))) best = item;
             item.reset();
         }
     }
@@ -189,7 +219,11 @@ void Updater::checkNow(std::optional<QByteArray> appcast) {
 }
 
 void Updater::handle(const QByteArray& appcast, bool quiet) {
-    const std::optional<UpdateItem> item = newest(appcast, currentVersion(), systemName());
+    const bool switching = switchingChannel();
+    // A switch is settled by the first feed read on the new channel, whatever is chosen.
+    QSettings().remove(switchingKey);
+    const std::optional<UpdateItem> item = newest(appcast, currentVersion(), systemName(), switching);
+    offeredSwitch_ = switching && item && !newer(item->version, currentVersion());
     const QString name = Brand::current().displayName;
     if (!item || (quiet && QSettings().value(skippedKey).toString() == item->version)) {
         if (!quiet) tell(tr("You’re up to date!"), tr("%1 %2 is the newest version available.").arg(name, currentVersion()));
@@ -205,10 +239,12 @@ void Updater::handle(const QByteArray& appcast, bool quiet) {
 Updater::Choice Updater::offer(const UpdateItem& item) {
     if (answer_) return answer_(item);
     const QString name = Brand::current().displayName;
-    QMessageBox box(QMessageBox::Information, tr("Software Update"), tr("A new version of %1 is available!").arg(name), QMessageBox::NoButton,
+    QMessageBox box(QMessageBox::Information, tr("Software Update"), offeredSwitch_ ? tr("Switch to %1 %2?").arg(name, channel().name) : tr("A new version of %1 is available!").arg(name), QMessageBox::NoButton,
                     window_);
-    QString text = tr("%1 %2 is now available — you have %3. Would you like to download it now?")
-                       .arg(name, item.shownVersion, currentVersion());
+    QString text = offeredSwitch_ ? tr("%1 %2 is the newest on the %3 channel — you have %4. Would you like to install it now?")
+                                        .arg(name, item.shownVersion, channel().name, currentVersion())
+                                  : tr("%1 %2 is now available — you have %3. Would you like to download it now?")
+                                        .arg(name, item.shownVersion, currentVersion());
     if (!item.changes.isEmpty()) {
         text += QStringLiteral("\n");
         for (const QString& change : item.changes) text += QStringLiteral("\n• ") + change;

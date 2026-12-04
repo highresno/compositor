@@ -1,8 +1,18 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 
 namespace pe {
+
+// A line of releases people can follow (Settings › Updates): its own branch, and its own appcast.
+struct UpdateChannel {
+    QString id;          // Saved in settings: "stable", "experimental".
+    QString name;        // As shown.
+    QString branch;      // The branch its builds come from.
+    QString description; // One line on what it brings.
+    QString feed;        // Its appcast; empty when this build has none for it.
+};
 
 // The product's name and the strings tied to it. Read from resources/brand/brand.json, so renaming the app
 // means editing that file (and the icon) and nothing else. Code never spells the product name.
@@ -11,7 +21,8 @@ struct Brand {
     QString organization;
     QString untitledDocument;
     QString settingsKey;
-    QString updateFeed; // The appcast Help › Check for Updates reads; empty when this build has none.
+    // The update channels, the first the default. An older brand.json with one "updateFeed" has one Stable channel.
+    QList<UpdateChannel> updateChannels;
 
     static const Brand& current();
 };

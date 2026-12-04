@@ -1,7 +1,8 @@
 #pragma once
 
-#include <QDateTime>
+#include "app/Brand.h"
 
+#include <QDateTime>
 #include <QByteArray>
 #include <QObject>
 #include <QPointer>
@@ -31,8 +32,10 @@ struct UpdateItem {
 // Help › Check for Updates… and the daily check in the background (UpdateDriver.swift, Sparkle's role): the newest
 // release for this system, offered with what's new; Install Update downloads it, checks its size and SHA-256 and, on
 // Windows, that it is signed by the same publisher as this copy, then runs the installer and quits. Remind Me Later
-// asks again next time; Skip This Version stays quiet until a newer one. The feed comes from brand.json
-// ("updateFeed"); without one, the menu says updates aren't set up for this build.
+// asks again next time; Skip This Version stays quiet until a newer one. Each update channel (brand.json
+// "updateChannels": Stable from main, Experimental from the experimental branch) has its own feed; the one chosen in
+// Settings › Updates is read, and right after a switch its newest build is offered even when it is older than this
+// copy, so going back to Stable is one install. Without a feed, the menu says updates aren't set up for this build.
 class Updater : public QObject {
     Q_OBJECT
 public:
@@ -43,7 +46,17 @@ public:
     static QString currentVersion();
     static QString systemName(); // "windows", "linux" or "macos", as sparkle:os says it.
     // The newest item in `appcast` for `system` that is newer than `current`; none when there's nothing newer.
-    static std::optional<UpdateItem> newest(const QByteArray& appcast, const QString& current, const QString& system);
+    // `switching`: the channel was just changed, so its newest build counts whenever it isn't this very version.
+    static std::optional<UpdateItem> newest(const QByteArray& appcast, const QString& current, const QString& system,
+                                            bool switching = false);
+
+    static const QList<UpdateChannel>& channels();
+    // The channel followed: the saved one, else the first.
+    static UpdateChannel channel();
+    // Follows another channel: its feed from now on, nothing skipped, and its newest build offered at the next check.
+    void setChannel(const QString& id);
+    // Whether the next check follows a channel switch.
+    static bool switchingChannel();
     // Whether `file` is the download `item` describes.
     static bool matches(const QString& file, const UpdateItem& item);
 
@@ -79,6 +92,7 @@ private:
     QNetworkAccessManager* network_ = nullptr;
     QUrl feed_;
     bool busy_ = false;
+    bool offeredSwitch_ = false;
 };
 
 } // namespace pe

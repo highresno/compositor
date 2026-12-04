@@ -67,6 +67,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QToolButton>
 #include <QComboBox>
 #include <QPainter>
@@ -2153,9 +2154,53 @@ private slots:
         updater->checkNow(QByteArray("<rss/>"));
         QVERIFY(notice.contains("newest version"));
         QVERIFY(updater->checksAutomatically());
+        // Two channels, Stable from main and Experimental from its branch, each with its own feed. After a switch
+        // the new channel's newest build is offered even when it is older than this copy (going back to Stable),
+        // once; after that only newer ones are.
+        const QList<UpdateChannel>& channels = Updater::channels();
+        QCOMPARE(channels.size(), 2);
+        QCOMPARE(channels[0].id, QString("stable"));
+        QCOMPARE(channels[0].branch, QString("main"));
+        QCOMPARE(channels[1].id, QString("experimental"));
+        QCOMPARE(channels[1].branch, QString("experimental"));
+        QVERIFY(channels[0].feed != channels[1].feed);
+        QSettings().remove("updates");
+        QCOMPARE(Updater::channel().id, QString(PE_UPDATE_CHANNEL).isEmpty() ? QString("stable") : QString(PE_UPDATE_CHANNEL));
+        updater->setChannel("experimental");
+        QCOMPARE(Updater::channel().id, QString("experimental"));
+        QCOMPARE(updater->feed(), QUrl(channels[1].feed));
+        updater->setChannel("stable");
+        QCOMPARE(updater->feed(), QUrl(channels[0].feed));
+        QVERIFY(Updater::switchingChannel());
+        const QByteArray stableFeed = "<rss xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\"><channel>"
+                                      "<item><sparkle:version>2.0</sparkle:version><enclosure url=\"https://example.com/s.exe\" length=\"5\" "
+                                      "sparkle:os=\"" + Updater::systemName().toLatin1() + "\" sparkle:sha256=\"" + sha + "\"/></item></channel></rss>";
+        QVERIFY(!Updater::newest(stableFeed, "2.0.57", Updater::systemName()));
+        QCOMPARE(Updater::newest(stableFeed, "2.0.57", Updater::systemName(), true)->version, QString("2.0"));
+        QVERIFY(!Updater::newest(stableFeed, "2.0", Updater::systemName(), true));
+        offers = 0;
+        QString offered;
+        updater->answer_ = [&](const UpdateItem& offer) { ++offers; offered = offer.version; return Updater::Choice::Later; };
+        updater->checkNow(platformFeed);
+        QCOMPARE(offers, 1);
+        QVERIFY(!Updater::switchingChannel());
+        // Settings › Updates lists the channels with their branch, the followed one picked.
+        auto* settings = new SettingsDialog(&window_->shortcuts(), updater, window_.get());
+        auto* stable = settings->findChild<QRadioButton*>("UpdateChannel_stable");
+        auto* experimental = settings->findChild<QRadioButton*>("UpdateChannel_experimental");
+        QVERIFY(stable && experimental);
+        QVERIFY(stable->isChecked());
+        experimental->setChecked(true);
+        QCOMPARE(Updater::channel().id, QString("experimental"));
+        QVERIFY(Updater::switchingChannel());
+        settings->showPage(2);
+        settings->show();
+        shoot(settings, "settings-updates");
+        delete settings;
         updater->notice_ = nullptr;
         updater->answer_ = nullptr;
         QSettings().remove("updates");
+        updater->setFeed(QUrl(Updater::channel().feed));
         // This build has no feed, so the menu says so instead of reaching out.
         if (updater->feed().isEmpty()) {
             updater->notice_ = [&](const QString& text) { notice = text; };

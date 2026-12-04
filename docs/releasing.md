@@ -1,23 +1,51 @@
 # Releasing and automatic updates
 
-The app checks an update feed once a day (Help › Check for Updates Automatically) and on demand (Help › Check for
-Updates…). The feed is a Sparkle-style appcast, the same format the original Mac app uses, so one feed can list every
-platform's download.
+The app checks its update channel's feed once a day (Settings › Updates) and on demand (Help › Check for Updates…).
 
-## Turning updates on
+## Update channels
 
-Set `updateFeed` in `resources/brand/brand.json` to the feed's HTTPS address. While it is empty, the menu says
-updates aren't set up for this build and nothing is fetched. The feed must be readable without signing in (a private
-GitHub repository's raw files are not), so host it on a public release page, a website or a storage bucket.
+People choose a channel in Settings › Updates. Each channel has its own appcast, set in `updateChannels` in
+`resources/brand/brand.json` (id, name, branch, description, feed); add an entry there to add a channel.
 
-## Making a release
+| Channel | Branch | What it gets |
+| --- | --- | --- |
+| Stable | `main` | Tested and approved releases: a `v*` tag pushed on `main`. |
+| Experimental | `experimental` | Every push to `experimental` whose build and tests pass, numbered `x.y.z.<run>`. |
 
-1. Raise `VERSION` in `project(compositor VERSION x.y.z ...)` in `CMakeLists.txt`. The app compares this number with
-   the feed's `sparkle:version`.
-2. Push to `main`. The Windows build uploads two artifacts: the portable folder and the installer
-   (`<Name>-<version>-setup.exe`), with `enclosure.txt` beside it giving the installer's size and SHA-256.
-3. Upload the installer where the feed can point to it (for example a GitHub release in a public repository).
-4. Add an item to the feed:
+A fresh install follows the channel its installer came from. Right after a switch, the new channel's newest build is
+offered even when it is older than the installed one, so going back from Experimental to Stable is one install.
+
+## Publishing (CI)
+
+The `publish` job in `.github/workflows/windows.yml` runs after the Windows build and all tests pass, on a push to
+`experimental` or a `v*` tag. It uploads the installer as a GitHub release (a pre-release for Experimental) in a
+**public** releases repository and adds it to `appcast-<channel>.xml` there with `packaging/appcast.py` (size,
+SHA-256 and what's new: the pushed commits' subjects, or a stable tag's message). The app's code repository can stay
+private, since the app only reads the releases repository.
+
+Set up once:
+
+1. Create a public repository for releases, for example `highresno/compositor-releases`, with a first commit.
+2. In the code repository's Settings › Secrets and variables › Actions:
+   - variable `RELEASES_REPO` = `highresno/compositor-releases`;
+   - secret `RELEASES_TOKEN` = a fine-grained token with Contents read and write on that repository.
+3. The feeds in `brand.json` point at `https://raw.githubusercontent.com/<releases repo>/main/appcast-<channel>.xml`;
+   change them if the repository has another name.
+
+Without `RELEASES_REPO` nothing is published and the builds stay as workflow artifacts.
+
+## Making a stable release
+
+1. Raise `VERSION` in `project(compositor VERSION x.y.z ...)` in `CMakeLists.txt` on `main`.
+2. Tag it: `git tag -a v0.2.0 -m "Faster brush strokes\nNew Split Channels command"` and push the tag. The tag's
+   message is the release's "what's new", one change a line.
+
+Experimental builds use the same base version with the run number added, so raise `VERSION` on `experimental` too
+once a stable release with that version is out.
+
+## The appcast format
+
+The feeds are Sparkle-style appcasts, the format the original Mac app uses:
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -27,10 +55,10 @@ GitHub repository's raw files are not), so host it on a public release page, a w
       <title>Version 0.2.0</title>
       <sparkle:version>0.2.0</sparkle:version>
       <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
-      <changes>Faster brush strokes on large canvases
+      <changes>Faster brush strokes
 New Split Channels command</changes>
       <enclosure url="https://example.com/Compositor-0.2.0-setup.exe" length="123456789"
-                 sparkle:os="windows" sparkle:sha256="<64 hex digits from enclosure.txt>" type="application/octet-stream"/>
+                 sparkle:os="windows" sparkle:sha256="<64 hex digits>" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

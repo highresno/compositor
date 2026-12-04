@@ -1,6 +1,7 @@
 #include "app/Brand.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -16,7 +17,18 @@ const Brand& Brand::current() {
         b.organization = json.value(QStringLiteral("organization")).toString(b.organization);
         b.untitledDocument = json.value(QStringLiteral("untitledDocument")).toString(b.untitledDocument);
         b.settingsKey = json.value(QStringLiteral("settingsKey")).toString(b.settingsKey);
-        b.updateFeed = json.value(QStringLiteral("updateFeed")).toString();
+        for (const QJsonValue& value : json.value(QStringLiteral("updateChannels")).toArray()) {
+            const QJsonObject channel = value.toObject();
+            UpdateChannel c{channel.value(QStringLiteral("id")).toString(), channel.value(QStringLiteral("name")).toString(),
+                            channel.value(QStringLiteral("branch")).toString(), channel.value(QStringLiteral("description")).toString(),
+                            channel.value(QStringLiteral("feed")).toString()};
+            if (c.id.isEmpty()) continue;
+            if (c.name.isEmpty()) c.name = c.id;
+            b.updateChannels.append(c);
+        }
+        if (b.updateChannels.isEmpty())
+            b.updateChannels.append({QStringLiteral("stable"), QStringLiteral("Stable"), QStringLiteral("main"), QString(),
+                                     json.value(QStringLiteral("updateFeed")).toString()});
         return b;
     }();
     return brand;

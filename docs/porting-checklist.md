@@ -110,7 +110,7 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 - [x] Keep working while a project saves
 - [x] Photoshop-style keyboard shortcuts throughout, remappable in Edit > Keyboard Shortcuts or Settings › Shortcuts (search, record, clear, conflict check, Restore Defaults; canvas keys stay fixed)
 - [x] Drag a number's label to scrub its value, as in Photoshop
-- [x] Automatic updates, signed and notarized: a Sparkle-style appcast (Help › Check for Updates…, daily check), SHA-256 and Authenticode checks, Inno Setup installer from CI, code signing when the certificate secrets are set (docs/releasing.md)
+- [x] Automatic updates, signed and notarized, from a Stable (main) or Experimental (experimental branch) channel chosen in Settings: a Sparkle-style appcast per channel (Help › Check for Updates…, daily check), SHA-256 and Authenticode checks, Inno Setup installer from CI, code signing when the certificate secrets are set (docs/releasing.md)
 
 
 ### Works with AI agents

@@ -2,13 +2,18 @@ name: Windows build
 
 on:
   push:
-    branches: [main]
+    branches: [main, experimental]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-2022
+    outputs:
+      channel: ${{ steps.channel.outputs.channel }}
+      version: ${{ steps.channel.outputs.version }}
+      shown: ${{ steps.channel.outputs.shown }}
     env:
       HAS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
     steps:
@@ -32,8 +37,26 @@ jobs:
           Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.20.1/microsoft.ml.onnxruntime.1.20.1.nupkg -OutFile onnxruntime.zip
           Expand-Archive onnxruntime.zip -DestinationPath onnxruntime
 
+      - name: Update channel
+        id: channel
+        shell: pwsh
+        run: |
+          # Experimental: every green build of the experimental branch, numbered. Stable: a v* tag (on main).
+          $base = (Select-String -Path CMakeLists.txt -Pattern 'project\(\S+ VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          if ("${{ github.ref }}" -eq 'refs/heads/experimental') {
+            $channel = 'experimental'; $build = '${{ github.run_number }}'
+            $version = "$base.$build"; $shown = "$base (Experimental $build)"
+          } else {
+            $channel = 'stable'; $build = ''; $version = $base; $shown = $base
+          }
+          "channel=$channel" >> $env:GITHUB_OUTPUT
+          "build=$build" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "shown=$shown" >> $env:GITHUB_OUTPUT
+          "PE_APP_VERSION=$version" >> $env:GITHUB_ENV
+
       - name: Configure
-        run: cmake --preset windows-release -DPE_ONNXRUNTIME_DIR="${{ github.workspace }}/onnxruntime"
+        run: cmake --preset windows-release -DPE_ONNXRUNTIME_DIR="${{ github.workspace }}/onnxruntime" -DPE_UPDATE_CHANNEL=${{ steps.channel.outputs.channel }} -DPE_BUILD_NUMBER=${{ steps.channel.outputs.build }}
 
       - name: Build
         run: cmake --build --preset windows-release
@@ -92,7 +115,7 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           $brand = Get-Content resources/brand/brand.json -Raw | ConvertFrom-Json
-          $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(\S+ VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $version = $env:PE_APP_VERSION
           $iscc = Get-Command iscc -ErrorAction SilentlyContinue
           if (-not $iscc) {
             $candidate = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -133,3 +156,66 @@ jobs:
         with:
           name: screenshot
           path: screenshot.png
+
+  # An approved build reaches its channel: after the build and every test passed, the installer goes to a GitHub
+  # release in the public releases repository and the channel's appcast lists it (docs/releasing.md). Needs the
+  # RELEASES_REPO variable and the RELEASES_TOKEN secret; without them nothing is published.
+  publish:
+    needs: build
+    if: >-
+      github.event_name == 'push' && vars.RELEASES_REPO != '' &&
+      (github.ref == 'refs/heads/experimental' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      REPO: ${{ vars.RELEASES_REPO }}
+      CHANNEL: ${{ needs.build.outputs.channel }}
+      VERSION: ${{ needs.build.outputs.version }}
+      SHOWN: ${{ needs.build.outputs.shown }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhotoEditor-windows-installer
+          path: installer
+
+      - name: What's new
+        run: |
+          # Experimental: the commits this push brought. Stable: the tag's message, else the commits since the last tag.
+          if [ "$CHANNEL" = stable ]; then
+            git fetch --tags --force -q
+            message=$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")
+            if [ -n "$message" ]; then echo "$message" > changes.txt
+            else
+              previous=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+              git log --format='%s' ${previous:+$previous..}"${GITHUB_REF_NAME}" | head -20 > changes.txt
+            fi
+          else
+            git log --format='%s' "${{ github.event.before }}..${{ github.sha }}" 2>/dev/null | head -20 > changes.txt || true
+            [ -s changes.txt ] || git log -1 --format='%s' > changes.txt
+          fi
+          cat changes.txt
+
+      - name: Release
+        run: |
+          file=$(ls installer/*.exe | head -1)
+          name=$(basename "$file")
+          if [ "$CHANNEL" = stable ]; then tag="v$VERSION"; pre=false; else tag="experimental-$VERSION"; pre=true; fi
+          release=$(gh api "repos/$REPO/releases" -f tag_name="$tag" -f name="$SHOWN" -F prerelease=$pre \
+                      -f body="$(cat changes.txt)" --jq .id)
+          gh api -X POST "https://uploads.github.com/repos/$REPO/releases/$release/assets?name=$name" \
+            -H 'Content-Type: application/octet-stream' --input "$file" > /dev/null
+          echo "url=https://github.com/$REPO/releases/download/$tag/$name" >> "$GITHUB_ENV"
+          echo "file=$file" >> "$GITHUB_ENV"
+
+      - name: Appcast
+        run: |
+          feed="appcast-$CHANNEL.xml"
+          sha=$(gh api "repos/$REPO/contents/$feed" --jq .sha 2>/dev/null || true)
+          if [ -n "$sha" ]; then gh api "repos/$REPO/contents/$feed" --jq .content | base64 -d > "$feed"; fi
+          python3 packaging/appcast.py "$feed" --version "$VERSION" --shown "$SHOWN" --url "$url" \
+            --length "$(stat -c %s "$file")" --sha256 "$(sha256sum "$file" | cut -d' ' -f1)" --changes changes.txt
+          gh api -X PUT "repos/$REPO/contents/$feed" -f message="$SHOWN" -f content="$(base64 -w0 "$feed")" ${sha:+-f sha="$sha"} > /dev/null

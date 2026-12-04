@@ -3,5 +3,20 @@
   "organization": "Highres",
   "untitledDocument": "Untitled",
   "settingsKey": "PhotoEditor",
-  "updateFeed": ""
+  "updateChannels": [
+    {
+      "id": "stable",
+      "name": "Stable",
+      "branch": "main",
+      "description": "Fully tested and approved releases.",
+      "feed": "https://raw.githubusercontent.com/highresno/compositor-releases/main/appcast-stable.xml"
+    },
+    {
+      "id": "experimental",
+      "name": "Experimental",
+      "branch": "experimental",
+      "description": "New features, built automatically after approved commits.",
+      "feed": "https://raw.githubusercontent.com/highresno/compositor-releases/main/appcast-experimental.xml"
+    }
+  ]
 }

@@ -18,6 +18,8 @@
 #include <QLabel>
 #include <QLocale>
 #include <QPushButton>
+#include <QButtonGroup>
+#include <QRadioButton>
 #include <QScrollArea>
 #include <QSettings>
 #include <QStackedWidget>
@@ -86,6 +88,7 @@ QWidget* scrolling(QWidget* content, QWidget* parent) {
     auto* area = new QScrollArea(parent);
     area->setWidgetResizable(true);
     area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); // Rows wrap to the width instead.
     area->setWidget(content);
     return area;
 }
@@ -333,7 +336,7 @@ QWidget* SettingsDialog::buildUpdates(Updater* updater) {
     software->addWidget(automatic);
     auto* check = new QPushButton(tr("Check for Updates…"), content);
     check->setObjectName(QStringLiteral("SettingsCheckUpdates"));
-    check->setEnabled(updater && !Brand::current().updateFeed.isEmpty());
+    check->setEnabled(updater && !updater->feed().isEmpty());
     connect(check, &QPushButton::clicked, this, [updater] {
         if (updater) updater->checkNow();
     });
@@ -342,7 +345,43 @@ QWidget* SettingsDialog::buildUpdates(Updater* updater) {
     buttonRow->addWidget(check);
     buttonRow->addStretch(1);
     software->addLayout(buttonRow);
-    if (Brand::current().updateFeed.isEmpty()) software->addWidget(note(tr("This build has no update feed."), content));
+    auto* noFeed = note(tr("This build has no update feed."), content);
+    noFeed->setVisible(!updater || updater->feed().isEmpty());
+    software->addWidget(noFeed);
+
+    // Which line of releases to follow; switching checks at once and offers that channel's newest build.
+    if (Updater::channels().size() > 1) {
+        QVBoxLayout* channels = card(page, content);
+        channels->addWidget(title(tr("Update Channel"), content));
+        auto* group = new QButtonGroup(content);
+        const QString current = Updater::channel().id;
+        for (const UpdateChannel& channel : Updater::channels()) {
+            auto* option = new QRadioButton(channel.name, content);
+            option->setObjectName(QStringLiteral("UpdateChannel_") + channel.id);
+            option->setChecked(channel.id == current);
+            group->addButton(option);
+            // The option with its description and branch close under it, indented to its label.
+            auto* block = new QVBoxLayout;
+            block->setSpacing(token("settings.optionSpacing"));
+            block->addWidget(option);
+            QStringList about;
+            if (!channel.description.isEmpty()) about << channel.description;
+            if (!channel.branch.isEmpty()) about << tr("Branch: %1").arg(channel.branch);
+            auto* line = note(about.join(QLatin1Char('\n')), content);
+            line->setObjectName(QStringLiteral("Secondary"));
+            line->setContentsMargins(token("settings.optionIndent"), 0, 0, 0);
+            block->addWidget(line);
+            channels->addLayout(block);
+            connect(option, &QRadioButton::toggled, this, [updater, check, noFeed, id = channel.id](bool on) {
+                if (!on || !updater) return;
+                updater->setChannel(id);
+                const bool hasFeed = !updater->feed().isEmpty();
+                check->setEnabled(hasFeed);
+                noFeed->setVisible(!hasFeed);
+                if (hasFeed && !updater->answer_) updater->checkNow();
+            });
+        }
+    }
     page->addStretch(1);
     return content;
 }
