@@ -39,7 +39,7 @@ jobs:
           variant: sccache
           key: windows-release
           max-size: 2G
-          save: true  # TEMP: measure a warm run on this PR
+          save: ${{ github.event_name == 'push' }}
 
       - name: Get ONNX Runtime
         shell: pwsh
