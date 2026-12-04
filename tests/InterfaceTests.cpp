@@ -1545,7 +1545,7 @@ private slots:
         QVERIFY(!tolerance->isVisible());
         auto* edge = window_->findChild<NumberControl*>(QStringLiteral("ObjectEdge"));
         QVERIFY(edge && edge->isVisible());
-        session().objectSelectionSettings.sampleAllLayers = false;
+        session().objectSelectionSettings.sample = SampleLayers::Current;
         QSignalSpy done(&session(), &EditorSession::objectSelected);
         session().deselect();
         QTest::mouseClick(canvas, Qt::LeftButton, {}, center);
@@ -2199,10 +2199,21 @@ private slots:
         QCOMPARE(session().blurMode(), BlurToolMode::Blur);
         QVERIFY(bar->findChild<QWidget*>(QStringLiteral("BlurRadius"))->isVisible());
         shoot(window_.get(), "blur-tool-window");
-        // Spot Healing: its types.
+        QVERIFY(bar->findChild<QWidget*>(QStringLiteral("BlurSample"))->isVisible());
+        // Spot Healing: its types, and which layers it samples.
         window_->selectTool(Tool::SpotHealing);
         QVERIFY(bar->findChild<QWidget*>(QStringLiteral("SpotHealingType"))->isVisible());
         QVERIFY(!mode->isVisible());
+        QVERIFY(!bar->findChild<QWidget*>(QStringLiteral("BlurSample"))->isVisible());
+        auto* sample = bar->findChild<ChoiceControl*>(QStringLiteral("SpotHealingSample"));
+        QVERIFY(sample && sample->isVisible());
+        QCOMPARE(sample->comboBox()->count(), 3);
+        QCOMPARE(sample->comboBox()->itemText(1), QStringLiteral("Current & Below"));
+        emit sample->comboBox()->activated(2);
+        QCOMPARE(session().spotHealingSample(), SampleLayers::All);
+        QCOMPARE(sample->current(), 2);
+        session().setSpotHealingSample(SampleLayers::Current);
+        QCOMPARE(sample->current(), 0);
         const QPoint spot = canvas->viewPoint(QPointF(80, 80)).toPoint();
         QTest::mousePress(canvas, Qt::LeftButton, {}, spot);
         QTest::mouseRelease(canvas, Qt::LeftButton, {}, spot);

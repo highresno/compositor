@@ -35,6 +35,18 @@ namespace {
 int token(const char* key) { return int(Theme::size(QString::fromLatin1(key))); }
 } // namespace
 
+namespace {
+// The Sample menu the sampling tools share: Current Layer, Current & Below, All Layers.
+ChoiceControl* makeSampleControl(QWidget* parent, const QString& name, const QString& tip) {
+    QStringList items;
+    for (SampleLayers sample : allSampleLayers) items << sampleLayersName(sample);
+    auto* control = new ChoiceControl(ToolHeaderBar::tr("Sample"), items, parent);
+    control->setObjectName(name);
+    control->setToolTip(tip);
+    return control;
+}
+} // namespace
+
 ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("ToolHeaderBar"));
     setAttribute(Qt::WA_StyledBackground);
@@ -61,6 +73,12 @@ ToolHeaderBar::ToolHeaderBar(QWidget* parent) : QWidget(parent) {
     {
         auto* row = new QHBoxLayout(eyedropper_);
         row->setContentsMargins(0, 0, 0, 0);
+        eyedropperSample_ = makeSampleControl(eyedropper_, QStringLiteral("EyedropperSample"),
+                                              tr("Pick from the active layer only, from it and the layers below, or from the canvas as shown"));
+        row->addWidget(eyedropperSample_, 0, Qt::AlignVCenter);
+        connect(eyedropperSample_, &ChoiceControl::picked, this, [this](int index) {
+            if (session_) session_->setEyedropperSample(SampleLayers(index));
+        });
         sampleRing_ = new QCheckBox(tr("Sample Ring"), eyedropper_);
         sampleRing_->setObjectName(QStringLiteral("EyedropperSampleRing"));
         sampleRing_->setToolTip(tr("Show the sampled color over the previous one around the pointer while sampling."));
@@ -229,16 +247,31 @@ QWidget* ToolHeaderBar::makeBrushControls() {
     });
     row->addWidget(cloneAligned_);
 
-    cloneSample_ = new SegmentedControl({tr("This Layer"), tr("All Layers")}, page);
-    cloneSample_->setObjectName(QStringLiteral("CloneSample"));
-    cloneSample_->setToolTip(tr("Copy from the active layer only, or from every visible layer as shown (Tab switches)"));
-    connect(cloneSample_, &SegmentedControl::picked, this, [this](int index) {
+    cloneSample_ = makeSampleControl(page, QStringLiteral("CloneSample"),
+                                     tr("Copy from the active layer only, from it and the layers below, or from every visible layer as shown (Tab switches)"));
+    connect(cloneSample_, &ChoiceControl::picked, this, [this](int index) {
         if (!session_) return;
         CloneSettings settings = session_->cloneSettings();
-        settings.sampleAllLayers = index == 1;
+        settings.sample = SampleLayers(index);
         session_->setCloneSettings(settings);
     });
     row->addWidget(cloneSample_, 0, Qt::AlignVCenter);
+
+    healSample_ = makeSampleControl(page, QStringLiteral("SpotHealingSample"),
+                                    tr("Rebuild from the active layer only, from it and the layers below, or from every visible layer; "
+                                       "the repair goes into the active layer, so it can be an empty one"));
+    connect(healSample_, &ChoiceControl::picked, this, [this](int index) {
+        if (session_) session_->setSpotHealingSample(SampleLayers(index));
+    });
+    row->addWidget(healSample_, 0, Qt::AlignVCenter);
+
+    blurSample_ = makeSampleControl(page, QStringLiteral("BlurSample"),
+                                    tr("Soften or smudge the active layer only, it and the layers below, or every visible layer; "
+                                       "the result goes into the active layer"));
+    connect(blurSample_, &ChoiceControl::picked, this, [this](int index) {
+        if (session_) session_->setBlurSample(SampleLayers(index));
+    });
+    row->addWidget(blurSample_, 0, Qt::AlignVCenter);
 
     size_ = new NumberControl(tr("Size"), 1, 2000, false, QString(), page);
     size_->field()->setFixedWidth(token("size.toolHeader.sizeField"));
@@ -382,11 +415,10 @@ QWidget* ToolHeaderBar::makeSelectionControls() {
             if (session_) session_->wandSettings.sampleSize = WandSampleSize(index);
         });
         wand->addWidget(wandSampleSize_, 0, Qt::AlignVCenter);
-        wandSample_ = new SegmentedControl({tr("This Layer"), tr("All Layers")}, wandGroup_);
-        wandSample_->setObjectName(QStringLiteral("WandSample"));
-        wandSample_->setToolTip(tr("Read colors from the active layer only, or from every visible layer as shown"));
-        connect(wandSample_, &SegmentedControl::picked, this, [this](int index) {
-            if (session_) session_->wandSettings.sampleAllLayers = index == 1;
+        wandSample_ = makeSampleControl(wandGroup_, QStringLiteral("WandSample"),
+                                        tr("Read colors from the active layer only, from it and the layers below, or from every visible layer as shown"));
+        connect(wandSample_, &ChoiceControl::picked, this, [this](int index) {
+            if (session_) session_->wandSettings.sample = SampleLayers(index);
         });
         wand->addWidget(wandSample_, 0, Qt::AlignVCenter);
         wandContiguous_ = new QCheckBox(tr("Contiguous"), wandGroup_);
@@ -405,11 +437,10 @@ QWidget* ToolHeaderBar::makeSelectionControls() {
         auto* object = new QHBoxLayout(objectGroup_);
         object->setContentsMargins(0, 0, 0, 0);
         object->setSpacing(token("size.toolHeader.groupSpacing"));
-        objectSample_ = new SegmentedControl({tr("This Layer"), tr("All Layers")}, objectGroup_);
-        objectSample_->setObjectName(QStringLiteral("ObjectSample"));
-        objectSample_->setToolTip(tr("Analyze the active layer only, or every visible layer as shown"));
-        connect(objectSample_, &SegmentedControl::picked, this, [this](int index) {
-            if (session_) session_->objectSelectionSettings.sampleAllLayers = index == 1;
+        objectSample_ = makeSampleControl(objectGroup_, QStringLiteral("ObjectSample"),
+                                          tr("Analyze the active layer only, it and the layers below, or every visible layer as shown"));
+        connect(objectSample_, &ChoiceControl::picked, this, [this](int index) {
+            if (session_) session_->objectSelectionSettings.sample = SampleLayers(index);
         });
         object->addWidget(objectSample_, 0, Qt::AlignVCenter);
         objectEdge_ = new NumberControl(tr("Edge"), -10, 10, false, QString(), objectGroup_);
@@ -505,12 +536,12 @@ void ToolHeaderBar::syncSelection() {
     objectGroup_->setVisible(magic && object);
     wandTolerance_->setValue(session_->wandSettings.tolerance);
     wandSampleSize_->setCurrentIndex(int(session_->wandSettings.sampleSize));
-    wandSample_->setCurrent(session_->wandSettings.sampleAllLayers ? 1 : 0);
+    wandSample_->setCurrent(int(session_->wandSettings.sample));
     {
         const QSignalBlocker block(wandContiguous_);
         wandContiguous_->setChecked(session_->wandSettings.contiguous);
     }
-    objectSample_->setCurrent(session_->objectSelectionSettings.sampleAllLayers ? 1 : 0);
+    objectSample_->setCurrent(int(session_->objectSelectionSettings.sample));
     objectEdge_->setValue(session_->objectSelectionSettings.edgeOffset);
     selectionAntialias_->setToolTip(magic && object ? tr("Smooth the detected object outline; turn off for the raw pixel mask")
                                                     : tr("Smooth selection edges; turn off for hard pixel edges"));
@@ -944,7 +975,13 @@ void ToolHeaderBar::syncBrush() {
     healMode_->setCurrent(int(session_->spotHealingMode()));
     cloneAligned_->setVisible(tool_ == Tool::CloneStamp);
     cloneSample_->setVisible(tool_ == Tool::CloneStamp);
-    cloneSample_->setCurrent(session_->cloneSettings().sampleAllLayers ? 1 : 0);
+    cloneSample_->setCurrent(int(session_->cloneSettings().sample));
+    healSample_->setVisible(tool_ == Tool::SpotHealing);
+    healSample_->setCurrent(int(session_->spotHealingSample()));
+    // Liquify moves the layer's own pixels, so only Blur and Smudge sample.
+    blurSample_->setVisible(tool_ == Tool::Blur && session_->blurMode() != BlurToolMode::Liquify);
+    blurSample_->setCurrent(int(session_->blurSample()));
+    eyedropperSample_->setCurrent(int(session_->eyedropperSample()));
     {
         const QSignalBlocker blocker(cloneAligned_);
         cloneAligned_->setChecked(session_->cloneSettings().aligned);

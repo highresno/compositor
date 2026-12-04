@@ -48,9 +48,12 @@ bool EditorSession::beginBrushStroke(QPointF point, double pressure, double zoom
     finishOpacityEdit();
     if (warping) {
         const Layer* layer = activeLayer();
-        if (layer->image.isNull()) return false;
+        const bool sampling = blurMode_ == BlurToolMode::Smudge && blurSample_ != SampleLayers::Current;
+        if (layer->image.isNull() && !sampling) return false;
         auto warp = std::make_shared<WarpStroke>(*layer, document_->size(), blurMode_, brushSettings_);
         if (!warp->isValid()) return false;
+        // Smudge can drag the colors of the layers below, or of the whole canvas, into the active layer.
+        if (sampling) warp->setSource(sampledPixels(blurSample_));
         warp_ = warp;
         warp_->append(point);
         lastBrushPoint_ = std::make_pair(point, layer->id);
@@ -82,13 +85,16 @@ bool EditorSession::beginBrushStroke(QPointF point, double pressure, double zoom
     switch (tool) {
     case PaintTool::Brush: brushLabel_.clear(); break;
     case PaintTool::SpotHealing:
-        stroke->setHealing(int(spotHealingMode_));
+        // From the layer's own pixels, or the others' as shown, the repair landing in the active layer.
+        stroke->setHealing(int(spotHealingMode_), spotHealingSample_ == SampleLayers::Current
+                                                      ? QImage()
+                                                      : stroke->canvasSample(sampledPixels(spotHealingSample_), QPointF()));
         brushLabel_ = QStringLiteral("Spot Healing");
         break;
     case PaintTool::CloneStamp: {
-        // Taken when the stroke starts: the layer's own pixels, or the canvas as it shows every layer.
-        const QImage sample = cloneSettings_.sampleAllLayers ? stroke->canvasSample(flattenDocument(*document_), *offset)
-                                                             : stroke->shiftedSample(*offset);
+        // Taken when the stroke starts: the layer's own pixels, or the canvas as it shows the layers sampled.
+        const QImage sample = cloneSettings_.sample == SampleLayers::Current ? stroke->shiftedSample(*offset)
+                                                                            : stroke->canvasSample(sampledPixels(cloneSettings_.sample), *offset);
         if (sample.isNull()) return false;
         stroke->setSample(sample);
         cloneOffset_ = offset;
@@ -96,8 +102,9 @@ bool EditorSession::beginBrushStroke(QPointF point, double pressure, double zoom
         break;
     }
     case PaintTool::Blur: {
-        // A softened copy of the layer (or its mask), in place, through the brush tip.
-        const QImage sample = stroke->blurredSample(settings.blurRadius);
+        // A softened copy of the layer (or its mask), or of the layers sampled as shown, in place, through the brush tip.
+        const QImage sample = mask || blurSample_ == SampleLayers::Current ? stroke->blurredSample(settings.blurRadius)
+                                                                           : stroke->blurredSample(settings.blurRadius, sampledPixels(blurSample_));
         if (sample.isNull()) return false;
         stroke->setSample(sample);
         brushLabel_ = QStringLiteral("Blur");
@@ -300,6 +307,24 @@ void EditorSession::setSpotHealingMode(SpotHealingMode mode) {
     emit brushSettingsChanged();
 }
 
+void EditorSession::setSpotHealingSample(SampleLayers sample) {
+    if (spotHealingSample_ == sample) return;
+    spotHealingSample_ = sample;
+    emit brushSettingsChanged();
+}
+
+void EditorSession::setBlurSample(SampleLayers sample) {
+    if (blurSample_ == sample || isPainting()) return;
+    blurSample_ = sample;
+    emit brushSettingsChanged();
+}
+
+void EditorSession::setEyedropperSample(SampleLayers sample) {
+    if (eyedropperSample_ == sample) return;
+    eyedropperSample_ = sample;
+    emit brushSettingsChanged();
+}
+
 void EditorSession::setBlurMode(BlurToolMode mode) {
     if (blurMode_ == mode || isPainting()) return;
     blurMode_ = mode;
@@ -344,7 +369,7 @@ void EditorSession::cycleRetouchMode(PaintTool tool) {
     case PaintTool::Blur: setBlurMode(BlurToolMode((int(blurMode_) + 1) % 3)); break;
     case PaintTool::CloneStamp: {
         CloneSettings settings = cloneSettings_;
-        settings.sampleAllLayers = !settings.sampleAllLayers;
+        settings.sample = nextSampleLayers(settings.sample);
         setCloneSettings(settings);
         break;
     }

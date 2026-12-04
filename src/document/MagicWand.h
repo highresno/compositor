@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document/Flatten.h"
+
 #include <QImage>
 #include <QPainterPath>
 #include <QString>
@@ -19,13 +21,13 @@ struct WandSettings {
     int tolerance = 32;                         // How far (0–255) each channel may differ from the sampled color.
     WandSampleSize sampleSize = WandSampleSize::Point;
     bool contiguous = true;                     // Only similar pixels connected to the clicked one.
-    bool sampleAllLayers = false;               // The visible composite rather than just the active layer.
+    SampleLayers sample = SampleLayers::Current; // Which layers' pixels are matched.
     friend bool operator==(const WandSettings&, const WandSettings&) = default;
 };
 
 // Object mode's settings (ObjectSelection.swift, ObjectSelectionSettings).
 struct ObjectSelectionSettings {
-    bool sampleAllLayers = true;
+    SampleLayers sample = SampleLayers::All;
     int edgeOffset = 0; // −10–10: positive erodes the found mask inward, negative grows it outward.
     friend bool operator==(const ObjectSelectionSettings&, const ObjectSelectionSettings&) = default;
 };

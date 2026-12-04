@@ -20,6 +20,7 @@ class EditorSession;
 class FontPicker;
 class NumberControl;
 class SegmentedControl;
+class ChoiceControl;
 
 // The bar across the top with the current tool's title and options (ToolHeaderStyle.swift, BrushControls.swift).
 // Tools whose options aren't ported yet show the title alone.
@@ -78,7 +79,9 @@ private:
     SegmentedControl* healMode_ = nullptr;
     SegmentedControl* blurMode_ = nullptr;
     QCheckBox* cloneAligned_ = nullptr;
-    SegmentedControl* cloneSample_ = nullptr;
+    ChoiceControl* cloneSample_ = nullptr;
+    ChoiceControl* healSample_ = nullptr;
+    ChoiceControl* blurSample_ = nullptr;
     NumberControl* blurRadius_ = nullptr;
     // Marquee and Lasso.
     QWidget* selection_ = nullptr;
@@ -89,10 +92,10 @@ private:
     QWidget* wandGroup_ = nullptr;
     class NumberControl* wandTolerance_ = nullptr;
     class QComboBox* wandSampleSize_ = nullptr;
-    SegmentedControl* wandSample_ = nullptr;
+    ChoiceControl* wandSample_ = nullptr;
     class QCheckBox* wandContiguous_ = nullptr;
     QWidget* objectGroup_ = nullptr;
-    SegmentedControl* objectSample_ = nullptr;
+    ChoiceControl* objectSample_ = nullptr;
     class NumberControl* objectEdge_ = nullptr;
     SegmentedControl* selectionMode_ = nullptr;
     QCheckBox* selectionAntialias_ = nullptr;
@@ -156,6 +159,7 @@ private:
     QPushButton* typeEdit_ = nullptr;
     bool syncingType_ = false;
     class QCheckBox* sampleRing_ = nullptr;
+    ChoiceControl* eyedropperSample_ = nullptr;
     QComboBox* cropRatio_ = nullptr;
     QLabel* cropSize_ = nullptr;
     QPushButton* cropCancel_ = nullptr;

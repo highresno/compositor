@@ -2,6 +2,7 @@
 
 #include "theme/Theme.h"
 
+#include <QComboBox>
 #include <QEnterEvent>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -234,5 +235,27 @@ void SegmentedControl::setCurrent(int index) {
 void SegmentedControl::setSegmentToolTip(int index, const QString& tip) {
     if (index >= 0 && index < buttons_.size()) buttons_[index]->setToolTip(tip);
 }
+
+ChoiceControl::ChoiceControl(const QString& title, const QStringList& items, QWidget* parent) : QWidget(parent) {
+    auto* row = new QHBoxLayout(this);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(int(Theme::size(QStringLiteral("size.toolHeader.controlSpacing"))));
+    auto* label = new QLabel(title, this);
+    label->setObjectName(QStringLiteral("ToolHeaderLabel"));
+    row->addWidget(label);
+    combo_ = new QComboBox(this);
+    combo_->addItems(items);
+    combo_->setFocusPolicy(Qt::NoFocus);
+    label->setBuddy(combo_);
+    row->addWidget(combo_, 0, Qt::AlignVCenter);
+    connect(combo_, &QComboBox::activated, this, &ChoiceControl::picked);
+}
+
+void ChoiceControl::setCurrent(int index) {
+    const QSignalBlocker block(combo_);
+    combo_->setCurrentIndex(index);
+}
+
+int ChoiceControl::current() const { return combo_->currentIndex(); }
 
 } // namespace pe

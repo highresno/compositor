@@ -102,19 +102,37 @@ void EditorSession::selectSubject(SelectionMode mode) {
 
 // MARK: - The Magic tool
 
-QImage EditorSession::selectionSample(bool allLayers) const {
+QImage EditorSession::sampledPixels(SampleLayers sample, const QRect& region) const {
     if (!document_) return {};
-    if (allLayers) return flattenDocument(*document_);
-    QImage sample(document_->size(), QImage::Format_ARGB32_Premultiplied);
-    sample.fill(Qt::transparent);
+    const QRect canvas(QPoint(0, 0), document_->size());
+    const QRect area = region.isNull() ? canvas : region.intersected(canvas);
+    if (area.isEmpty()) return {};
     const Layer* layer = activeLayer();
+    // Without an active layer there is nothing to read below either, so the canvas stands in.
+    if (sample == SampleLayers::All || (sample == SampleLayers::CurrentAndBelow && !layer))
+        return area == canvas ? flattenDocument(*document_) : flattenDocument(*document_, area);
+    if (sample == SampleLayers::CurrentAndBelow) {
+        const Document through = documentThrough(*document_, layer->id);
+        return area == canvas ? flattenDocument(through) : flattenDocument(through, area);
+    }
+    QImage pixels(area.size(), QImage::Format_ARGB32_Premultiplied);
+    if (pixels.isNull()) return pixels;
+    pixels.fill(Qt::transparent);
     if (layer && !layer->isGroup && !layer->image.isNull()) {
-        QPainter painter(&sample);
+        QPainter painter(&pixels);
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.setTransform(layerToDocument(layer->transform, layer->image.size()));
+        painter.setTransform(layerToDocument(layer->transform, layer->image.size()) * QTransform::fromTranslate(-area.x(), -area.y()));
         painter.drawImage(QPointF(0, 0), layer->image);
     }
-    return sample;
+    return pixels;
+}
+
+std::optional<QColor> EditorSession::sampledColor(QPoint pixel, SampleLayers sample) const {
+    const QImage pixels = sampledPixels(sample, QRect(pixel, QSize(1, 1)));
+    if (pixels.isNull() || pixels.size() != QSize(1, 1)) return std::nullopt;
+    const QColor color = pixels.pixelColor(0, 0).toRgb();
+    if (color.alpha() == 0) return std::nullopt;
+    return color;
 }
 
 namespace {
@@ -139,7 +157,7 @@ void EditorSession::magicWand(QPointF point, SelectionMode mode) {
     if (!document_ || !canEditSelection() || selectingObject_ || selectionMoveOrigin_) return;
     const auto pixel = canvasPixel(*document_, point);
     if (!pixel) return;
-    const TracedOutline traced = MagicWand::select(selectionSample(wandSettings.sampleAllLayers), *pixel, wandSettings);
+    const TracedOutline traced = MagicWand::select(sampledPixels(wandSettings.sample), *pixel, wandSettings);
     if (!traced.error.isEmpty()) {
         emit paintRefused(traced.error);
         return;
@@ -156,7 +174,7 @@ void EditorSession::selectObject(QPointF point, SelectionMode mode) {
     if (!document_ || !canEditSelection() || selectingObject_ || selectionMoveOrigin_) return;
     const auto pixel = canvasPixel(*document_, point);
     if (!pixel) return;
-    const QImage sample = selectionSample(objectSelectionSettings.sampleAllLayers);
+    const QImage sample = sampledPixels(objectSelectionSettings.sample);
     const QUuid documentID = document_->id;
     const int offset = std::clamp(objectSelectionSettings.edgeOffset, -10, 10);
     const bool smooth = selectionAntialiased;
