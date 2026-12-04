@@ -95,6 +95,7 @@ public:
     // Photoshop files: the conversion report, then the layers. For tests, psdReportAnswer_ answers the report.
     QString importPhotoshop(const QString& path);
     std::optional<bool> psdReportAnswer_;
+    std::optional<bool> externalChangeAnswer_; // For tests: answers "changed on disk" (true reverts).
     QStringList lastPsdReport_;
     QString exportLayerPath_;
     // Image › Adjustments: opens the adjustment's panel beside the canvas (Ctrl+M Curves, Ctrl+L Levels, Ctrl+U Hue/Saturation).

@@ -272,6 +272,21 @@ MainWindow::Page* MainWindow::createPage(const QString& name) {
             if (showing()) refresh();
             else refreshTabs();
         });
+    // Another app changed the project while there's unsaved work here: revert to the disk's version, or keep this one.
+    connect(session, &EditorSession::externalChange, this, [this, session] {
+        if (externalChangeAnswer_) {
+            if (*externalChangeAnswer_) session->reloadFromDisk();
+            return;
+        }
+        QMessageBox box(QMessageBox::Warning, tr("“%1” was changed on disk.").arg(QFileInfo(session->filePath()).fileName()),
+                        tr("“%1” was changed on disk.").arg(QFileInfo(session->filePath()).fileName()), QMessageBox::NoButton, this);
+        box.setInformativeText(tr("Another app changed this project. You can revert to the version on disk, losing your unsaved "
+                                  "changes, or keep what you have."));
+        QPushButton* revert = box.addButton(tr("Revert"), QMessageBox::DestructiveRole);
+        box.addButton(tr("Keep Mine"), QMessageBox::RejectRole);
+        box.exec();
+        if (box.clickedButton() == revert) session->reloadFromDisk();
+    });
     connect(session, &EditorSession::saveFinished, this, [this](const QString& error) {
         if (!error.isEmpty()) showError(tr("The project couldn’t be saved"), error);
     });

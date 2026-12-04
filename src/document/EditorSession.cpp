@@ -5,6 +5,7 @@
 #include "document/Flatten.h"
 #include "document/Gif.h"
 #include "document/ImageImport.h"
+#include "document/ProjectWatcher.h"
 #include "document/ProjectStore.h"
 
 #include <QFile>
@@ -17,6 +18,13 @@
 namespace pe {
 
 EditorSession::EditorSession(QObject* parent) : QObject(parent) {
+    // An open project follows what others write to it: reloaded at once, or asked about when there's unsaved work.
+    watcher_ = new ProjectWatcher(this);
+    connect(watcher_, &ProjectWatcher::changedOnDisk, this, [this] {
+        if (!document_ || filePath_.isEmpty() || isSaving()) return;
+        if (isModified()) emit externalChange();
+        else reloadFromDisk();
+    });
     // A pending gradient follows the palette.
     connect(this, &EditorSession::paletteChanged, this, &EditorSession::refreshGradient);
 }
@@ -57,8 +65,37 @@ QString EditorSession::open(const QString& packagePath) {
     history_ = History();
     savedPosition_ = history_.position();
     filePath_ = packagePath;
+    watcher_->watch(packagePath);
     emit fileChanged();
     emit documentChanged();
+    return {};
+}
+
+QString EditorSession::reloadFromDisk() {
+    if (filePath_.isEmpty()) return QStringLiteral("The project hasn't been saved.");
+    ProjectStore::LoadResult result = ProjectStore::load(filePath_);
+    // Half written or mid-sync: the open document stays, and the next change is checked afresh.
+    if (!result.document) return result.error;
+    const QUuid active = document_ ? document_->activeLayerID : QUuid();
+    const QSet<QUuid> selected = selected_;
+    const QSet<QUuid> collapsed = collapsed_;
+    resetEditing();
+    document_ = std::move(result.document);
+    QSet<QUuid> ids;
+    for (const Layer& layer : document_->layers) ids.insert(layer.id);
+    collapsed_ = collapsed & ids;
+    if (ids.contains(active)) {
+        document_->activeLayerID = active;
+        selected_ = (selected & ids) | QSet<QUuid>{active};
+    } else if (document_->activeLayerID.isNull() && !document_->layers.isEmpty()) {
+        document_->activeLayerID = document_->layers.last().id;
+    }
+    history_ = History();
+    savedPosition_ = history_.position();
+    watcher_->remember();
+    emit fileChanged();
+    emit documentChanged();
+    emit activeLayerChanged();
     return {};
 }
 
@@ -70,8 +107,12 @@ QString EditorSession::save(const QString& packagePath) {
     if (!document_) return QStringLiteral("There is nothing to save.");
     const QString path = packagePath.isEmpty() ? filePath_ : packagePath;
     if (path.isEmpty()) return QStringLiteral("Choose where to save the project.");
+    watcher_->setPaused(true);
     const QString error = ProjectStore::save(savable(), path);
+    watcher_->setPaused(false);
     if (!error.isEmpty()) return error;
+    if (watcher_->path() != path) watcher_->watch(path);
+    else watcher_->remember();
     filePath_ = path;
     savedPosition_ = history_.position();
     emit fileChanged();
@@ -98,6 +139,7 @@ QString EditorSession::saveInBackground(const QString& packagePath) {
     // Layers' images are shared, not copied: the copy is cheap and editing goes on with its own.
     const Document snapshot = savable();
     const int position = history_.position();
+    watcher_->setPaused(true);
     saveWatcher_ = new QFutureWatcher<QString>(this);
     const auto finish = [this, path, position] {
         QFutureWatcher<QString>* watcher = saveWatcher_;
@@ -106,7 +148,10 @@ QString EditorSession::saveInBackground(const QString& packagePath) {
         watcher->disconnect(this);
         watcher->deleteLater();
         const QString error = watcher->result();
+        watcher_->setPaused(false);
         if (error.isEmpty()) {
+            if (watcher_->path() != path) watcher_->watch(path);
+            else watcher_->remember();
             filePath_ = path;
             savedPosition_ = position;
             emit fileChanged();
@@ -134,6 +179,7 @@ void EditorSession::waitForSave() {
 
 void EditorSession::close() {
     waitForSave();
+    watcher_->watch(QString());
     resetEditing();
     collapsed_.clear();
     document_.reset();

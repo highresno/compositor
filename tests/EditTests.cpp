@@ -7,6 +7,7 @@
 #include "document/Flatten.h"
 
 #include "document/ImageImport.h"
+#include "document/ProjectStore.h"
 #include <QImageReader>
 #include <QPainter>
 #include <QPdfWriter>
@@ -245,6 +246,47 @@ private slots:
         broken.write("%PDF-1.4 nothing");
         broken.close();
         QVERIFY(!paged.importImage(broken.fileName()).isEmpty());
+    }
+
+    void projectsFollowChangesOnDisk() {
+        QTemporaryDir folder;
+        const QString path = folder.filePath("Live.comp");
+        EditorSession session;
+        session.newDocument(100, 80, 72, QColor(Qt::white));
+        session.addBlankLayer();
+        const QUuid kept = session.activeLayer()->id;
+        QCOMPARE(session.save(path), QString());
+        QSignalSpy asked(&session, &EditorSession::externalChange);
+        // Something else adds a layer and writes the project: it comes in, the same layer still active.
+        {
+            ProjectStore::LoadResult loaded = ProjectStore::load(path);
+            QVERIFY(loaded.document);
+            Layer added;
+            added.id = QUuid::createUuid();
+            added.name = "From an agent";
+            added.transform.size = QSizeF(100, 80);
+            loaded.document->layers.append(added);
+            QCOMPARE(ProjectStore::save(*loaded.document, path), QString());
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(session.document()->layers.size(), qsizetype(3), 5000);
+        QCOMPARE(session.activeLayer()->id, kept);
+        QVERIFY(!session.isModified());
+        // Our own saves don't count as changes from elsewhere.
+        session.edit("Rename", [](Document& doc) { doc.layers.first().name = "Renamed"; });
+        QCOMPARE(session.save(), QString());
+        QTest::qWait(600);
+        QCOMPARE(asked.count(), 0);
+        // With unsaved work here, it asks instead of replacing it.
+        session.edit("Rename", [](Document& doc) { doc.layers.first().name = "Mine"; });
+        {
+            ProjectStore::LoadResult loaded = ProjectStore::load(path);
+            loaded.document->layers.removeLast();
+            QCOMPARE(ProjectStore::save(*loaded.document, path), QString());
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(asked.count(), 1, 5000);
+        QCOMPARE(session.document()->layers.first().name, QString("Mine"));
+        QCOMPARE(session.reloadFromDisk(), QString());
+        QCOMPARE(session.document()->layers.size(), qsizetype(2));
     }
 
     void savingInTheBackgroundKeepsEditing() {

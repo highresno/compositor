@@ -55,6 +55,10 @@ public:
     bool isSaving() const { return saveWatcher_ != nullptr; }
     void waitForSave();
     void close();
+    // The project as it is on disk now, written by something else: the same layers selected and folders open where
+    // they still exist. Unsaved work here is lost, so the window asks first (externalChange).
+    QString reloadFromDisk();
+    class ProjectWatcher* projectWatcher() const { return watcher_; }
 
     // Bring in an image file as a new layer on top, centered (or centered on `center`, in document pixels).
     // With no document open, the image starts one at its own size. Returns an error message, or empty.
@@ -752,6 +756,8 @@ signals:
     void documentChanged();
     void fileChanged();
     void saveFinished(const QString& error);
+    // The open project changed on disk while there's unsaved work here: revert or keep is the person's call.
+    void externalChange();
     void gifChanged(); // A GIF layer's frames, or the one it shows.
     void activeLayerChanged();
     void layerListChanged(); // Folders opened or closed: only the panel's list changes.
@@ -780,6 +786,7 @@ private:
     std::optional<Document> document_;
     QFutureWatcher<QString>* saveWatcher_ = nullptr;
     std::function<void()> finishSave_;
+    class ProjectWatcher* watcher_ = nullptr;
     Document savable() const;
     bool lastImportWasRaw_ = false;
     History history_;

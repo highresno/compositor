@@ -110,5 +110,5 @@ the original. Part 1 (the first usable version) covers the items marked **[P1]**
 
 ### Works with AI agents
 
-- [ ] AI agents and scripts can build and edit projects directly: a `.comp` is a folder of PNG layers and a manifest, and an open project updates live as it's written. See [Writing Compositor projects](docs/writing-comp-files.md)
+- [x] AI agents and scripts can build and edit projects directly: a `.comp` is a folder of PNG layers and a manifest, and an open project updates live as it's written. See [Writing Compositor projects](docs/writing-comp-files.md)
 
