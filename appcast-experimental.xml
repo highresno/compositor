@@ -2,6 +2,14 @@
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <item>
+      <title>Version 0.1.0 (Experimental 143)</title>
+      <sparkle:version>0.1.0.143</sparkle:version>
+      <sparkle:shortVersionString>0.1.0 (Experimental 143)</sparkle:shortVersionString>
+      <changes>New: Swatches, global colors and symbols</changes>
+      <sparkle:releaseNotesLink>https://github.com/highresno/compositor/releases/tag/experimental-0.1.0.143</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/highresno/compositor/releases/download/experimental-0.1.0.143/Compositor-0.1.0.143-setup.exe" length="54824486" sparkle:os="windows" sparkle:sha256="fbf467ca0b64c3a4325eda5c73c1fc759f749ca5b87ee6e680638b66a214e641" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.0 (Experimental 142)</title>
       <sparkle:version>0.1.0.142</sparkle:version>
       <sparkle:shortVersionString>0.1.0 (Experimental 142)</sparkle:shortVersionString>
